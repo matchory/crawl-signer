@@ -30,14 +30,18 @@ func gateway(t *testing.T, h http.HandlerFunc) *HTTPFetcher {
 	srv := &http.Server{Handler: h}
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
-	return &HTTPFetcher{Socket: sock}
+	return &HTTPFetcher{
+		Socket:        sock,
+		SchemeHeader:  "x-egress-scheme",
+		RefusalHeader: "X-Egress-Refusal",
+	}
 }
 
 func TestFetchRequestShape(t *testing.T) {
 	type seen struct{ uri, host, scheme string }
 	got := make(chan seen, 2)
 	f := gateway(t, func(w http.ResponseWriter, r *http.Request) {
-		got <- seen{r.RequestURI, r.Host, r.Header.Get("X-Crawl-Scheme")}
+		got <- seen{r.RequestURI, r.Host, r.Header.Get("X-Egress-Scheme")}
 		w.Header().Set("Cache-Control", "public, Max-Age=7200")
 		fmt.Fprint(w, "User-agent: *\nDisallow: /x\n")
 	})
@@ -69,7 +73,7 @@ func TestFetchEdgeCases(t *testing.T) {
 		2048,
 	) + "Disallow: /late\n"
 	f := gateway(t, func(w http.ResponseWriter, r *http.Request) {
-		scheme := r.Header.Get("X-Crawl-Scheme")
+		scheme := r.Header.Get("X-Egress-Scheme")
 		switch {
 		case r.Host == "old.example" && scheme == "":
 			http.Redirect(w, r, "http://new.example/robots.txt", http.StatusMovedPermanently)
@@ -97,7 +101,7 @@ func TestFetchEdgeCases(t *testing.T) {
 			}
 			fmt.Fprint(w, "User-agent: *\nDisallow: /rel\n")
 		case r.Host == "refused.example":
-			w.Header().Set("X-Crawl-Gateway-Refusal", "destination not allowed")
+			w.Header().Set("X-Egress-Refusal", "destination not allowed")
 			http.Error(w, "refused", http.StatusForbidden)
 		case r.Host == "oneline.example":
 			fmt.Fprint(w, "User-agent: * Disallow: /"+strings.Repeat("x", 2<<20))
@@ -119,15 +123,15 @@ func TestFetchEdgeCases(t *testing.T) {
 	o := func(h string) Origin { return Origin{Scheme: "https", Authority: h} }
 
 	t.Run("redirect to another host", func(t *testing.T) {
-		if got := c.Check(ctx, o("old.example"), "/moved/x"); got != Disallowed {
+		if got, _ := c.Check(ctx, o("old.example"), "/moved/x"); got != Disallowed {
 			t.Errorf("Check = %v, want Disallowed", got)
 		}
-		if got := c.Check(ctx, o("old.example"), "/other"); got != Allowed {
+		if got, _ := c.Check(ctx, o("old.example"), "/other"); got != Allowed {
 			t.Errorf("Check = %v, want Allowed", got)
 		}
 	})
 	t.Run("relative redirect", func(t *testing.T) {
-		if got := c.Check(ctx, o("rel.example"), "/rel"); got != Disallowed {
+		if got, _ := c.Check(ctx, o("rel.example"), "/rel"); got != Disallowed {
 			t.Errorf("Check = %v, want Disallowed", got)
 		}
 	})
@@ -141,7 +145,7 @@ func TestFetchEdgeCases(t *testing.T) {
 		if _, err := f.Fetch(ctx, o("loop4.example")); err == nil {
 			t.Error("Fetch: want an error after 6 redirects")
 		}
-		if got := c.Check(ctx, o("loop4.example"), "/"); got != Unavailable {
+		if got, _ := c.Check(ctx, o("loop4.example"), "/"); got != Unavailable {
 			t.Errorf("Check = %v, want Unavailable", got)
 		}
 	})
@@ -153,10 +157,10 @@ func TestFetchEdgeCases(t *testing.T) {
 		if len(res.Body) > 500<<10 {
 			t.Errorf("body %d bytes, want <= %d", len(res.Body), 500<<10)
 		}
-		if got := c.Check(ctx, o("big.example"), "/early"); got != Disallowed {
+		if got, _ := c.Check(ctx, o("big.example"), "/early"); got != Disallowed {
 			t.Errorf("Check(/early) = %v, want Disallowed", got)
 		}
-		if got := c.Check(ctx, o("big.example"), "/late"); got != Allowed {
+		if got, _ := c.Check(ctx, o("big.example"), "/late"); got != Allowed {
 			t.Errorf("Check(/late) = %v, want Allowed", got)
 		}
 	})
@@ -164,7 +168,7 @@ func TestFetchEdgeCases(t *testing.T) {
 		if _, err := f.Fetch(ctx, o("refused.example")); err == nil {
 			t.Error("Fetch: want an error")
 		}
-		if got := c.Check(ctx, o("refused.example"), "/"); got != Unavailable {
+		if got, _ := c.Check(ctx, o("refused.example"), "/"); got != Unavailable {
 			t.Errorf("Check = %v, want Unavailable", got)
 		}
 	})
@@ -176,12 +180,12 @@ func TestFetchEdgeCases(t *testing.T) {
 		if len(res.Body) != 0 {
 			t.Errorf("body %d bytes, want none", len(res.Body))
 		}
-		if got := c.Check(ctx, o("oneline.example"), "/"); got != Allowed {
+		if got, _ := c.Check(ctx, o("oneline.example"), "/"); got != Allowed {
 			t.Errorf("Check = %v, want Allowed", got)
 		}
 	})
 	t.Run("HTML 200 allows", func(t *testing.T) {
-		if got := c.Check(ctx, o("html.example"), "/a"); got != Allowed {
+		if got, _ := c.Check(ctx, o("html.example"), "/a"); got != Allowed {
 			t.Errorf("Check = %v, want Allowed", got)
 		}
 	})

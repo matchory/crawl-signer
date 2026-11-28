@@ -4,7 +4,9 @@
 #
 # Callers send absolute-form http:// requests to 127.0.0.1:3128, as to any
 # HTTP proxy. Envoy asks crawl-signer about each request, then fetches it
-# over https (or http with X-Crawl-Scheme: http) and returns the answer.
+# over https (or http with x-egress-scheme: http) and returns the answer,
+# which crawl-signer sees too, to declare a cooldown when the origin denies
+# the crawler.
 #
 # The end-to-end test runs this file unchanged.
 
@@ -43,14 +45,6 @@ static_resources:
           skip_xff_append: true
           generate_request_id: false
           server_header_transformation: PASS_THROUGH
-          # Only crawl-signer chooses the upstream scheme. The header goes
-          # before the route is chosen and before any filter runs.
-          early_header_mutation_extensions:
-          - name: envoy.http.early_header_mutation.header_mutation
-            typed_config:
-              "@type": type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
-              mutations:
-              - remove: x-crawl-upstream
           access_log:
           - name: envoy.access_loggers.stdout
             typed_config:
@@ -65,30 +59,34 @@ static_resources:
                   path: "%REQ(:PATH)%"
                   response_code: "%RESPONSE_CODE%"
                   response_flags: "%RESPONSE_FLAGS%"
+                  refusal: "%RESP(X-EGRESS-REFUSAL)%"
                   upstream_host: "%UPSTREAM_HOST%"
                   verdict: "%DYNAMIC_METADATA(crawl:verdict)%"
                   robots: "%DYNAMIC_METADATA(crawl:robots)%"
                   keyid: "%DYNAMIC_METADATA(crawl:keyid)%"
+                  cooldown_until: "%DYNAMIC_METADATA(crawl:cooldown_until)%"
+                  cooldown_scope: "%DYNAMIC_METADATA(crawl:cooldown_scope)%"
+                  cooldown_domain: "%DYNAMIC_METADATA(crawl:cooldown_domain)%"
+                  cooldown_path: "%DYNAMIC_METADATA(crawl:cooldown_path)%"
           route_config: &routes
             name: crawl
             virtual_hosts:
             - name: any
               domains: ["*"]
               routes:
-              # crawl-signer sets x-crawl-upstream: http for a plain-http
-              # target and clears the route cache, so the route is chosen
-              # again after it answers.
+              # The scheme header (crawl-signer's scheme_header) chooses
+              # plain http. crawl-signer reads the same header and refuses
+              # any value but http and https, so it checks and signs for the
+              # scheme the route sends to.
               - match:
                   prefix: /
                   headers:
-                  - name: x-crawl-upstream
+                  - name: x-egress-scheme
                     string_match: { exact: http }
                 route: { cluster: dfp_http, timeout: 300s }
                 request_headers_to_remove: &strip
-                # crawl-signer's routing header, and what Envoy adds itself.
-                # x-forwarded-proto must reach the route match: without it,
-                # Envoy matches no route once the cache is cleared.
-                - x-crawl-upstream
+                # The scheme header, and what Envoy adds itself.
+                - x-egress-scheme
                 - x-forwarded-for
                 - x-forwarded-proto
                 - x-envoy-external-address
@@ -98,9 +96,15 @@ static_resources:
                 - x-envoy-attempt-count
                 - x-envoy-original-path
                 - x-request-id
+                # Only crawl-signer may set these: an origin can't forge a
+                # refusal or a cooldown.
+                response_headers_to_remove: &forged
+                - x-egress-refusal
+                - egress-cooldown
               - match: { prefix: / }
                 route: { cluster: dfp_https, timeout: 300s }
                 request_headers_to_remove: *strip
+                response_headers_to_remove: *forged
           http_filters: &filters
           - name: envoy.filters.http.ext_proc
             typed_config:
@@ -110,9 +114,12 @@ static_resources:
               # When crawl-signer can't answer, Envoy refuses the request
               # instead of sending it unchecked and unsigned.
               failure_mode_allow: false
+              # The response headers, for the cooldown after an origin's
+              # denial. crawl-signer passes a response it can't handle
+              # through unchanged.
               processing_mode:
                 request_header_mode: SEND
-                response_header_mode: SKIP
+                response_header_mode: SEND
                 request_body_mode: NONE
                 response_body_mode: NONE
                 request_trailer_mode: SKIP
@@ -165,12 +172,6 @@ static_resources:
           skip_xff_append: true
           generate_request_id: false
           server_header_transformation: PASS_THROUGH
-          early_header_mutation_extensions:
-          - name: envoy.http.early_header_mutation.header_mutation
-            typed_config:
-              "@type": type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
-              mutations:
-              - remove: x-crawl-upstream
           route_config: *routes
           http_filters: *filters
 

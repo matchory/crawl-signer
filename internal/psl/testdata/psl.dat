@@ -1,0 +1,15 @@
+// An excerpt in Public Suffix List format, for tests.
+
+// ===BEGIN ICANN DOMAINS===
+
+com
+net
+uk
+co.uk
+
+// ===END ICANN DOMAINS===
+// ===BEGIN PRIVATE DOMAINS===
+
+storage.example.net
+
+// ===END PRIVATE DOMAINS===

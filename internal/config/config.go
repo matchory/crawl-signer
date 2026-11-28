@@ -28,9 +28,18 @@ type Config struct {
 	RobotsAgent        string `json:"robots_agent"`
 	RobotsCacheBytes   int64  `json:"robots_cache_bytes"`
 	// MaxCrawlDelaySeconds caps the Crawl-delay crawl-signer applies.
-	MaxCrawlDelaySeconds int        `json:"max_crawl_delay_seconds"`
-	TailscaleWhois       bool       `json:"tailscale_whois"`
-	SigningKey           SigningKey `json:"signing_key"`
+	MaxCrawlDelaySeconds int `json:"max_crawl_delay_seconds"`
+	// SchemeHeader is the request header Envoy routes by and crawl-signer
+	// reads the upstream scheme from: http or https, https when absent.
+	SchemeHeader string `json:"scheme_header"`
+	// RefusalHeader carries the reason on a response crawl-signer refuses;
+	// Envoy must remove it from origins' responses.
+	RefusalHeader string `json:"refusal_header"`
+	// PublicSuffixList is the path of a Public Suffix List file, which names
+	// the domain a cooldown covers.
+	PublicSuffixList string     `json:"public_suffix_list"`
+	TailscaleWhois   bool       `json:"tailscale_whois"`
+	SigningKey       SigningKey `json:"signing_key"`
 }
 
 // SigningKey says where the Ed25519 signing key is: exactly one of
@@ -102,6 +111,10 @@ func Load(path string) (Config, error) {
 		c.MaxCrawlDelaySeconds = DefaultMaxCrawlDelaySeconds
 	}
 
+	// Envoy hands crawl-signer header names in lowercase.
+	c.SchemeHeader = strings.ToLower(c.SchemeHeader)
+	c.RefusalHeader = strings.ToLower(c.RefusalHeader)
+
 	if c.SigningKey.Transit != nil && c.SigningKey.Transit.Mount == "" {
 		c.SigningKey.Transit.Mount = DefaultTransitMount
 	}
@@ -152,6 +165,9 @@ func (c Config) validate() error {
 		{"user_agent", c.UserAgent},
 		{"signature_agent", c.SignatureAgent},
 		{"robots_agent", c.RobotsAgent},
+		{"scheme_header", c.SchemeHeader},
+		{"refusal_header", c.RefusalHeader},
+		{"public_suffix_list", c.PublicSuffixList},
 	} {
 		if f.value == "" {
 			return fmt.Errorf("config: %s is required", f.name)
@@ -175,6 +191,10 @@ func (c Config) validate() error {
 		return err
 	}
 
+	if err := c.validateHeaders(); err != nil {
+		return err
+	}
+
 	if c.SignatureAgentForm != FormString && c.SignatureAgentForm != FormDictionary {
 		return errors.New(`config: signature_agent_form must be "string" or "dictionary"`)
 	}
@@ -194,6 +214,19 @@ func (c Config) validate() error {
 	}
 
 	return c.SigningKey.validate()
+}
+
+func (c Config) validateHeaders() error {
+	for _, f := range []struct{ name, value string }{
+		{"scheme_header", c.SchemeHeader},
+		{"refusal_header", c.RefusalHeader},
+	} {
+		if !headerName(f.value) {
+			return fmt.Errorf("config: %s is not a header name", f.name)
+		}
+	}
+
+	return nil
 }
 
 // validateAgents ties the robots.txt product token to the User-Agent, as
@@ -247,6 +280,18 @@ func (k SigningKey) validate() error {
 	}
 
 	return nil
+}
+
+// headerName reports whether s is an RFC 9110 token, as a field name is.
+func headerName(s string) bool {
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') &&
+			!strings.ContainsRune("!#$%&'*+-.^_`|~", r) {
+			return false
+		}
+	}
+
+	return s != ""
 }
 
 // sfString reports whether s fits an RFC 8941 sf-string without escapes.

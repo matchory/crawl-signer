@@ -18,10 +18,14 @@ func FuzzParse(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, body, path string) {
 		r := Parse([]byte(body), agent)
-		allowed := r.Allowed(path)
+		allowed, pattern := r.Allowed(path)
 
 		if !strings.Contains(strings.ToLower(body), "di") && !allowed {
 			t.Fatalf("no Disallow line, yet %q is refused by\n%s", path, body)
+		}
+
+		if !allowed && pattern == "" {
+			t.Fatalf("%q is refused by no pattern", path)
 		}
 
 		if r.Size() < rulesOverhead {
@@ -46,7 +50,7 @@ func FuzzDisallowAll(f *testing.F) {
 		}
 
 		r := Parse([]byte("User-agent: "+group+"\nDisallow: /\n"), agent)
-		if r.Allowed(path) {
+		if ok, _ := r.Allowed(path); ok {
 			t.Fatalf("Disallow: / for %s, yet %q is allowed", group, path)
 		}
 	})

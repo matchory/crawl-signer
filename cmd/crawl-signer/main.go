@@ -29,12 +29,17 @@ import (
 	"github.com/matchory/crawl-signer/internal/directory"
 	"github.com/matchory/crawl-signer/internal/extproc"
 	"github.com/matchory/crawl-signer/internal/metrics"
+	"github.com/matchory/crawl-signer/internal/psl"
 	"github.com/matchory/crawl-signer/internal/robots"
 	"github.com/matchory/crawl-signer/internal/sign"
 	"github.com/matchory/crawl-signer/internal/whois"
 )
 
 var version = "dev"
+
+// pslCheckInterval is how often the Public Suffix List file's mtime is
+// checked for a new list.
+const pslCheckInterval = time.Minute
 
 func main() {
 	path := flag.String("config", "", "path to the JSON config file")
@@ -58,7 +63,15 @@ func run(path string) error {
 	)
 	m := metrics.New(reg)
 
-	backend, pub, keyid, err := signingBackend(context.Background(), cfg.SigningKey)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	suffixes, err := watchSuffixes(ctx, cfg.PublicSuffixList)
+	if err != nil {
+		return err
+	}
+
+	backend, pub, keyid, err := signingBackend(ctx, cfg.SigningKey)
 	if err != nil {
 		return err
 	}
@@ -70,7 +83,11 @@ func run(path string) error {
 	}
 	signer := sign.NewSigner(m.Backend(backend), agent, keyid, time.Now)
 	cache := robots.NewCache(
-		m.Fetcher(&robots.HTTPFetcher{Socket: cfg.EnvoySocket}),
+		m.Fetcher(&robots.HTTPFetcher{
+			Socket:        cfg.EnvoySocket,
+			SchemeHeader:  cfg.SchemeHeader,
+			RefusalHeader: cfg.RefusalHeader,
+		}),
 		cfg.RobotsAgent,
 		cfg.RobotsCacheBytes,
 		time.Now,
@@ -87,19 +104,11 @@ func run(path string) error {
 		who = whois.New(&local.Client{}, time.Now)
 	}
 
-	srv := extproc.New(cfg, cache, pacer, signer, who)
+	srv := extproc.New(cfg, cache, pacer, signer, who, suffixes)
 	srv.Count = m.Verdict
 
-	if err := os.Remove(cfg.Listen); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	lis, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", cfg.Listen)
+	lis, err := listen(ctx, cfg.Listen)
 	if err != nil {
-		return err
-	}
-	// Envoy connects as another user that shares the socket's group.
-	//nolint:gosec // G302: a socket needs write permission to be connected to.
-	if err := os.Chmod(cfg.Listen, 0o660); err != nil {
 		return err
 	}
 
@@ -156,6 +165,37 @@ func run(path string) error {
 	defer t.Stop()
 	g.GracefulStop()
 	return nil
+}
+
+// listen replaces a stale socket at path with a new one Envoy can connect to.
+func listen(ctx context.Context, path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	lis, err := (&net.ListenConfig{}).Listen(ctx, "unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// Envoy connects as another user that shares the socket's group.
+	//nolint:gosec // G302: a socket needs write permission to be connected to.
+	if err := os.Chmod(path, 0o660); err != nil {
+		lis.Close()
+		return nil, err
+	}
+	return lis, nil
+}
+
+// watchSuffixes loads the Public Suffix List and re-reads it when it
+// changes, until ctx ends.
+func watchSuffixes(ctx context.Context, path string) (*psl.List, error) {
+	l, err := psl.Load(path)
+	if err != nil {
+		return nil, fmt.Errorf("public_suffix_list: %w", err)
+	}
+
+	go l.Watch(ctx, pslCheckInterval)
+
+	return l, nil
 }
 
 // signingBackend opens the configured key and returns it with its public

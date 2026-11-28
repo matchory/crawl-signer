@@ -64,11 +64,31 @@ func TestParse(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := Parse([]byte(c.body), agent)
 			for path, want := range c.allowed {
-				if got := r.Allowed(path); got != want {
+				if got, _ := r.Allowed(path); got != want {
 					t.Errorf("Allowed(%q) = %v, want %v", path, got, want)
 				}
 			}
 		})
+	}
+}
+
+// The deciding rule's pattern becomes a cooldown's path.
+func TestAllowedPattern(t *testing.T) {
+	r := Parse(
+		[]byte(
+			"User-agent: ExampleBot\nDisallow: /private\nAllow: /private/ok\nDisallow: /*.pdf$\n",
+		),
+		agent,
+	)
+	for path, want := range map[string]string{
+		"/private/x":  "/private",
+		"/private/ok": "/private/ok",
+		"/a.pdf":      "/*.pdf$",
+		"/public":     "",
+	} {
+		if _, got := r.Allowed(path); got != want {
+			t.Errorf("Allowed(%q) pattern %q, want %q", path, got, want)
+		}
 	}
 }
 

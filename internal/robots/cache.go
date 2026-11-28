@@ -134,14 +134,15 @@ func NewCache(f Fetcher, agent string, maxBytes int64, now func() time.Time) *Ca
 	}
 }
 
-// Check decides whether robots.txt allows path on o.
-func (c *Cache) Check(ctx context.Context, o Origin, path string) Outcome {
+// Check decides whether robots.txt allows path on o. For Disallowed it also
+// returns the pattern of the rule that disallows path.
+func (c *Cache) Check(ctx context.Context, o Origin, path string) (Outcome, string) {
 	if path == "/robots.txt" {
-		return Allowed
+		return Allowed, ""
 	}
 	o, ok := canonical(o)
 	if !ok {
-		return Unavailable
+		return Unavailable, ""
 	}
 	key := o.key()
 
@@ -181,7 +182,7 @@ func (c *Cache) Check(ctx context.Context, o Origin, path string) Outcome {
 	if e, ok := c.lookup(key); ok {
 		return c.decide(e, path)
 	}
-	return Unavailable
+	return Unavailable, ""
 }
 
 // Delay returns the Crawl-delay of o's cached rules, or zero without a
@@ -223,17 +224,17 @@ func (c *Cache) Stats() (int, int64) {
 	return len(c.entries), c.bytes
 }
 
-func (c *Cache) decide(e entry, path string) Outcome {
+func (c *Cache) decide(e entry, path string) (Outcome, string) {
 	if e.allowAll && c.now().Before(e.expires) {
-		return Allowed
+		return Allowed, ""
 	}
 	if !e.good || c.now().Sub(e.goodAt) > maxStale {
-		return Unavailable
+		return Unavailable, ""
 	}
-	if e.rules.Allowed(path) {
-		return Allowed
+	if ok, pattern := e.rules.Allowed(path); !ok {
+		return Disallowed, pattern
 	}
-	return Disallowed
+	return Allowed, ""
 }
 
 // lookup returns a copy of key's entry and marks it recently used.

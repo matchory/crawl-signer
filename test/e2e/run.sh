@@ -77,14 +77,15 @@ check() {
 }
 
 # fetch URL [CURL ARGS...]: sends a request through Envoy as a caller.
-# Sets status, refusal (the x-crawl-gateway-refusal header) and body.
+# Sets status, refusal (the x-egress-refusal header), retry_after, cooldown
+# (the egress-cooldown header) and body.
 fetch() {
   local out
   out=$(compose exec -T client curl -sS --max-time 20 --proxy http://127.0.0.1:3128 \
-    -w '\n%{http_code}|%header{x-crawl-gateway-refusal}|%header{retry-after}' "$@" || true)
+    -w '\n%{http_code}|%header{x-egress-refusal}|%header{retry-after}|%header{egress-cooldown}' "$@" || true)
   body=$(sed '$d' <<<"${out}")
-  IFS='|' read -r status refusal retry_after <<<"$(tail -n 1 <<<"${out}")"
-  refusal=${refusal:-} retry_after=${retry_after:-}
+  IFS='|' read -r status refusal retry_after cooldown <<<"$(tail -n 1 <<<"${out}")"
+  refusal=${refusal:-} retry_after=${retry_after:-} cooldown=${cooldown:-}
 }
 
 is() { [[ $1 == "$2" ]]; }
@@ -98,6 +99,14 @@ cloudflare_validates_directory() {
 }
 body_is() { jq -e "$1" <<<"${body}" >/dev/null 2>&1; }
 refused() { is "${status}" "$1" && is "${refusal}" "$2"; }
+# cooled REST: the response declares a cooldown that ends 14 to 28 days from
+# now, with REST after its until, such as "scope=domain; domain=example.com".
+cooled() {
+  local until=${cooldown#until=}
+  until=${until%%;*}
+  [[ ${cooldown} == "until=${until}; $1" ]] &&
+    jq -en --arg u "${until}" '($u | fromdateiso8601) - now | . >= 14 * 86400 - 60 and . <= 28 * 86400' >/dev/null
+}
 # logged FILTER: Envoy's access log has a line FILTER selects. Envoy writes
 # the log every 10 seconds, so this waits up to 15.
 logged() {
@@ -132,7 +141,7 @@ certificates() {
     -keyout "${WORK}/origin.key" -out "${WORK}/origin.csr" 2>/dev/null
   openssl x509 -req -in "${WORK}/origin.csr" -CA "${WORK}/ca.crt" -CAkey "${WORK}/ca.key" \
     -CAcreateserial -sha256 -days 1 -out "${WORK}/origin.crt" \
-    -extfile <(printf 'subjectAltName=DNS:origin.test,DNS:norobots.test,DNS:broken.test,DNS:moved.test,DNS:slow.test,DNS:bot.example.com') 2>/dev/null
+    -extfile <(printf 'subjectAltName=DNS:origin.test,DNS:norobots.test,DNS:broken.test,DNS:moved.test,DNS:slow.test,DNS:suffix.test,DNS:bot.example.com') 2>/dev/null
   chmod 644 "${WORK}"/*.crt "${WORK}"/*.key
 }
 
@@ -150,8 +159,21 @@ signer_config() {
   "signature_agent_form": "$2",
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 1048576,
+  "scheme_header": "x-egress-scheme",
+  "refusal_header": "x-egress-refusal",
+  "public_suffix_list": "/e2e/public_suffix_list.dat",
   "signing_key": $1
 }
+EOF
+  # .test is a public suffix, and so is suffix.test, as a storage service's
+  # name is.
+  cat >"${WORK}/public_suffix_list.dat" <<EOF
+// ===BEGIN ICANN DOMAINS===
+test
+// ===END ICANN DOMAINS===
+// ===BEGIN PRIVATE DOMAINS===
+suffix.test
+// ===END PRIVATE DOMAINS===
 EOF
 }
 
@@ -222,25 +244,43 @@ run_checks() {
 
   # Guards: G4
   fetch http://origin.test/page -H 'User-Agent: spoof' -H 'Cookie: a=b' -H 'Authorization: Bearer x' \
-    -H 'Signature: sig1=:AAAA:' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Crawl-Upstream: http'
+    -H 'Signature: sig1=:AAAA:' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Crawl-Scheme: http' \
+    -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' -H 'tracestate: a=b' \
+    -H 'baggage: k=v' -H 'sentry-trace: 4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1'
   check "a caller's User-Agent is replaced" body_is '.headers["User-Agent"] | length == 1 and (.[0] | test("ExampleBot"))'
   check "a caller's own Signature is replaced, and verifies" body_is '.signature == "valid"'
   check "Cookie and Authorization are removed" body_is '.headers | has("Cookie") or has("Authorization") | not'
+  check "tracing headers are removed" body_is \
+    '.headers | keys | map(ascii_downcase) | map(select(. == "baggage" or . == "sentry-trace" or startswith("trace"))) == []'
   check "Envoy's and crawl-signer's own headers are removed" \
     body_is '.headers | keys | map(ascii_downcase) | map(select(startswith("x-"))) == []'
-  check "a caller can't choose plain http with X-Crawl-Upstream" body_is '.tls == true'
+  check "X-Crawl-Scheme no longer chooses plain http" body_is '.tls == true'
 
   # Guards: G1
-  fetch http://origin.test/page -H 'X-Crawl-Scheme: http'
-  check "X-Crawl-Scheme: http reaches the origin over plain http" body_is '.tls == false and .signature == "valid"'
+  fetch http://origin.test/page -H 'x-egress-scheme: http'
+  check "x-egress-scheme: http reaches the origin over plain http" body_is '.tls == false and .signature == "valid"'
+
+  # Guards: G2
+  fetch http://origin.test/page -H 'x-egress-scheme: ftp'
+  check "another scheme is refused" refused 403 scheme
+
+  # Guards: G3
+  # plain.test has no certificate, so only a robots.txt fetched over plain
+  # http can disallow /private.
+  fetch http://plain.test/private -H 'x-egress-scheme: http'
+  check "robots.txt of a plain-http origin is fetched over plain http" refused 403 robots
+  fetch http://plain.test/page -H 'x-egress-scheme: http'
+  check "a plain-http origin is crawled" body_is '.tls == false and .signature == "valid"'
 
   # Guards: G3
   fetch http://origin.test/private
   check "a path robots.txt disallows is refused" refused 403 robots
+  check "the refusal declares a cooldown for the rule's path" cooled "scope=path; host=origin.test; path=/private"
   fetch http://norobots.test/private
   check "a 404 robots.txt allows everything" is "${status}" 200
   fetch http://broken.test/page
   check "a 5xx robots.txt refuses everything" refused 403 robots-unavailable
+  check "robots-unavailable declares no cooldown" is "${cooldown}" ""
   fetch http://moved.test/private
   check "a redirected robots.txt is followed" refused 403 robots
 
@@ -265,9 +305,30 @@ run_checks() {
   fetch "http://[::ffff:10.0.0.1]/page"
   check "an IPv4-mapped private address is refused" refused 403 target
 
+  fetch 'http://origin.test/page?deny'
+  check "an origin's 403 reaches the caller" is "${status}" 403
+  check "it declares a cooldown for the domain" cooled "scope=domain; domain=origin.test"
+  fetch 'http://origin.test/page?challenge'
+  check "a challenge declares a cooldown" cooled "scope=domain; domain=origin.test"
+  fetch 'http://suffix.test/bucket/page?deny'
+  check "under a public suffix, the domain ends at the first path segment" \
+    cooled "scope=domain; domain=suffix.test/bucket"
+  fetch 'http://suffix.test/?deny'
+  check "a cooldown crawl-signer can't scope leaves the origin's answer as it is" \
+    bash -c "[[ ${status} == 403 && -z '${cooldown}' && -z '${refusal}' ]]"
+  fetch http://origin.test/page
+  check "an allowed answer declares no cooldown" is "${cooldown}" ""
+
   # Guards: G6
   check "the access log records the verdict and the robots.txt outcome" logged \
     'select(.path == "/private" and .verdict == "robots" and .robots == "disallowed")'
+  check "the access log records the cooldown of an origin's denial" logged \
+    'select(.path == "/page?deny" and .verdict == "ok" and .response_code == 403
+      and (.cooldown_until | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) and .cooldown_scope == "domain"
+      and .cooldown_domain == "origin.test" and .cooldown_path == "")'
+  check "the access log records the cooldown of a robots.txt refusal" logged \
+    'select(.path == "/private" and .authority == "origin.test" and .refusal == "robots"
+      and .cooldown_scope == "path" and .cooldown_domain == "origin.test" and .cooldown_path == "/private")'
   check "metrics count verdicts" bash -c \
     'docker compose --file compose.yaml exec -T client curl -sS http://signer:9100/metrics |
       grep -q "^crawl_signer_requests_total{verdict=\"robots\"} [1-9]"'

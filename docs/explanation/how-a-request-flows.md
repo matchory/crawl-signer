@@ -28,9 +28,12 @@ sequenceDiagram
         S->>K: sign
         K-->>S: signature
     end
-    S-->>E: continue: set identity headers, remove the rest, clear route cache
+    S-->>E: continue: set identity headers, remove the rest
     E->>O: GET https://example.com/page
     O-->>E: 200
+    E->>S: response headers (ext_proc)
+    Note over S: 8. cooldown
+    S-->>E: continue
     E-->>C: 200
 ```
 
@@ -38,7 +41,9 @@ sequenceDiagram
    [internal listener](../reference/envoy-interface.md#the-internal-listener), the Tailscale node with
    [`tailscale_whois`](../reference/config.md#tailscale_whois), otherwise `unknown`. This is only recorded, never
    decides anything.
-2. **Scheme.** https, unless the caller sends `X-Crawl-Scheme: http`. Callers send `http://` URLs either way: an
+2. **Scheme.** https, unless the [scheme header](../reference/config.md#scheme_header) says `http`. Envoy has
+   already chosen the route by the same header, so crawl-signer checks and signs for the scheme the request goes out
+   over. Callers send `http://` URLs either way: an
    `https://` URL would make the client open a `CONNECT` tunnel, which hides the request from the gateway and is
    refused.
 3. **Rules.** The method, body, port and target, as the
@@ -50,12 +55,17 @@ sequenceDiagram
 6. **Crawl-delay.** A request that comes sooner than the origin's `Crawl-delay` after the last one sent is refused
    with `429`: see [robots.txt](robots-txt.md#crawl-delay). It's the last check, so only a request that goes out
    counts. crawl-signer's own fetches skip it.
-7. **Headers.** crawl-signer tells Envoy which headers to set and which to remove, and to choose the route again.
-   Envoy routes plain-http requests by the `X-Crawl-Upstream` header crawl-signer sets, then removes it with the
-   headers Envoy added itself.
+7. **Headers.** crawl-signer tells Envoy which headers to set and which to remove. The route stays as Envoy chose
+   it; Envoy's route config removes the headers Envoy added itself.
 
 Envoy's dynamic forward proxy then resolves the name, opens the connection (TLS, with the origin's certificate
-checked, for https) and sends the request. The answer goes back to the caller unchanged.
+checked, for https) and sends the request.
+
+8. **Cooldown.** crawl-signer sees the origin's response headers. When the origin denied the crawler, with `401`,
+   `402`, `403`, `451` or a challenge page, it adds a [cooldown](../reference/envoy-interface.md#cooldowns) for the
+   origin's domain, and a `robots` refusal carries one for the disallowed path. The caller is to send nothing there,
+   through any route, for 14 to 28 days. Nothing else about the answer changes, and a cooldown crawl-signer can't
+   scope leaves it as it is.
 
 Any step that refuses ends the request with an immediate answer from Envoy; the origin sees nothing. Every outcome is
 recorded in Envoy's [dynamic metadata](../reference/envoy-interface.md#dynamic-metadata) for the access log, and

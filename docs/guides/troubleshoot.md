@@ -1,7 +1,8 @@
 # Troubleshoot
 
-Start from what the caller got back. A refusal by the gateway has an `X-Crawl-Gateway-Refusal` header; an answer
-without it came from the origin or from Envoy.
+Start from what the caller got back. A refusal by the gateway has the
+[refusal header](../reference/config.md#refusal_header), `X-Egress-Refusal` in the example; an answer without it came
+from the origin or from Envoy.
 
 ```bash
 curl -sS -D - -o /dev/null --proxy http://127.0.0.1:3128 http://example.com/page
@@ -64,7 +65,8 @@ A `403` is the policy; a timeout or `connection refused` is the server or proxy.
 
 The caller probably sent an `https://` URL, which clients send as a `CONNECT` tunnel and the gateway refuses as
 `method`, or an `http://` URL with `:443`, which is the wrong port for http. Send `http://example.com/page`; the
-gateway fetches it over https. For a site that only speaks plain http, add `X-Crawl-Scheme: http`.
+gateway fetches it over https. For a site that only speaks plain http, add the
+[scheme header](../reference/config.md#scheme_header), `x-egress-scheme: http` in the example.
 
 ## Refused by Envoy
 

@@ -77,8 +77,9 @@ parts, which the [security model](../../SECURITY.md#environment-properties) reli
 
 - the `ext_proc` filter, first, with `failure_mode_allow: false` and the processing mode, attributes and timeouts the
   [Envoy interface](../reference/envoy-interface.md#what-envoy-must-send) lists;
-- the early header mutation that removes `x-crawl-upstream`, and the routes that choose the cluster by it and remove
-  it, `x-forwarded-proto` and Envoy's own headers;
+- the routes that choose the cluster by the [scheme header](../reference/config.md#scheme_header) and remove it,
+  `x-forwarded-proto` and Envoy's own headers from the request, and the refusal header and `egress-cooldown` from the
+  origin's response;
 - the `crawl.internal` metadata on the internal listener, and on no other;
 - an access log with the `crawl` metadata, to know who sent what.
 
@@ -163,11 +164,11 @@ whoever can reach it, under your bot's name. Pick one way to let only your crawl
 ```bash
 systemctl enable --now crawl-signer envoy
 curl -sS -o /dev/null -w '%{http_code}\n' --proxy http://127.0.0.1:3128 http://example.com/
-curl -sS -D - -o /dev/null --proxy http://127.0.0.1:3128 -X POST http://example.com/ | grep -i x-crawl-gateway-refusal
+curl -sS -D - -o /dev/null --proxy http://127.0.0.1:3128 -X POST http://example.com/ | grep -i x-egress-refusal
 journalctl -u envoy -n 2 -o cat
 ```
 
-The first prints the origin's status, `200`. The second prints `x-crawl-gateway-refusal: method`. Envoy's access
+The first prints the origin's status, `200`. The second prints `x-egress-refusal: method`. Envoy's access
 log shows both, with `"verdict":"ok"` and `"verdict":"method"`. From the gateway host, a request Envoy sends to an
 internal address now fails at the firewall:
 

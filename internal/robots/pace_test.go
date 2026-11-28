@@ -27,7 +27,7 @@ func TestPace(t *testing.T) {
 	)
 	ctx := context.Background()
 
-	if got := c.Check(ctx, example, "/a"); got != Allowed {
+	if got, _ := c.Check(ctx, example, "/a"); got != Allowed {
 		t.Fatalf("Check = %v, want Allowed", got)
 	}
 	if w := p.Pace(example); w != 0 {
@@ -92,7 +92,7 @@ func TestPaceRobotsTxtFirst(t *testing.T) {
 	)
 	ctx := context.Background()
 
-	if got := c.Check(ctx, example, "/robots.txt"); got != Allowed {
+	if got, _ := c.Check(ctx, example, "/robots.txt"); got != Allowed {
 		t.Fatalf("Check(/robots.txt) = %v", got)
 	}
 	if w := p.Pace(example); w != 0 {

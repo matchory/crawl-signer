@@ -22,6 +22,8 @@ services:
       SKIP_SETCAP: "true"
 
   # One website under several names, each with its own robots.txt.
+  # plain.test has no certificate, so it answers only plain http; suffix.test
+  # is a public suffix in the test's list.
   origin:
     image: ${ALPINE_IMAGE}
     command: >-
@@ -31,7 +33,15 @@ services:
       - ${WORK}:/e2e:ro
     networks:
       default:
-        aliases: [origin.test, norobots.test, broken.test, moved.test, slow.test, bot.example.com]
+        aliases:
+          - origin.test
+          - norobots.test
+          - broken.test
+          - moved.test
+          - slow.test
+          - plain.test
+          - suffix.test
+          - bot.example.com
 
   signer:
     image: ${ALPINE_IMAGE}

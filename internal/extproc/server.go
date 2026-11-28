@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -32,7 +31,7 @@ const (
 )
 
 // Robots decides whether robots.txt lets the crawler fetch a path, and names
-// the pattern that disallows it; *robots.Cache implements it.
+// the rule that disallows it; *robots.Cache implements it.
 type Robots interface {
 	Check(ctx context.Context, o robots.Origin, path string) (robots.Outcome, string)
 }
@@ -54,23 +53,15 @@ type Whois interface {
 	Lookup(ctx context.Context, a netip.Addr) (whois.Caller, error)
 }
 
-// Domains names the domain a cooldown for a host covers; *psl.List
-// implements it.
-type Domains interface {
-	Domain(host, path string) (string, error)
-}
-
 // Server is Envoy's external processor: one verdict per request.
 type Server struct {
 	extprocv3.UnimplementedExternalProcessorServer
 
-	cfg     config.Config
-	robots  Robots
-	pacer   Pacer
-	signer  Signer
-	whois   Whois
-	domains Domains
-	now     func() time.Time
+	cfg    config.Config
+	robots Robots
+	pacer  Pacer
+	signer Signer
+	whois  Whois
 
 	// Count, if set, is called once per request with its verdict.
 	Count func(verdict string)
@@ -78,17 +69,13 @@ type Server struct {
 
 // New returns a Server. cfg.SigningKey.KeyID must be the key's resolved
 // keyid. w may be nil, which leaves every caller "unknown".
-func New(cfg config.Config, r Robots, p Pacer, s Signer, w Whois, d Domains) *Server {
-	return &Server{cfg: cfg, robots: r, pacer: p, signer: s, whois: w, domains: d, now: time.Now}
+func New(cfg config.Config, r Robots, p Pacer, s Signer, w Whois) *Server {
+	return &Server{cfg: cfg, robots: r, pacer: p, signer: s, whois: w}
 }
 
 // Process answers the messages of one ext_proc stream, which carries one
 // HTTP request.
 func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error {
-	// The target of the request, once it is signed for a caller; only its
-	// response can declare a cooldown.
-	var signed *target
-
 	for {
 		req, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -100,9 +87,13 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		var resp *extprocv3.ProcessingResponse
 		switch r := req.Request.(type) {
 		case *extprocv3.ProcessingRequest_RequestHeaders:
-			resp, signed = s.requestHeaders(stream.Context(), req, r.RequestHeaders)
+			resp = s.requestHeaders(stream.Context(), req, r.RequestHeaders)
 		case *extprocv3.ProcessingRequest_ResponseHeaders:
-			resp = s.responseHeaders(signed, r.ResponseHeaders)
+			resp = &extprocv3.ProcessingResponse{
+				Response: &extprocv3.ProcessingResponse_ResponseHeaders{
+					ResponseHeaders: &extprocv3.HeadersResponse{},
+				},
+			}
 		case *extprocv3.ProcessingRequest_RequestBody:
 			resp = &extprocv3.ProcessingResponse{
 				Response: &extprocv3.ProcessingResponse_RequestBody{
@@ -160,12 +151,6 @@ func upstreamScheme(values []string) (string, bool) {
 	return "", false
 }
 
-// target is where a signed request went: host is the canonical authority,
-// which has no port once the rules have refused every other.
-type target struct {
-	host, path string
-}
-
 func parseHeaders(h *extprocv3.HttpHeaders, schemeHeader string) incoming {
 	var r incoming
 
@@ -196,13 +181,11 @@ func parseHeaders(h *extprocv3.HttpHeaders, schemeHeader string) incoming {
 	return r
 }
 
-// requestHeaders decides on a request. It returns the request's target when
-// it lets through a caller's request, nil otherwise.
 func (s *Server) requestHeaders(
 	ctx context.Context,
 	req *extprocv3.ProcessingRequest,
 	h *extprocv3.HttpHeaders,
-) (*extprocv3.ProcessingResponse, *target) {
+) *extprocv3.ProcessingResponse {
 	md := map[string]any{"keyid": s.cfg.SigningKey.KeyID}
 
 	internal, addr := source(req.GetAttributes())
@@ -212,7 +195,7 @@ func (s *Server) requestHeaders(
 
 	scheme, ok := upstreamScheme(r.schemes)
 	if !ok {
-		return s.refuse(md, http.StatusForbidden, "scheme"), nil
+		return s.refuse(md, http.StatusForbidden, "scheme")
 	}
 
 	v := rules.Check(rules.Request{
@@ -223,36 +206,27 @@ func (s *Server) requestHeaders(
 		Headers:   r.headers,
 	})
 	if !v.OK {
-		return s.refuse(md, v.Status, v.Reason), nil
+		return s.refuse(md, v.Status, v.Reason)
 	}
 
 	canon := sign.CanonicalAuthority(scheme, r.authority)
 	if canon == "" {
-		return s.refuse(md, http.StatusForbidden, "target"), nil
+		return s.refuse(md, http.StatusForbidden, "target")
 	}
 
 	origin := robots.Origin{Scheme: scheme, Authority: canon}
-	if reason, rule := s.robotsVerdict(ctx, md, internal, origin, r.path); reason != "" {
-		var extra []*corev3.HeaderValueOption
-
-		if reason == "robots" {
-			if c, ok := s.robotsCooldown(canon, r.path, rule); ok {
-				c.record(md)
-				extra = append(extra, header(cooldownHeader, c.String()))
-			}
-		}
-
-		return s.refuse(md, http.StatusForbidden, reason, extra...), nil
+	if reason := s.robotsVerdict(ctx, md, internal, origin, r.path); reason != "" {
+		return s.refuse(md, http.StatusForbidden, reason)
 	}
 
 	sigAuthority := sign.SignatureAuthority(scheme, r.authority)
 	if sigAuthority == "" {
-		return s.refuse(md, http.StatusForbidden, "target"), nil
+		return s.refuse(md, http.StatusForbidden, "target")
 	}
 
 	sig, err := s.signer.Headers(ctx, sigAuthority)
 	if err != nil || len(sig) == 0 {
-		return s.refuse(md, http.StatusServiceUnavailable, "signing"), nil
+		return s.refuse(md, http.StatusServiceUnavailable, "signing")
 	}
 
 	// Last, so only a request that goes out takes the origin's slot. Refused,
@@ -261,69 +235,22 @@ func (s *Server) requestHeaders(
 		if wait := s.pacer.Pace(origin); wait > 0 {
 			secs := int64((wait + time.Second - 1) / time.Second)
 			return s.refuse(md, http.StatusTooManyRequests, "crawl-delay",
-				header("retry-after", strconv.FormatInt(secs, 10))), nil
+				header("retry-after", strconv.FormatInt(secs, 10)))
 		}
 	}
 
 	md["verdict"] = "ok"
 	s.count("ok")
 
-	var signed *target
-	if !internal {
-		signed = &target{host: canon, path: r.path}
-	}
-
-	// The route cache stays: crawl-signer changes no header Envoy routes by,
+	// The route cache stays: crawl-signer sets no header Envoy routes by,
 	// and removes headers, such as the scheme header, that a route chosen
-	// again would need.
+	// again might match.
 	return &extprocv3.ProcessingResponse{
 		Response: &extprocv3.ProcessingResponse_RequestHeaders{
 			RequestHeaders: &extprocv3.HeadersResponse{
 				Response: &extprocv3.CommonResponse{
 					Status:         extprocv3.CommonResponse_CONTINUE,
 					HeaderMutation: s.mutation(sig, r.headers),
-				},
-			},
-		},
-		DynamicMetadata: metadata(md),
-	}, signed
-}
-
-// responseHeaders declares a domain cooldown when the origin denied a signed
-// request. Anything else, including a cooldown crawl-signer can't scope,
-// passes the response through unchanged: the origin has answered, and only
-// the request path refuses.
-func (s *Server) responseHeaders(
-	signed *target,
-	h *extprocv3.HttpHeaders,
-) *extprocv3.ProcessingResponse {
-	pass := &extprocv3.ProcessingResponse{
-		Response: &extprocv3.ProcessingResponse_ResponseHeaders{
-			ResponseHeaders: &extprocv3.HeadersResponse{},
-		},
-	}
-
-	if signed == nil || !denied(h) {
-		return pass
-	}
-
-	c, err := s.domainCooldown(signed.host, signed.path)
-	if err != nil {
-		log.Printf("no cooldown for a denial by %s: %v", signed.host, err)
-
-		return pass
-	}
-
-	md := map[string]any{}
-	c.record(md)
-
-	return &extprocv3.ProcessingResponse{
-		Response: &extprocv3.ProcessingResponse_ResponseHeaders{
-			ResponseHeaders: &extprocv3.HeadersResponse{
-				Response: &extprocv3.CommonResponse{
-					HeaderMutation: &extprocv3.HeaderMutation{
-						SetHeaders: []*corev3.HeaderValueOption{header(cooldownHeader, c.String())},
-					},
 				},
 			},
 		},
@@ -354,21 +281,22 @@ func (s *Server) caller(ctx context.Context, md map[string]any, internal bool, a
 	}
 }
 
-// robotsVerdict records robots.txt's outcome in md and returns the refusal
-// reason, or "" if the request may go ahead, and the disallowing rule.
+// robotsVerdict records robots.txt's outcome in md, and the rule that
+// disallows the path, and returns the refusal reason, or "" if the request
+// may go ahead.
 func (s *Server) robotsVerdict(
 	ctx context.Context,
 	md map[string]any,
 	internal bool,
 	o robots.Origin,
 	path string,
-) (string, string) {
+) string {
 	if internal {
 		// crawl-signer's own robots.txt fetches, redirects included: checking
 		// robots.txt here would wait on the very fetch that is in flight.
 		md["robots"] = "skipped"
 
-		return "", ""
+		return ""
 	}
 
 	outcome, rule := s.robots.Check(ctx, o, path)
@@ -376,11 +304,13 @@ func (s *Server) robotsVerdict(
 
 	switch outcome {
 	case robots.Allowed:
-		return "", ""
+		return ""
 	case robots.Disallowed:
-		return "robots", rule
+		md["robots_rule"] = rule
+
+		return "robots"
 	default:
-		return "robots-unavailable", ""
+		return "robots-unavailable"
 	}
 }
 

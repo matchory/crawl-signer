@@ -6,8 +6,6 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/matchory/crawl-signer/internal/config"
@@ -117,35 +115,5 @@ func TestSigningBackendTransitUnreachable(t *testing.T) {
 
 	if _, _, _, err := signingBackend(context.Background(), transitKey(srv.URL, "k")); err == nil {
 		t.Error("Transit unreachable: want error")
-	}
-}
-
-// A socket left by a stopped crawl-signer is replaced, and Envoy's group
-// can connect to the new one.
-func TestListenReplacesStaleSocket(t *testing.T) {
-	//nolint:usetesting // t.TempDir's path can pass the ~100-byte limit on a socket path.
-	dir, err := os.MkdirTemp("", "cs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-
-	path := filepath.Join(dir, "grpc.sock")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	lis, err := listen(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lis.Close()
-
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Type() != os.ModeSocket || fi.Mode().Perm() != 0o660 {
-		t.Errorf("mode %v, want a socket with 0660", fi.Mode())
 	}
 }

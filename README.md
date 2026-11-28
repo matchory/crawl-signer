@@ -30,12 +30,9 @@ For every request, in this order:
   removes every other header except six content-negotiation and caching headers, including cookies and
   credentials. `X-Forwarded-Proto` stays, because Envoy matches no route without it, so your route config
   must strip it (`request_headers_to_remove`).
-- **Cooldowns.** When an origin denies a signed request (`401`, `402`, `403`, `451` or a challenge page), or
-  robots.txt disallows it, crawl-signer adds an `Egress-Cooldown` header that tells the caller to leave the domain,
-  or the disallowed path, alone for 14 to 28 days.
 
-A request crawl-signer can't decide on is refused, never sent unchecked. Each refusal says why in a refusal header,
-and every verdict reaches Envoy's access log and a Prometheus counter.
+A request crawl-signer can't decide on is refused, never sent unchecked. Each refusal says why in an
+`X-Crawl-Gateway-Refusal` header, and every verdict reaches Envoy's access log and a Prometheus counter.
 
 ## Quick start
 
@@ -54,9 +51,6 @@ crawl-signer -config /etc/crawl-signer/config.json
   "signature_agent": "https://bot.example.com",
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 67108864,
-  "scheme_header": "x-egress-scheme",
-  "refusal_header": "x-egress-refusal",
-  "public_suffix_list": "/usr/share/publicsuffix/public_suffix_list.dat",
   "signing_key": { "private_key": { "filename": "/etc/crawl-signer/key.pem" } }
 }
 ```

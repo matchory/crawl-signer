@@ -59,7 +59,8 @@ crawl-signer refuses:
 - a request with `Transfer-Encoding` or a `Content-Length` other than `0`
   (`413 body`);
 - a port other than 443 for https or 80 for http (`403 port`);
-- a scheme header (`scheme_header`) other than one `http` or `https` (`403 scheme`);
+- a scheme header (`scheme_header`, `X-Crawl-Scheme` by default) other than
+  one `http` or `https` (`403 scheme`);
 - an authority with user information, an IPv6 zone, or a character outside
   letters, digits, `-`, `.` and `_` (`403 target`);
 - `localhost` and its subdomains, and a literal address in a private,
@@ -136,9 +137,7 @@ Assumes: E1.
 
 Every answer carries Envoy dynamic metadata in the `crawl` namespace: the
 caller, the verdict (`ok` or the refusal's reason), the robots.txt outcome
-and the `keyid`. Every verdict increments `crawl_signer_requests_total`. A
-request for which crawl-signer declares a cooldown also carries
-`cooldown_until`, `cooldown_scope`, `cooldown_domain` and `cooldown_path`.
+and the `keyid`. Every verdict increments `crawl_signer_requests_total`.
 
 ### G7: Only Envoy's configuration can exempt a request from robots.txt
 
@@ -195,7 +194,7 @@ valid for an hour; without one, the listener answers `503`.
 
 | ID | Property | Ensured by |
 | --- | --- | --- |
-| E1 | Envoy runs with an equivalent of `examples/envoy.yaml`: `ext_proc` with `failure_mode_allow: false` before the forward proxy, routes that choose the plain-http cluster by the scheme header crawl-signer reads, the refusal header and `egress-cooldown` removed from origins' responses, `crawl.internal` listener metadata only on the internal listener, and an access log with the `crawl` metadata | operator |
+| E1 | Envoy runs with an equivalent of `examples/envoy.yaml`: `ext_proc` with `failure_mode_allow: false` before the forward proxy, routes that choose the plain-http cluster by the scheme header crawl-signer reads, `crawl.internal` listener metadata only on the internal listener, and an access log with the `crawl` metadata | operator |
 | E2 | Only crawl-signer can connect to Envoy's internal listener, and only Envoy to crawl-signer's socket | operator, file permissions |
 | E3 | The host's firewall stops Envoy from connecting to internal addresses, and stops everything but Envoy from sending from the gateway's published addresses | operator |
 | E4 | Only crawl-signer can read the private key, or use the Transit key, and only to sign and to read its public part | operator, OpenBao or Vault policy |

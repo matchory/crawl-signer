@@ -72,7 +72,7 @@ func TestParse(t *testing.T) {
 	}
 }
 
-// The deciding rule's pattern becomes a cooldown's path.
+// The deciding rule is reported, for a refusal to name it.
 func TestAllowedPattern(t *testing.T) {
 	r := Parse(
 		[]byte(

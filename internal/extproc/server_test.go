@@ -107,26 +107,11 @@ func (f *fakeWhois) Lookup(_ context.Context, a netip.Addr) (whois.Caller, error
 	return f.caller, f.err
 }
 
-// fakeDomains takes the last two labels as the domain, and fails for one
-// host.
-type fakeDomains struct{ fail string }
-
-func (f fakeDomains) Domain(host, _ string) (string, error) {
-	if host == f.fail {
-		return "", errors.New("a public suffix")
-	}
-	labels := strings.Split(host, ".")
-	return strings.Join(labels[max(0, len(labels)-2):], "."), nil
-}
-
 var cfg = config.Config{
 	UserAgent: "Mozilla/5.0 (compatible; ExampleBot/1.0)", From: "bot@example.com",
-	SchemeHeader: "x-egress-scheme", RefusalHeader: "x-egress-refusal",
+	SchemeHeader: "x-route-scheme", RefusalHeader: "x-refusal",
 	SigningKey: config.SigningKey{KeyID: "K"},
 }
-
-// now is the fixture's clock.
-var now = time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 
 type fixture struct {
 	robots *fakeRobots
@@ -143,8 +128,7 @@ func newFixture() *fixture {
 			caller: whois.Caller{Node: "worker-1", Tags: []string{"tag:example-crawler"}},
 		},
 	}
-	f.srv = New(cfg, f.robots, f.robots, f.signer, f.whois, fakeDomains{fail: "suffix.example"})
-	f.srv.now = func() time.Time { return now }
+	f.srv = New(cfg, f.robots, f.robots, f.signer, f.whois)
 	return f
 }
 
@@ -240,7 +224,7 @@ func assertRefusal(t *testing.T, r *extprocv3.ProcessingResponse, status int, re
 	}
 	var got string
 	for _, h := range ir.GetHeaders().GetSetHeaders() {
-		if strings.EqualFold(h.GetHeader().GetKey(), "X-Egress-Refusal") {
+		if strings.EqualFold(h.GetHeader().GetKey(), "X-Refusal") {
 			got = string(h.GetHeader().GetRawValue())
 		}
 	}
@@ -288,13 +272,19 @@ func TestRobotsRefusal(t *testing.T) {
 	for _, c := range []struct {
 		outcome robots.Outcome
 		reason  string
-	}{{robots.Disallowed, "robots"}, {robots.Unavailable, "robots-unavailable"}} {
+		rule    string
+	}{{robots.Disallowed, "robots", "/private"}, {robots.Unavailable, "robots-unavailable", ""}} {
 		f := newFixture()
-		f.robots.outcome = c.outcome
+		f.robots.outcome, f.robots.rule = c.outcome, c.rule
 		r := f.run(t, request(callerAddr))
 		assertRefusal(t, r, 403, c.reason)
 		if len(f.signer.calls) != 0 {
 			t.Errorf("%s: signed a refused request", c.reason)
+		}
+		// The rule that disallowed the path, for the access log.
+		got, ok := meta(t, r)["robots_rule"]
+		if ok != (c.rule != "") || got.GetStringValue() != c.rule {
+			t.Errorf("%s: robots_rule %v", c.reason, got)
 		}
 	}
 }
@@ -374,28 +364,21 @@ func TestSchemeHeader(t *testing.T) {
 	// Envoy routes by exact value, so crawl-signer accepts no other.
 	for _, v := range []string{"ftp", "", "HTTP", "https "} {
 		f := newFixture()
-		assertRefusal(t, f.run(t, request(callerAddr, "x-egress-scheme", v)), 403, "scheme")
+		assertRefusal(t, f.run(t, request(callerAddr, "x-route-scheme", v)), 403, "scheme")
 	}
 	f := newFixture()
 	assertRefusal(t, f.run(t, request(callerAddr,
-		"x-egress-scheme", "http", "x-egress-scheme", "http")), 403, "scheme")
+		"x-route-scheme", "http", "x-route-scheme", "http")), 403, "scheme")
 
 	for _, v := range []string{"http", "https"} {
 		f := newFixture()
-		_, remove := mutation(t, f.run(t, request(callerAddr, "x-egress-scheme", v)))
+		_, remove := mutation(t, f.run(t, request(callerAddr, "x-route-scheme", v)))
 		if f.robots.calls[0].origin.Scheme != v {
 			t.Errorf("%s: robots origin %+v", v, f.robots.calls[0])
 		}
-		if !slices.Contains(remove, "x-egress-scheme") {
+		if !slices.Contains(remove, "x-route-scheme") {
 			t.Errorf("%s: scheme header not removed: %v", v, remove)
 		}
-	}
-
-	// The 0.x header means nothing now: https, and removed.
-	f = newFixture()
-	_, remove := mutation(t, f.run(t, request(callerAddr, "x-crawl-scheme", "http")))
-	if f.robots.calls[0].origin.Scheme != "https" || !slices.Contains(remove, "x-crawl-scheme") {
-		t.Errorf("x-crawl-scheme: robots %+v, remove %v", f.robots.calls[0], remove)
 	}
 }
 
@@ -465,7 +448,7 @@ func TestTracingHeadersRemoved(t *testing.T) {
 
 func TestPlainHTTP(t *testing.T) {
 	f := newFixture()
-	r := f.run(t, request(callerAddr, "x-egress-scheme", "http"))
+	r := f.run(t, request(callerAddr, "x-route-scheme", "http"))
 	set, _ := mutation(t, r)
 	for name := range set {
 		if strings.HasPrefix(name, "x-") {
@@ -479,7 +462,7 @@ func TestPlainHTTP(t *testing.T) {
 	f = newFixture()
 	assertRefusal(
 		t,
-		f.run(t, request(callerAddr, "x-egress-scheme", "http", ":authority", "example.com:443")),
+		f.run(t, request(callerAddr, "x-route-scheme", "http", ":authority", "example.com:443")),
 		403,
 		"port",
 	)
@@ -539,7 +522,7 @@ func TestCaller(t *testing.T) {
 
 	// Without a whois source, every caller is unknown.
 	f = newFixture()
-	f.srv = New(cfg, f.robots, f.robots, f.signer, nil, fakeDomains{})
+	f.srv = New(cfg, f.robots, f.robots, f.signer, nil)
 	r = f.run(t, request(callerAddr))
 	mutation(t, r)
 	if c := meta(t, r)["caller"].GetStringValue(); c != "unknown" {

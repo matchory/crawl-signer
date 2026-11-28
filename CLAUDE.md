@@ -39,7 +39,6 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 | `internal/directory` | The signed key directory `directory_listen` serves |
 | `internal/extproc` | The ext_proc server: one verdict per request, header mutation, dynamic metadata |
 | `internal/whois` | Optional Tailscale caller lookup |
-| `internal/psl` | The Public Suffix List file, re-read when its mtime changes, and the domain a cooldown covers |
 | `internal/metrics` | Prometheus metrics, as decorators around the fetcher and the backend |
 | `internal/config` | The JSON config; `DataSource` mirrors Envoy's (filename / environment_variable / inline_string) |
 | `cmd/crawl-signer` | Wiring; `signingBackend` picks the key and resolves the keyid |
@@ -48,22 +47,17 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 ## Request flow
 
 `extproc.Server.requestHeaders`: caller (listener metadata `crawl.internal`, optional whois) → scheme
-(`scheme_header`, which Envoy also routes by) → `rules.Check` → `robots.Check` (skipped for internal) →
+(`scheme_header`, which Envoy routes by too) → `rules.Check` → `robots.Check` (skipped for internal) →
 `signer.Headers` → `Pacer.Pace` (skipped for internal; last, so only a request that goes out takes the slot) →
 `mutation` (set identity, remove everything not allowlisted), without `ClearRouteCache`. Any refusal is an
-`ImmediateResponse` with `<refusal_header>: <reason>`; the reason is also the `verdict` metadata and metric label. A
-`robots` refusal carries a path-scoped `Egress-Cooldown`.
-
-`extproc.Server.responseHeaders`: for a caller's request that was let through, a 401, 402, 403, 451 or
-`cf-mitigated: challenge` adds a domain-scoped `Egress-Cooldown` (domain from `internal/psl`) and the `cooldown_*`
-metadata. Anything it can't do passes the response through unchanged: never fail the response path.
+`ImmediateResponse` with `<refusal_header>: <reason>`; the reason is also the `verdict` metadata and metric label.
 
 ## Rules that are easy to break
 
 - Fail closed. Anything crawl-signer can't decide on is refused.
 - Keep `host` and `x-forwarded-proto` out of `RemoveHeaders`: Envoy matches no route without `x-forwarded-proto`
-  after the route cache is cleared. Don't clear the route cache: a gateway's route can match headers crawl-signer
-  removes, such as the scheme header. The end-to-end test catches this; unit tests don't.
+  after the route cache is cleared. Don't clear it: a route may match a header crawl-signer removes. The end-to-end
+  test catches this; unit tests don't.
 - Two authority forms (`internal/sign/base.go`): `CanonicalAuthority` keys the caches; `SignatureAuthority` is
   `@authority` and keeps a trailing dot, because Envoy forwards it as received.
 - `Signature-Agent` defaults to the structured-string form (`"https://…"`, no `key` parameter): Cloudflare fails the

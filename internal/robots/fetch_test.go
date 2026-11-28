@@ -32,8 +32,8 @@ func gateway(t *testing.T, h http.HandlerFunc) *HTTPFetcher {
 	t.Cleanup(func() { srv.Close() })
 	return &HTTPFetcher{
 		Socket:        sock,
-		SchemeHeader:  "x-egress-scheme",
-		RefusalHeader: "X-Egress-Refusal",
+		SchemeHeader:  "x-route-scheme",
+		RefusalHeader: "X-Refusal",
 	}
 }
 
@@ -41,7 +41,7 @@ func TestFetchRequestShape(t *testing.T) {
 	type seen struct{ uri, host, scheme string }
 	got := make(chan seen, 2)
 	f := gateway(t, func(w http.ResponseWriter, r *http.Request) {
-		got <- seen{r.RequestURI, r.Host, r.Header.Get("X-Egress-Scheme")}
+		got <- seen{r.RequestURI, r.Host, r.Header.Get("X-Route-Scheme")}
 		w.Header().Set("Cache-Control", "public, Max-Age=7200")
 		fmt.Fprint(w, "User-agent: *\nDisallow: /x\n")
 	})
@@ -73,7 +73,7 @@ func TestFetchEdgeCases(t *testing.T) {
 		2048,
 	) + "Disallow: /late\n"
 	f := gateway(t, func(w http.ResponseWriter, r *http.Request) {
-		scheme := r.Header.Get("X-Egress-Scheme")
+		scheme := r.Header.Get("X-Route-Scheme")
 		switch {
 		case r.Host == "old.example" && scheme == "":
 			http.Redirect(w, r, "http://new.example/robots.txt", http.StatusMovedPermanently)
@@ -101,7 +101,7 @@ func TestFetchEdgeCases(t *testing.T) {
 			}
 			fmt.Fprint(w, "User-agent: *\nDisallow: /rel\n")
 		case r.Host == "refused.example":
-			w.Header().Set("X-Egress-Refusal", "destination not allowed")
+			w.Header().Set("X-Refusal", "destination not allowed")
 			http.Error(w, "refused", http.StatusForbidden)
 		case r.Host == "oneline.example":
 			fmt.Fprint(w, "User-agent: * Disallow: /"+strings.Repeat("x", 2<<20))

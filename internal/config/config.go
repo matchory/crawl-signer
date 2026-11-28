@@ -32,14 +32,10 @@ type Config struct {
 	// SchemeHeader is the request header Envoy routes by and crawl-signer
 	// reads the upstream scheme from: http or https, https when absent.
 	SchemeHeader string `json:"scheme_header"`
-	// RefusalHeader carries the reason on a response crawl-signer refuses;
-	// Envoy must remove it from origins' responses.
-	RefusalHeader string `json:"refusal_header"`
-	// PublicSuffixList is the path of a Public Suffix List file, which names
-	// the domain a cooldown covers.
-	PublicSuffixList string     `json:"public_suffix_list"`
-	TailscaleWhois   bool       `json:"tailscale_whois"`
-	SigningKey       SigningKey `json:"signing_key"`
+	// RefusalHeader carries the reason on a response crawl-signer refuses.
+	RefusalHeader  string     `json:"refusal_header"`
+	TailscaleWhois bool       `json:"tailscale_whois"`
+	SigningKey     SigningKey `json:"signing_key"`
 }
 
 // SigningKey says where the Ed25519 signing key is: exactly one of
@@ -84,6 +80,12 @@ const (
 // DefaultMaxCrawlDelaySeconds is the Crawl-delay cap when none is configured.
 const DefaultMaxCrawlDelaySeconds = 60
 
+// The headers' names when none are configured.
+const (
+	DefaultSchemeHeader  = "x-crawl-scheme"
+	DefaultRefusalHeader = "x-crawl-gateway-refusal"
+)
+
 // DefaultTransitMount is the mount Transit is read from when Mount is empty.
 const DefaultTransitMount = "transit"
 
@@ -109,6 +111,14 @@ func Load(path string) (Config, error) {
 
 	if c.MaxCrawlDelaySeconds == 0 {
 		c.MaxCrawlDelaySeconds = DefaultMaxCrawlDelaySeconds
+	}
+
+	if c.SchemeHeader == "" {
+		c.SchemeHeader = DefaultSchemeHeader
+	}
+
+	if c.RefusalHeader == "" {
+		c.RefusalHeader = DefaultRefusalHeader
 	}
 
 	// Envoy hands crawl-signer header names in lowercase.
@@ -165,9 +175,6 @@ func (c Config) validate() error {
 		{"user_agent", c.UserAgent},
 		{"signature_agent", c.SignatureAgent},
 		{"robots_agent", c.RobotsAgent},
-		{"scheme_header", c.SchemeHeader},
-		{"refusal_header", c.RefusalHeader},
-		{"public_suffix_list", c.PublicSuffixList},
 	} {
 		if f.value == "" {
 			return fmt.Errorf("config: %s is required", f.name)

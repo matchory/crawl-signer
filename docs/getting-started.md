@@ -3,9 +3,7 @@
 By the end of this page, a request you send through Envoy reaches a site with your bot's `User-Agent` and a
 Web Bot Auth signature, and a request robots.txt disallows is refused.
 
-You need a Linux host (amd64 or arm64) with Docker, `curl`, `jq`, `openssl` and the Public Suffix List
-(`/usr/share/publicsuffix/public_suffix_list.dat`, from the `publicsuffix` package on Debian and Ubuntu), and access to
-the internet. Envoy runs
+You need a Linux host (amd64 or arm64) with Docker, `curl`, `jq` and `openssl`, and access to the internet. Envoy runs
 in a container; crawl-signer runs as a process. The example bot is `ExampleBot`.
 
 ## 1. Download crawl-signer
@@ -14,7 +12,7 @@ Download the binary and `SHA256SUMS` from the [latest release](https://github.co
 and check them:
 
 ```bash
-version=1.0.0
+version=0.2.0
 arch=$(dpkg --print-architecture 2>/dev/null || echo amd64)
 curl -sSLO "https://github.com/matchory/crawl-signer/releases/download/v${version}/crawl-signer_${version}_linux_${arch}"
 curl -sSLO "https://github.com/matchory/crawl-signer/releases/download/v${version}/SHA256SUMS"
@@ -52,9 +50,6 @@ Save this as `config.json`:
   "signature_agent": "https://bot.example.com",
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 16777216,
-  "scheme_header": "x-egress-scheme",
-  "refusal_header": "x-egress-refusal",
-  "public_suffix_list": "/usr/share/publicsuffix/public_suffix_list.dat",
   "signing_key": { "private_key": { "filename": "key.pem" } }
 }
 ```
@@ -82,7 +77,7 @@ Then start crawl-signer in a second terminal:
 It prints the `keyid` it signs with:
 
 ```text
-crawl-signer v1.0.0 listening on /run/crawl-signer/grpc.sock, signing with keyid qxN8…
+crawl-signer v0.2.0 listening on /run/crawl-signer/grpc.sock, signing with keyid qxN8…
 ```
 
 ## 5. Send a request
@@ -119,12 +114,10 @@ curl -sS -D - -o /dev/null --proxy http://127.0.0.1:3128 http://httpbin.org/deny
 
 ```text
 HTTP/1.1 403 Forbidden
-x-egress-refusal: robots
-egress-cooldown: until=…; scope=path; host=httpbin.org; path=/deny
+x-crawl-gateway-refusal: robots
 ```
 
-The request never reached httpbin.org, and the cooldown tells your crawler to leave `/deny` alone for a few weeks.
-Envoy's log shows both requests and their verdicts:
+The request never reached httpbin.org. Envoy's log shows both requests and their verdicts:
 
 ```bash
 docker logs crawl-envoy 2>&1 | grep verdict | jq -c '{path, verdict, robots, response_code}'

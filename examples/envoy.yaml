@@ -4,9 +4,7 @@
 #
 # Callers send absolute-form http:// requests to 127.0.0.1:3128, as to any
 # HTTP proxy. Envoy asks crawl-signer about each request, then fetches it
-# over https (or http with x-egress-scheme: http) and returns the answer,
-# which crawl-signer sees too, to declare a cooldown when the origin denies
-# the crawler.
+# over https (or http with X-Crawl-Scheme: http) and returns the answer.
 #
 # The end-to-end test runs this file unchanged.
 
@@ -59,34 +57,30 @@ static_resources:
                   path: "%REQ(:PATH)%"
                   response_code: "%RESPONSE_CODE%"
                   response_flags: "%RESPONSE_FLAGS%"
-                  refusal: "%RESP(X-EGRESS-REFUSAL)%"
                   upstream_host: "%UPSTREAM_HOST%"
                   verdict: "%DYNAMIC_METADATA(crawl:verdict)%"
                   robots: "%DYNAMIC_METADATA(crawl:robots)%"
+                  robots_rule: "%DYNAMIC_METADATA(crawl:robots_rule)%"
                   keyid: "%DYNAMIC_METADATA(crawl:keyid)%"
-                  cooldown_until: "%DYNAMIC_METADATA(crawl:cooldown_until)%"
-                  cooldown_scope: "%DYNAMIC_METADATA(crawl:cooldown_scope)%"
-                  cooldown_domain: "%DYNAMIC_METADATA(crawl:cooldown_domain)%"
-                  cooldown_path: "%DYNAMIC_METADATA(crawl:cooldown_path)%"
           route_config: &routes
             name: crawl
             virtual_hosts:
             - name: any
               domains: ["*"]
               routes:
-              # The scheme header (crawl-signer's scheme_header) chooses
+              # X-Crawl-Scheme: http, crawl-signer's scheme_header, chooses
               # plain http. crawl-signer reads the same header and refuses
               # any value but http and https, so it checks and signs for the
-              # scheme the route sends to.
+              # scheme the route chose.
               - match:
                   prefix: /
                   headers:
-                  - name: x-egress-scheme
+                  - name: x-crawl-scheme
                     string_match: { exact: http }
                 route: { cluster: dfp_http, timeout: 300s }
                 request_headers_to_remove: &strip
                 # The scheme header, and what Envoy adds itself.
-                - x-egress-scheme
+                - x-crawl-scheme
                 - x-forwarded-for
                 - x-forwarded-proto
                 - x-envoy-external-address
@@ -96,15 +90,9 @@ static_resources:
                 - x-envoy-attempt-count
                 - x-envoy-original-path
                 - x-request-id
-                # Only crawl-signer may set these: an origin can't forge a
-                # refusal or a cooldown.
-                response_headers_to_remove: &forged
-                - x-egress-refusal
-                - egress-cooldown
               - match: { prefix: / }
                 route: { cluster: dfp_https, timeout: 300s }
                 request_headers_to_remove: *strip
-                response_headers_to_remove: *forged
           http_filters: &filters
           - name: envoy.filters.http.ext_proc
             typed_config:
@@ -114,12 +102,9 @@ static_resources:
               # When crawl-signer can't answer, Envoy refuses the request
               # instead of sending it unchecked and unsigned.
               failure_mode_allow: false
-              # The response headers, for the cooldown after an origin's
-              # denial. crawl-signer passes a response it can't handle
-              # through unchanged.
               processing_mode:
                 request_header_mode: SEND
-                response_header_mode: SEND
+                response_header_mode: SKIP
                 request_body_mode: NONE
                 response_body_mode: NONE
                 request_trailer_mode: SKIP

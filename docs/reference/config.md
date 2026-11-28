@@ -22,9 +22,8 @@ and prints which. A change takes effect at the next start. Secrets are read once
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 67108864,
   "max_crawl_delay_seconds": 60,
-  "scheme_header": "x-egress-scheme",
-  "refusal_header": "x-egress-refusal",
-  "public_suffix_list": "/usr/share/publicsuffix/public_suffix_list.dat",
+  "scheme_header": "x-crawl-scheme",
+  "refusal_header": "x-crawl-gateway-refusal",
   "tailscale_whois": false,
   "signing_key": { "private_key": { "filename": "/run/credentials/crawl-signer.service/key.pem" } }
 }
@@ -144,38 +143,21 @@ with `Crawl-delay: 86400` would otherwise allow one request a day.
 
 | Type | Default |
 | --- | --- |
-| string, a header name | required |
+| string, a header name | `x-crawl-scheme` |
 
 The request header that chooses plain http: `http` or `https`, exactly, and https without it. Envoy's routes must
-choose the plain-http cluster by the same header, and the [internal listener's](envoy-interface.md#the-internal-listener)
-must send a request without it over https: crawl-signer sends it with its own robots.txt fetches of a plain-http
-origin. crawl-signer removes it from the request it lets through.
-
-Envoy routes before crawl-signer runs, so crawl-signer checks and signs for the scheme the route chose. Whoever may set
-the header chooses the scheme: a caller, or a filter before crawl-signer that removes the caller's.
+choose the plain-http cluster by the same header, before crawl-signer runs, so crawl-signer checks and signs for the
+scheme the route chose. crawl-signer sends it with its own robots.txt fetches of a plain-http origin, and removes it
+from the requests it lets through.
 
 ## `refusal_header`
 
 | Type | Default |
 | --- | --- |
-| string, a header name | required |
+| string, a header name | `x-crawl-gateway-refusal` |
 
-The response header that carries the reason when crawl-signer refuses a request; 0.x used `x-crawl-gateway-refusal`.
-crawl-signer's robots.txt fetcher takes a response with it as Envoy's refusal, so Envoy's routes must remove it from
-origins' responses: otherwise an origin can fail its own robots.txt fetch, and every request to it is refused as
-`robots-unavailable`.
-
-## `public_suffix_list`
-
-| Type | Default |
-| --- | --- |
-| string, a file path | required |
-
-A [Public Suffix List](https://publicsuffix.org/list/) file, in its published format, which names the domain a
-[cooldown](envoy-interface.md#cooldowns) covers. Debian and Ubuntu install one at
-`/usr/share/publicsuffix/public_suffix_list.dat` with the `publicsuffix` package. crawl-signer refuses to start
-without a readable list that has its ICANN and private sections. It checks the file's modification time every minute
-and reads it again when it changed; a file it can't read, or one cut short mid-write, keeps the list in use.
+The response header that carries the reason when crawl-signer refuses a request. crawl-signer's robots.txt fetcher
+takes a response with it as Envoy's refusal, not the origin's answer.
 
 ## `tailscale_whois`
 

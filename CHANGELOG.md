@@ -9,37 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Cooldowns. When an origin answers a signed request with `401`, `402`,
-  `403` or `451`, or with `cf-mitigated: challenge` whatever the status,
-  crawl-signer adds `Egress-Cooldown: until=<RFC 3339>; scope=domain;
-  domain=<d>` to the response. A `robots` refusal carries `Egress-Cooldown:
-  until=<RFC 3339>; scope=path; host=<h>; path=<prefix>`, or domain scope
-  when the rule has `*` or `$`. `until` is 14 to 28 days ahead, drawn per
-  denial. The domain is the registrable domain by the Public Suffix List,
-  private section included, or the host and the first path segment when the
-  host is itself a public suffix.
-- The dynamic metadata has `cooldown_until`, `cooldown_scope`,
-  `cooldown_domain` and `cooldown_path` when a cooldown is declared.
-- `ext_proc` must send response headers (`response_header_mode: SEND`), as
-  `examples/envoy.yaml` does. A response crawl-signer can't handle passes
-  through unchanged.
+- `scheme_header` and `refusal_header` name the scheme and refusal headers;
+  they default to `x-crawl-scheme` and `x-crawl-gateway-refusal`.
+- The dynamic metadata has `robots_rule`, the robots.txt rule that disallowed
+  a request.
 
 ### Changed
 
-- The configuration has three new required fields; crawl-signer refuses to
-  start with a 0.2.0 file:
-  - `scheme_header`: the request header the upstream scheme is read from,
-    `http` or `https` exactly, https without it. It replaces
-    `X-Crawl-Scheme`. crawl-signer sends it with its own robots.txt fetches
-    of a plain-http origin.
-  - `refusal_header`: the header that carries a refusal's reason, in place
-    of the fixed `X-Crawl-Gateway-Refusal`.
-  - `public_suffix_list`: the path of a Public Suffix List file, re-read
-    when it changes.
-- `X-Crawl-Upstream` is gone. Envoy's routes choose the plain-http cluster by
-  the scheme header, before crawl-signer runs, and crawl-signer no longer
-  clears the route cache.
-- `X-Crawl-Scheme: https` was refused; the scheme header accepts `https`.
+- Envoy's routes choose the plain-http cluster by the scheme header, before
+  crawl-signer runs: crawl-signer no longer sets `X-Crawl-Upstream`, and no
+  longer clears the route cache. Change the routes as `examples/envoy.yaml`
+  does; its early header mutation is gone.
+- The scheme header accepts `https` as well as `http`; any other value, in
+  any other case, is refused.
+- crawl-signer's own robots.txt fetches send the configured scheme header.
 
 ## [0.2.0] - 2026-11-27
 

@@ -10,8 +10,7 @@ import (
 const valid = `{"listen":"/run/crawl-signer/grpc.sock","envoy_socket":"/run/envoy/internal.sock",
 "metrics_listen":"127.0.0.1:9100","user_agent":"Mozilla/5.0 (compatible; ExampleBot/1.0)",
 "from":"bot@example.com","signature_agent":"https://bot.example.com","robots_agent":"ExampleBot",
-"robots_cache_bytes":1048576,"tailscale_whois":true,"scheme_header":"X-Egress-Scheme",
-"refusal_header":"X-Egress-Refusal","public_suffix_list":"/usr/share/publicsuffix/public_suffix_list.dat",
+"robots_cache_bytes":1048576,"tailscale_whois":true,
 "signing_key":{"keyid":"kid","transit":{"address":"unix:///run/bao.sock","key":"web-bot-auth","version":2}}}`
 
 func write(t *testing.T, body string) string {
@@ -38,15 +37,8 @@ func TestLoadValid(t *testing.T) {
 	if c.MaxCrawlDelaySeconds != DefaultMaxCrawlDelaySeconds {
 		t.Errorf("max_crawl_delay_seconds defaults to %d", c.MaxCrawlDelaySeconds)
 	}
-	if c.SchemeHeader != "x-egress-scheme" || c.RefusalHeader != "x-egress-refusal" {
-		t.Errorf(
-			"scheme_header %q, refusal_header %q; want them lowercased",
-			c.SchemeHeader,
-			c.RefusalHeader,
-		)
-	}
-	if c.PublicSuffixList != "/usr/share/publicsuffix/public_suffix_list.dat" {
-		t.Errorf("public_suffix_list is %q", c.PublicSuffixList)
+	if c.SchemeHeader != DefaultSchemeHeader || c.RefusalHeader != DefaultRefusalHeader {
+		t.Errorf("scheme_header %q, refusal_header %q", c.SchemeHeader, c.RefusalHeader)
 	}
 	if c.Listen != "/run/crawl-signer/grpc.sock" || c.RobotsAgent != "ExampleBot" ||
 		!c.TailscaleWhois ||
@@ -107,11 +99,8 @@ func TestLoadRefuses(t *testing.T) {
 		{"signature_agent with user", `"signature_agent":"https://bot.example.com"`, `"signature_agent":"https://u@bot.example.com"`},
 		{"signature_agent_form", `"robots_agent"`, `"signature_agent_form":"list","robots_agent"`},
 		{"robots_cache_bytes", `"robots_cache_bytes":1048576`, `"robots_cache_bytes":0`},
-		{"scheme_header", `"scheme_header":"X-Egress-Scheme"`, `"scheme_header":""`},
-		{"scheme_header not a name", `"scheme_header":"X-Egress-Scheme"`, `"scheme_header":"x-egress scheme"`},
-		{"refusal_header", `"refusal_header":"X-Egress-Refusal",`, ``},
-		{"refusal_header not a name", `"refusal_header":"X-Egress-Refusal"`, `"refusal_header":"x:refusal"`},
-		{"public_suffix_list", `"public_suffix_list":"/usr/share/publicsuffix/public_suffix_list.dat"`, `"public_suffix_list":""`},
+		{"scheme_header not a name", `"robots_agent"`, `"scheme_header":"x scheme","robots_agent"`},
+		{"refusal_header not a name", `"robots_agent"`, `"refusal_header":"x:refusal","robots_agent"`},
 		{"max_crawl_delay_seconds", `"robots_cache_bytes"`, `"max_crawl_delay_seconds":-1,"robots_cache_bytes"`},
 		{"no key", `"keyid":"kid","transit":{"address":"unix:///run/bao.sock","key":"web-bot-auth","version":2}`, `"keyid":"kid"`},
 		{"both keys", `"version":2}`, `"version":2},"private_key":{"filename":"k"}`},
@@ -127,6 +116,21 @@ func TestLoadRefuses(t *testing.T) {
 		if _, err := Load(write(t, strings.Replace(valid, tc.old, tc.new, 1))); err == nil {
 			t.Errorf("%s: want error", tc.name)
 		}
+	}
+}
+
+func TestLoadHeaderNames(t *testing.T) {
+	c, err := Load(write(t, strings.Replace(valid, `"robots_agent"`,
+		`"scheme_header":"X-Route-Scheme","refusal_header":"X-Refusal","robots_agent"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SchemeHeader != "x-route-scheme" || c.RefusalHeader != "x-refusal" {
+		t.Errorf(
+			"scheme_header %q, refusal_header %q; want them lowercased",
+			c.SchemeHeader,
+			c.RefusalHeader,
+		)
 	}
 }
 

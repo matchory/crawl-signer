@@ -1,8 +1,6 @@
 // Command origin is the website in the end-to-end test. It serves robots.txt
 // files that differ by host and answers every other request with what it
 // received, including whether the request's Web Bot Auth signature verifies.
-// A request with the query parameter deny is answered 403, and one with
-// challenge with a challenge page, as a site that blocks the crawler would.
 //
 // It verifies signatures with its own code, not crawl-signer's, the way a
 // site that checks them would: the test then shows that crawl-signer's
@@ -157,18 +155,6 @@ func handler(site http.Handler, publicKey func() ed25519.PublicKey) http.Handler
 			default:
 				_, _ = w.Write([]byte(robots))
 			}
-
-			return
-		}
-
-		switch q := r.URL.Query(); {
-		case q.Has("deny"):
-			http.Error(w, "denied", http.StatusForbidden)
-
-			return
-		case q.Has("challenge"):
-			w.Header().Set("Cf-Mitigated", "challenge")
-			_, _ = w.Write([]byte("<!doctype html><title>Just a moment</title>"))
 
 			return
 		}

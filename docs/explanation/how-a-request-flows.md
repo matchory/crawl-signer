@@ -58,8 +58,8 @@ sequenceDiagram
 7. **Headers.** crawl-signer tells Envoy which headers to set and which to remove. The route stays as Envoy chose
    it; Envoy's route config removes the headers Envoy added itself.
 
-Envoy's dynamic forward proxy then resolves the name, opens the connection (TLS, with the origin's certificate
-checked, for https) and sends the request.
+   Envoy's dynamic forward proxy then resolves the name, opens the connection (TLS, with the origin's certificate
+   checked, for https) and sends the request.
 
 8. **Cooldown.** crawl-signer sees the origin's response headers. When the origin denied the crawler, with `401`,
    `402`, `403`, `451` or a challenge page, it adds a [cooldown](../reference/envoy-interface.md#cooldowns) for the

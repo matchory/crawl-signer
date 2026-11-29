@@ -29,8 +29,9 @@ none.
 
 The guarantees hold with the default configuration. Two switches give parts of
 them up, for operators who ensure them elsewhere: `skip_robots_txt` gives up
-G3 and G8, and `allow_internal_targets` the refusal of internal addresses in
-G2, which then rests on E3 alone.
+G3 and G8's Crawl-delay, while the pause on `Retry-After` still holds, and
+`allow_internal_targets` the refusal of internal addresses in G2, which then
+rests on E3 alone.
 
 A *caller* is a program that sends requests through the gateway. An *origin*
 is a site the gateway sends them to.
@@ -221,7 +222,9 @@ only what G1 to G4 allow.
 
 - A private header Envoy's route doesn't remove. crawl-signer passes on every
   header but the identity it sets, so a caller's credentials in a header the
-  route config doesn't list reach the origin.
+  route config doesn't list reach the origin. Keeping private headers from
+  origins is the operator's job (E1), not a guarantee: the list in
+  `examples/envoy.yaml` names common ones, not every header a caller uses.
 - A replayed signature. Web Bot Auth signatures cover the authority, not the
   path, and carry no nonce, so whoever sees a request can send another to the
   same host until the signature expires, at most 60 seconds later. Origins

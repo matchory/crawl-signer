@@ -93,3 +93,64 @@ func FuzzMatches(f *testing.F) {
 		}
 	})
 }
+
+// Guards: C1
+//
+// FuzzGroups: the group Parse selects, and its rules, decide as Google's
+// matcher does, of which grobotstxt is a port. Only where the two are meant
+// to agree: a path and a file that percent-encoding normalisation, dot
+// segments and merged slashes leave as they are, and a User-agent line whose
+// product token both read alike: grobotstxt lets a token hold digits and
+// punctuation, where Google's parser and Parse stop at them.
+func FuzzGroups(f *testing.F) {
+	f.Add("User-agent: *\nDisallow: /\nUser-agent: ExampleBot\nAllow: /\n", "/a")
+	f.Add("User-agent: ExampleBot2\nDisallow: /a\nUser-agent: *\nAllow: /\n", "/a")
+	f.Add(
+		"User-agent: a\nUser-agent: examplebot/1.0\nDisallow: /a$\n\nUser-agent: *\nDisallow: /b\n",
+		"/a",
+	)
+	f.Add("Disallow: /a\nUser-agent: * x\nDisallow: /b\nCrawl-delay: 1\nDisallow: /c\n", "/c")
+
+	f.Fuzz(func(t *testing.T, body, path string) {
+		if !strings.HasPrefix(path, "/") || !unchanged(path) || !unchanged(body) ||
+			strings.ContainsAny(path, "?# \t\r\n") || widerToken(body) {
+			return
+		}
+
+		r := Parse([]byte(body), agent)
+		if r.tooMany {
+			return
+		}
+
+		got, _ := r.Allowed(path)
+		if want := grobotstxt.AgentAllowed(body, agent, "https://example.com"+path); got != want {
+			t.Fatalf("%q is allowed: %v, grobotstxt says %v, by\n%s", path, got, want, body)
+		}
+	})
+}
+
+// unchanged reports whether normalisation leaves s alone, and grobotstxt's
+// own escaping does too.
+func unchanged(s string) bool {
+	for i := range len(s) {
+		if c := s[i]; c == '%' || c >= 0x7f || c < ' ' && c != '\n' && c != '\r' && c != '\t' ||
+			strings.IndexByte("\"<>\\^`{|}", c) >= 0 {
+			return false
+		}
+	}
+
+	return !strings.Contains(s, "//") && !strings.Contains(s, "/.")
+}
+
+// widerToken reports whether a User-agent line of body, in any spelling the
+// parser accepts, has a character only grobotstxt takes into a product token.
+func widerToken(body string) bool {
+	for line := range strings.FieldsFuncSeq(body, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "user") &&
+			strings.ContainsAny(line, "0123456789!#$&'*+.^`|~") {
+			return true
+		}
+	}
+
+	return false
+}

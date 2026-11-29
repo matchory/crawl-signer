@@ -4,7 +4,9 @@ import "strings"
 
 // RFC 9309 2.2.2 compares paths after percent-encoding normalisation: an
 // encoded unreserved character is decoded, every other escape has uppercase
-// hex, and a byte outside ASCII is encoded. Patterns and request paths go
+// hex, and a byte outside ASCII is encoded. So is a byte a URI can't hold
+// unencoded, such as a space, a quote or a backtick: a caller can send one
+// raw, and the origin reads it as its escape. Patterns and request paths go
 // through the same steps, so /%70rivate meets Disallow: /private. A request
 // path also has its dot segments resolved and repeated slashes merged, as an
 // origin would, so /pub/../private and //private meet it too.
@@ -45,7 +47,7 @@ func normalizePercent(s string) string {
 				writeEscape(&b, v)
 			}
 			i += 2
-		case c >= 0x80:
+		case c <= ' ' || c >= 0x7f || strings.IndexByte("\"<>\\^`{|}", c) >= 0:
 			writeEscape(&b, c)
 		default:
 			b.WriteByte(c)

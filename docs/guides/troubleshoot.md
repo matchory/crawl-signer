@@ -28,8 +28,11 @@ drops every copy.
 
 ### `robots-unavailable`
 
-The origin's robots.txt answered 429 or 5xx, or didn't answer, and crawl-signer has no copy from the last 30 days.
-`crawl_signer_robots_fetch_total` shows which, and crawl-signer logs nothing per fetch. Try the fetch as the gateway
+The origin's robots.txt answered 429 or 5xx, or didn't answer within 10 seconds, and crawl-signer has no copy from
+the last 30 days. The status is `503`: retry the request later. `crawl_signer_robots_fetch_total` shows which answer
+it was, and crawl-signer logs nothing per fetch. When `crawl_signer_robots_fetches_in_flight` stays at
+`crawl_signer_robots_fetches_limit`, fetches wait for each other: crawl-signer has just started, or your callers
+reach new origins faster than their robots.txt answers. Try the fetch as the gateway
 does, through the internal listener:
 
 ```bash

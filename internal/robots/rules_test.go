@@ -44,6 +44,11 @@ func TestParse(t *testing.T) {
 			allowed: map[string]bool{"/": false, "/a": false},
 		},
 		{
+			name:    "agent token ends at a digit or punctuation",
+			body:    "User-agent: ExampleBot2\nDisallow: /a\nUser-agent: ExampleBot!\nDisallow: /b\nUser-agent: *\nAllow: /\n",
+			allowed: map[string]bool{"/a": false, "/b": false, "/c": true},
+		},
+		{
 			name:    "empty disallow allows everything",
 			body:    "User-agent: ExampleBot\nDisallow:\n",
 			allowed: map[string]bool{"/": true, "/a": true},
@@ -145,7 +150,8 @@ const agent = "ExampleBot"
 func TestNormalizedMatching(t *testing.T) {
 	r := Parse([]byte("User-agent: *\n"+
 		"Disallow: /private\nDisallow: /%7Euser\nDisallow: /%c3%a4\n"+
-		"Disallow: /men\u00fc%20heute\nDisallow: /a%2fb\nDisallow: /dir/\nDisallow: /q?id=%41\n"), agent)
+		"Disallow: /men\u00fc%20heute\nDisallow: /a%2fb\nDisallow: /dir/\nDisallow: /q?id=%41\n"+
+		"Disallow: /tick%60\nDisallow: /quote\"\n"), agent)
 	for path, want := range map[string]bool{
 		"/%70rivate":          false,
 		"/pub/../private":     false,
@@ -164,6 +170,9 @@ func TestNormalizedMatching(t *testing.T) {
 		"/dir/.":              false,
 		"/dir":                true,
 		"/q?id=A":             false,
+		"/tick`":              false,
+		"/tick%60":            false,
+		"/quote%22":           false,
 		"/public":             true,
 		"/":                   true,
 	} {

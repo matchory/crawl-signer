@@ -116,6 +116,14 @@ func (m *Metrics) Cache(c *robots.Cache) {
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "crawl_signer_robots_cache_bytes", Help: "Size of the cached robots.txt rules.",
 		}, func() float64 { _, b := c.Stats(); return float64(b) }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "crawl_signer_robots_fetches_in_flight",
+			Help: "robots.txt fetches running; at the limit, new ones wait.",
+		}, func() float64 { n, _ := c.Fetching(); return float64(n) }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "crawl_signer_robots_fetches_limit",
+			Help: "The most robots.txt fetches that run at once.",
+		}, func() float64 { _, n := c.Fetching(); return float64(n) }),
 	)
 }
 

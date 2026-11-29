@@ -85,6 +85,12 @@ crawl_signer_robots_cache_hits_total 1
 # HELP crawl_signer_robots_cache_misses_total robots.txt checks that needed a fetch.
 # TYPE crawl_signer_robots_cache_misses_total counter
 crawl_signer_robots_cache_misses_total 3
+# HELP crawl_signer_robots_fetches_in_flight robots.txt fetches running; at the limit, new ones wait.
+# TYPE crawl_signer_robots_fetches_in_flight gauge
+crawl_signer_robots_fetches_in_flight 0
+# HELP crawl_signer_robots_fetches_limit The most robots.txt fetches that run at once.
+# TYPE crawl_signer_robots_fetches_limit gauge
+crawl_signer_robots_fetches_limit 256
 # HELP crawl_signer_robots_fetch_total robots.txt fetches by outcome.
 # TYPE crawl_signer_robots_fetch_total counter
 crawl_signer_robots_fetch_total{outcome="2xx"} 1
@@ -102,6 +108,8 @@ crawl_signer_sign_total{result="ok"} 1
 		"crawl_signer_robots_cache_entries",
 		"crawl_signer_robots_cache_hits_total",
 		"crawl_signer_robots_cache_misses_total",
+		"crawl_signer_robots_fetches_in_flight",
+		"crawl_signer_robots_fetches_limit",
 		"crawl_signer_robots_fetch_total",
 		"crawl_signer_sign_total",
 	}

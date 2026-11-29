@@ -19,11 +19,13 @@ A *caller* is a program that sends requests through the gateway. An *origin* is 
 Relies on: E1.
 
 crawl-signer applies the group of the origin's robots.txt that names the configured product token, or the `*` group if
-none does, as RFC 9309 and Google's parser select them. robots.txt is fetched for the scheme and authority of each
-request, so `http://` and `https://`, and each host and port, have their own.
+none does, as RFC 9309 and Google's parser select them: a `User-agent` line names the letters, `_` and `-` it starts
+with, so `ExampleBot/1.0` and `ExampleBot2` both name `ExampleBot`. robots.txt is fetched for the scheme and authority
+of each request, so `http://` and `https://`, and each host and port, have their own.
 
 A path and the patterns are compared after RFC 9309's percent-encoding normalisation: an encoded unreserved character
-is decoded, other escapes get uppercase hex, and a byte outside ASCII is encoded. The request path is also resolved as
+is decoded, other escapes get uppercase hex, and a byte outside ASCII, or one a URI can't hold unencoded such as a
+space, a quote or a backtick, is encoded. The request path is also resolved as
 an origin would: dot segments are removed and repeated slashes merged. So `/%70rivate`, `/pub/../private` and
 `//private` all meet `Disallow: /private`. A group with more than 10,000 distinct rules disallows every path.
 
@@ -59,7 +61,8 @@ An origin that answers a request crawl-signer let through, its own robots.txt fe
 and `Retry-After` (seconds or an HTTP date) is held for that long, capped at
 [`max_retry_after_seconds`](config.md#max_retry_after_seconds), an hour by default. Until then every request to it but
 crawl-signer's own fetches is refused with `429 retry-after` and `Retry-After` set to the seconds left,
-`skip_robots_txt` or not. A shorter `Retry-After` doesn't end a longer hold.
+`skip_robots_txt` or not. The hold is checked before robots.txt, so a refused request starts no fetch of an expired
+robots.txt either. A shorter `Retry-After` doesn't end a longer hold.
 
 ### C3: Only a fetch leaves: GET or HEAD without a body, to a public host on the scheme's default port
 
@@ -102,7 +105,7 @@ after the rules (C3) and robots.txt (C1) allowed it and it has a signature for i
 
 - the signing key gives no signature within 2 seconds, or failed less than 5 seconds ago, and no unexpired signature
   for the authority is cached: `503 signing`;
-- robots.txt can't be fetched and no usable copy is cached: `403 robots-unavailable`;
+- robots.txt can't be fetched and no usable copy is cached: `503 robots-unavailable`;
 - crawl-signer itself doesn't answer: Envoy refuses the request (E1).
 
 Plain http is chosen only by the scheme header set to `http`. Envoy's route chooses the cluster by the same header

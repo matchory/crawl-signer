@@ -48,8 +48,9 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 ## Request flow
 
 `extproc.Server.requestHeaders`: internal listener (listener metadata `crawl.internal`) → scheme
-(`scheme_header`, which Envoy routes by too) → `rules.Check` → `robots.Check` (skipped for internal) →
-`signer.Headers` → `Pacer.Pace` (skipped for internal; last, so only a request that goes out takes the slot) →
+(`scheme_header`, which Envoy routes by too) → `rules.Check` → `Pacer.Held` (skipped for internal; before
+robots.txt, so a held origin gets no fetch) → `robots.Check` (skipped for internal) → `signer.Headers` →
+`Pacer.Pace` (skipped for internal; last, so only a request that goes out takes the slot) →
 `mutation` (set the identity headers, touch nothing else: Envoy's route removes private headers), without
 `ClearRouteCache`. Any refusal is an
 `ImmediateResponse` with `<refusal_header>: <reason>`; the reason is also the `verdict` metadata and metric label.

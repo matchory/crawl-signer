@@ -5,6 +5,11 @@
 #   openssl genpkey -algorithm ed25519 -out key.pem && chmod 0644 key.pem
 #   docker compose up -d
 #   curl --proxy http://127.0.0.1:3128 http://example.com/
+#
+# A trial, not a deployment: Envoy is on the host's network with no firewall,
+# so a hostname that resolves to an internal address reaches it. Before the
+# gateway fetches URLs you didn't choose, restrict what Envoy can reach:
+# docs/guides/deploy-with-envoy.md.
 name: crawl-gateway
 
 services:

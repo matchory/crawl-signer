@@ -282,13 +282,14 @@ func TestHostnameDNSCantHoldRefused(t *testing.T) {
 func TestRobotsRefusal(t *testing.T) {
 	for _, c := range []struct {
 		outcome robots.Outcome
+		status  int
 		reason  string
 		rule    string
-	}{{robots.Disallowed, "robots", "/private"}, {robots.Unavailable, "robots-unavailable", ""}} {
+	}{{robots.Disallowed, 403, "robots", "/private"}, {robots.Unavailable, 503, "robots-unavailable", ""}} {
 		f := newFixture()
 		f.robots.outcome, f.robots.rule = c.outcome, c.rule
 		r := f.run(t, request())
-		assertRefusal(t, r, 403, c.reason)
+		assertRefusal(t, r, c.status, c.reason)
 		if len(f.signer.calls) != 0 {
 			t.Errorf("%s: signed a refused request", c.reason)
 		}

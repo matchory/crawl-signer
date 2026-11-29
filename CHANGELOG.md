@@ -34,7 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it changed.
 - `examples/envoy.yaml` logs the internal listener too, so robots.txt
   fetches and their redirects leave a record.
-- At most 256 robots.txt fetches run at once.
+- At most 256 robots.txt fetches run at once;
+  `crawl_signer_robots_fetches_in_flight` and
+  `crawl_signer_robots_fetches_limit` show how close a crawl is to that.
 - A container image, `ghcr.io/matchory/crawl-signer:<version>` for amd64
   and arm64, with the released binaries on distroless static and a build
   provenance attestation; `examples/compose.yaml` runs it with Envoy.
@@ -54,6 +56,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `robots-unavailable` is refused with `503`, not `403`: the robots.txt may
+  be readable later, and a caller that treats `403` as final would drop the
+  URL.
+- An origin's `Retry-After` hold is checked before robots.txt and the
+  signature, not after: a request to a held origin is refused as
+  `retry-after` even where robots.txt would refuse it, and starts no fetch of
+  an expired robots.txt and no call to the signing key.
+- A `User-agent` line in robots.txt names the letters, `_` and `-` it starts
+  with, as RFC 9309 defines a product token and Google's parser reads it:
+  `User-agent: ExampleBot2` now names `ExampleBot`. It named another bot
+  before, so its group was skipped for the `*` group.
+- At most 64 calls to Transit run at once; more wait for a connection within
+  their 2 seconds.
+- `docs/reference/compatibility.md` says what 1.x keeps: the signature
+  format follows what verifiers accept, and the durations and limits in the
+  guarantees can change where the guarantee still holds.
 - crawl-signer sets the identity headers (`User-Agent`, `From`,
   `Signature-Agent`, `Signature-Input`, `Signature`) and leaves every other
   header alone; the allowlist of six headers is gone. Envoy's route removes
@@ -81,6 +99,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Concurrent requests to an origin without a `Crawl-delay` are no longer
+  refused as `crawl-delay` now and then: the pacer read the time before
+  taking its lock, so a request could seem to come before the last one.
+- A robots.txt pattern with an escape such as `%60` or `%22` matches a path
+  that has the character unencoded, and the other way round: a byte a URI
+  can't hold unencoded is compared as its escape. `` /a`b `` passed
+  `Disallow: /a%60b` before.
 - `Retry-After` accepts digits only, as RFC 9110 defines delay-seconds:
   `+30` no longer holds an origin, and a value too large to parse holds it
   for `max_retry_after_seconds` instead of being ignored.

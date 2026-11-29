@@ -52,11 +52,12 @@ Every request therefore leaves with a signature that is valid for at least 10 mo
 seconds of clock difference to absorb. Requests don't wait on the key while a signature is cached, and concurrent
 requests for the same authority share one call to it.
 
-When the key can't be reached, crawl-signer reuses the cached signature for as long as it hasn't expired, then
-refuses with `signing`. After a failure it waits 5 seconds before calling the key again for that authority, so an
-outage costs one call per authority every 5 seconds, not one per request. crawl-signer logs a warning when signing
-starts to fail and a line when it works again. A Transit outage shorter than about 20 seconds goes unnoticed by most
-authorities.
+When the key can't be reached, crawl-signer reuses the cached signature for as long as it hasn't expired, then refuses
+with `signing`. After a failure it waits 5 seconds before calling the key again for that authority, so an outage costs
+one call per authority every 5 seconds, not one per request. crawl-signer logs a warning when signing starts to fail and
+a line when it works again. At most 64 calls to Transit run at once; the rest wait for a connection within their 2
+seconds, so a slow Transit isn't sent more the slower it gets. A Transit outage shorter than about 20 seconds goes
+unnoticed by most authorities.
 
 ## The key ID
 
@@ -64,7 +65,7 @@ Web Bot Auth identifies a key by its JWK thumbprint, so the same key always has 
 look it up in your directory. For a private key, crawl-signer computes it at startup and logs it:
 
 ```text
-crawl-signer v1.0.0 listening on /run/crawl-signer/grpc.sock, signing with keyid poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U
+2026/01/01 12:00:00 INFO crawl-signer started version=v1.0.0 listen=/run/crawl-signer/grpc.sock keyid=poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U
 ```
 
 With Transit you compute the thumbprint once and configure it, and crawl-signer checks it against the public part it

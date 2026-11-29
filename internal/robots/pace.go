@@ -86,10 +86,13 @@ func (p *Pacer) Pace(o Origin) time.Duration {
 	}
 	key := o.key()
 	d := min(p.delay(o), p.max)
-	now := p.now()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Read under the lock: a time read before it can be earlier than the
+	// last request's, which a request that waited for the lock would then
+	// seem to come before, and be refused without any Crawl-delay.
+	now := p.now()
 	p.sweep(now)
 	if last, ok := p.last[key]; ok && now.Before(last.Add(d)) {
 		return last.Add(d).Sub(now)

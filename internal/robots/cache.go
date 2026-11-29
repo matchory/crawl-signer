@@ -237,6 +237,10 @@ func (c *Cache) Stats() (int, int64) {
 	return len(c.entries), c.bytes
 }
 
+// Fetching returns the number of robots.txt fetches in flight, and the most
+// there can be: at the limit, a fetch waits for another to finish.
+func (c *Cache) Fetching() (int, int) { return len(c.slots), cap(c.slots) }
+
 // refresh fetches o's robots.txt into the cache and returns its entry.
 func (c *Cache) refresh(o Origin, key string) entry {
 	// A flight that finished just before this one started has already

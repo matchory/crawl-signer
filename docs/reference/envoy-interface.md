@@ -63,9 +63,9 @@ A `crawl-delay` or `retry-after` refusal also has `Retry-After`.
 | `port` | 403 | The port isn't the scheme's default: 443 for https, 80 for http |
 | `target` | 403 | The authority is malformed, has user information or an IPv6 zone, or names `localhost` or an internal address |
 | `robots` | 403 | robots.txt disallows the path |
-| `robots-unavailable` | 403 | robots.txt can't be fetched and no usable copy is cached |
+| `robots-unavailable` | 503 | robots.txt can't be fetched, or wasn't within 10 seconds, and no usable copy is cached. A later request can go through |
 | `crawl-delay` | 429 | The last request let through to the origin was less than its `Crawl-delay` ago. `Retry-After` gives the seconds left |
-| `retry-after` | 429 | The origin answered `429` or `503` with a `Retry-After` that hasn't passed. `Retry-After` gives the seconds left |
+| `retry-after` | 429 | The origin answered `429` or `503` with a `Retry-After` that hasn't passed. Checked before robots.txt, so it wins over `robots` and `robots-unavailable`. `Retry-After` gives the seconds left |
 | `signing` | 503 | The signing key gave no signature and none is cached |
 
 [C3](guarantees.md#c3-only-a-fetch-leaves-get-or-head-without-a-body-to-a-public-host-on-the-schemes-default-port)

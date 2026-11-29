@@ -77,7 +77,7 @@ Then start crawl-signer in a second terminal:
 It prints the `keyid` it signs with:
 
 ```text
-crawl-signer v1.0.0 listening on /run/crawl-signer/grpc.sock, signing with keyid qxN8…
+2026/01/01 12:00:00 INFO crawl-signer started version=v1.0.0 listen=/run/crawl-signer/grpc.sock keyid=qxN8…
 ```
 
 ## 5. Send a request
@@ -150,6 +150,7 @@ docker rm -f crawl-envoy
 ## Next
 
 - [Deploy with Envoy](guides/deploy-with-envoy.md) to run the gateway as services, restrict what it can reach and let
-  callers on other hosts in.
+  callers on other hosts in. Do this before the gateway fetches URLs you didn't choose: as set up here, a hostname
+  that resolves to an internal address reaches it.
 - [Become a verified bot](guides/become-a-verified-bot.md) to publish your key so sites can check the signature.
 - [How a request flows](explanation/how-a-request-flows.md) for what happened in step 5.

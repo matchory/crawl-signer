@@ -28,6 +28,7 @@ jobs:
           - { package: ./internal/robots, target: FuzzMatches }
           - { package: ./internal/robots, target: FuzzDisallowAll }
           - { package: ./internal/robots, target: FuzzMaxAge }
+          - { package: ./internal/robots, target: FuzzGroups }
           - { package: ./internal/extproc, target: FuzzHeaders }
 
     steps:

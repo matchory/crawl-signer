@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +22,6 @@ import (
 	"github.com/matchory/crawl-signer/internal/robots"
 	"github.com/matchory/crawl-signer/internal/rules"
 	"github.com/matchory/crawl-signer/internal/sign"
-	"github.com/matchory/crawl-signer/internal/whois"
 )
 
 const (
@@ -54,11 +52,6 @@ type Signer interface {
 	Headers(ctx context.Context, authority string) ([]rules.Header, error)
 }
 
-// Whois names the caller behind an address; *whois.Resolver implements it.
-type Whois interface {
-	Lookup(ctx context.Context, a netip.Addr) (whois.Caller, error)
-}
-
 // Server is Envoy's external processor: one verdict per request.
 type Server struct {
 	extprocv3.UnimplementedExternalProcessorServer
@@ -67,7 +60,6 @@ type Server struct {
 	robots Robots
 	pacer  Pacer
 	signer Signer
-	whois  Whois
 	now    func() time.Time
 
 	// Count, if set, is called once per request with its verdict.
@@ -75,9 +67,9 @@ type Server struct {
 }
 
 // New returns a Server. cfg.SigningKey.KeyID must be the key's resolved
-// keyid. w may be nil, which leaves every caller "unknown".
-func New(cfg config.Config, r Robots, p Pacer, s Signer, w Whois) *Server {
-	return &Server{cfg: cfg, robots: r, pacer: p, signer: s, whois: w, now: time.Now}
+// keyid.
+func New(cfg config.Config, r Robots, p Pacer, s Signer) *Server {
+	return &Server{cfg: cfg, robots: r, pacer: p, signer: s, now: time.Now}
 }
 
 // Process answers the messages of one ext_proc stream, which carries one
@@ -195,8 +187,7 @@ func (s *Server) requestHeaders(
 ) (*extprocv3.ProcessingResponse, *robots.Origin) {
 	md := map[string]any{"keyid": s.cfg.SigningKey.KeyID}
 
-	internal, addr := source(req.GetAttributes())
-	s.caller(ctx, md, internal, addr)
+	internal := onInternalListener(req.GetAttributes())
 
 	r := parseHeaders(h, s.cfg.SchemeHeader)
 
@@ -349,29 +340,6 @@ func pause(h *extprocv3.HttpHeaders, now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
-// caller names the caller in md: "internal" for crawl-signer's own fetches,
-// the tailnet node when whois knows it, "unknown" otherwise.
-func (s *Server) caller(ctx context.Context, md map[string]any, internal bool, addr netip.Addr) {
-	md["caller"], md["caller_tags"] = "unknown", []any{}
-
-	switch {
-	case internal:
-		md["caller"] = "internal"
-	case addr.IsValid() && s.whois != nil:
-		c, err := s.whois.Lookup(ctx, addr)
-		if err != nil {
-			return
-		}
-
-		tags := make([]any, len(c.Tags))
-		for i, t := range c.Tags {
-			tags[i] = t
-		}
-
-		md["caller"], md["caller_tags"] = c.Node, tags
-	}
-}
-
 // robotsVerdict records robots.txt's outcome in md, and the rule that
 // disallows the path, and returns the refusal reason, or "" if the request
 // may go ahead.
@@ -463,30 +431,18 @@ func (s *Server) mutation(sig, headers []rules.Header) *extprocv3.HeaderMutation
 // bool itself; on a listener without the metadata Envoy leaves it out.
 const InternalAttribute = `xds.listener_metadata.filter_metadata["crawl"]["internal"]`
 
-// source reports whether the request came in on Envoy's internal listener,
-// and the caller address for whois. Anything but InternalAttribute as the
-// boolean true, including a missing one, is a normal caller, so robots.txt
-// can only be skipped by Envoy's own config.
-func source(attrs map[string]*structpb.Struct) (bool, netip.Addr) {
-	var (
-		internal bool
-		addr     netip.Addr
-	)
-
+// onInternalListener reports whether the request came in on Envoy's internal
+// listener. Anything but InternalAttribute as the boolean true, including a
+// missing one, is a normal caller, so robots.txt can only be skipped by
+// Envoy's own config.
+func onInternalListener(attrs map[string]*structpb.Struct) bool {
 	for _, st := range attrs {
-		f := st.GetFields()
-		if v, ok := f[InternalAttribute].GetKind().(*structpb.Value_BoolValue); ok && v.BoolValue {
-			internal = true
-		}
-		if s := f["source.address"].GetStringValue(); s != "" {
-			if ap, err := netip.ParseAddrPort(s); err == nil {
-				addr = ap.Addr().Unmap()
-			} else if a, err := netip.ParseAddr(s); err == nil {
-				addr = a.Unmap()
-			}
+		if v, ok := st.GetFields()[InternalAttribute].GetKind().(*structpb.Value_BoolValue); ok &&
+			v.BoolValue {
+			return true
 		}
 	}
-	return internal, addr
+	return false
 }
 
 func (s *Server) refuse(

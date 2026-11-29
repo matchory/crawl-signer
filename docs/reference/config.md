@@ -24,7 +24,6 @@ and prints which. A change takes effect at the next start. Secrets are read once
   "max_crawl_delay_seconds": 60,
   "scheme_header": "x-crawl-scheme",
   "refusal_header": "x-crawl-gateway-refusal",
-  "tailscale_whois": false,
   "signing_key": { "private_key": { "filename": "/run/credentials/crawl-signer.service/key.pem" } }
 }
 ```
@@ -193,17 +192,6 @@ For callers whose own crawler applies robots.txt; a bot that verifies with Web B
 With `true`, crawl-signer lets through a literal internal address (`localhost`, a private, loopback or link-local
 range) instead of refusing it as `target`. For an operator whose firewall alone decides what Envoy may reach; that
 firewall then has to stop every internal address, as it already must for names that resolve to one.
-
-## `tailscale_whois`
-
-| Type | Default |
-| --- | --- |
-| boolean | `false` |
-
-With `true`, crawl-signer asks the local `tailscaled` which [Tailscale](https://tailscale.com) node sent each
-request, and records the node's name and tags in the [dynamic metadata](envoy-interface.md#dynamic-metadata).
-Answers are cached for 10 minutes, failures for 5 seconds, and a lookup waits at most 2 seconds. A failed lookup
-records the caller as `unknown` and doesn't refuse the request. Without it, every caller is `unknown`.
 
 ## `signing_key`
 

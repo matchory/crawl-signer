@@ -53,6 +53,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any other case, is refused.
 - crawl-signer's own robots.txt fetches send the configured scheme header.
 
+### Removed
+
+- `tailscale_whois`, and the `caller` and `caller_tags` metadata. Who sent a
+  request is Envoy's to record from the connection: `examples/envoy.yaml`
+  logs it as `caller_address`. A config file that still sets
+  `tailscale_whois` stops crawl-signer at startup; remove the field. Envoy no
+  longer needs to send the `source.address` attribute.
+
 ### Fixed
 
 - A hostname DNS can't hold is refused as `target`: one with an empty label

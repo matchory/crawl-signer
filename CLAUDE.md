@@ -38,7 +38,6 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 | `internal/sign` | Signature bases (`Params`), the `Window` that caches and refreshes signatures, and the `Backend`s: `LocalKey` and `Transit` |
 | `internal/directory` | The signed key directory `directory_listen` serves |
 | `internal/extproc` | The ext_proc server: one verdict per request, header mutation, dynamic metadata |
-| `internal/whois` | Optional Tailscale caller lookup |
 | `internal/metrics` | Prometheus metrics, as decorators around the fetcher and the backend |
 | `internal/config` | The JSON config; `DataSource` mirrors Envoy's (filename / environment_variable / inline_string) |
 | `cmd/crawl-signer` | Wiring; `signingBackend` picks the key and resolves the keyid |
@@ -46,7 +45,7 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 
 ## Request flow
 
-`extproc.Server.requestHeaders`: caller (listener metadata `crawl.internal`, optional whois) → scheme
+`extproc.Server.requestHeaders`: internal listener (listener metadata `crawl.internal`) → scheme
 (`scheme_header`, which Envoy routes by too) → `rules.Check` → `robots.Check` (skipped for internal) →
 `signer.Headers` → `Pacer.Pace` (skipped for internal; last, so only a request that goes out takes the slot) →
 `mutation` (set the identity headers, touch nothing else: Envoy's route removes private headers), without
@@ -63,8 +62,8 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 - `Signature-Agent` defaults to the structured-string form (`"https://…"`, no `key` parameter): Cloudflare fails the
   dictionary form. `signature_agent_form: dictionary` is the later-draft form.
 - A local key's keyid is its RFC 7638 thumbprint; a configured keyid that differs stops startup.
-- robots.txt fetches and whois queries run on their own contexts and timeouts, so a caller giving up never poisons a
-  cache. Time is injected (`now func() time.Time`); timeouts tests shorten are package variables.
+- robots.txt fetches run on their own contexts and timeouts, so a caller giving up never poisons a cache. Time is
+  injected (`now func() time.Time`); timeouts tests shorten are package variables.
 - A test that proves a guarantee carries `// Guards: G<n>` (Go) or `# Guards: G<n>` before a `check` block (end-to-end).
   `security_test.go` fails if a guarantee has none or a marker marks no test.
 - `examples/envoy.yaml` is what the end-to-end test runs. Change Envoy behaviour there, then in the docs.

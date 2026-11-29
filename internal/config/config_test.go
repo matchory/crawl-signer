@@ -10,7 +10,7 @@ import (
 const valid = `{"listen":"/run/crawl-signer/grpc.sock","envoy_socket":"/run/envoy/internal.sock",
 "metrics_listen":"127.0.0.1:9100","user_agent":"Mozilla/5.0 (compatible; ExampleBot/1.0)",
 "from":"bot@example.com","signature_agent":"https://bot.example.com","robots_agent":"ExampleBot",
-"robots_cache_bytes":1048576,"tailscale_whois":true,
+"robots_cache_bytes":1048576,
 "signing_key":{"keyid":"kid","transit":{"address":"unix:///run/bao.sock","key":"web-bot-auth","version":2}}}`
 
 func write(t *testing.T, body string) string {
@@ -44,7 +44,6 @@ func TestLoadValid(t *testing.T) {
 		t.Errorf("scheme_header %q, refusal_header %q", c.SchemeHeader, c.RefusalHeader)
 	}
 	if c.Listen != "/run/crawl-signer/grpc.sock" || c.RobotsAgent != "ExampleBot" ||
-		!c.TailscaleWhois ||
 		c.SigningKey.KeyID != "kid" ||
 		tr == nil ||
 		tr.Mount != DefaultTransitMount ||

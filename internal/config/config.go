@@ -41,7 +41,6 @@ type Config struct {
 	SkipRobotsTxt bool `json:"skip_robots_txt"`
 	// AllowInternalTargets lets through literal internal addresses.
 	AllowInternalTargets bool       `json:"allow_internal_targets"`
-	TailscaleWhois       bool       `json:"tailscale_whois"`
 	SigningKey           SigningKey `json:"signing_key"`
 	// PublishedKeys are listed in the key directory beside SigningKey, and
 	// sign it, but sign no request: the next key before a rotation, or the

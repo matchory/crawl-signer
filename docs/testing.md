@@ -16,9 +16,9 @@ make test                                   # everything, with the race detector
 go test ./internal/robots/ -run TestTTL     # one package, one group
 ```
 
-Time is passed in as a function, so cache tests move a fake clock instead of sleeping. Envoy, the signing key,
-`tailscaled` and origins are replaced by small fakes behind the interfaces `extproc`, `sign`, `robots` and `whois`
-define; Transit and the robots.txt fetcher are tested against HTTP servers on Unix sockets.
+Time is passed in as a function, so cache tests move a fake clock instead of sleeping. Envoy, the signing key
+and origins are replaced by small fakes behind the interfaces `extproc`, `sign` and `robots` define; Transit and
+the robots.txt fetcher are tested against HTTP servers on Unix sockets.
 
 ## Fuzz tests
 
@@ -96,9 +96,6 @@ Envoy's two latest minors.
 
 - Cloudflare's service itself. The test runs Cloudflare's published verifier and validator, but not the checks
   Cloudflare's network adds, such as which `Signature-Agent` form it accepts.
-- Tailscale whois. The unit tests answer for `tailscaled` with a fake, and the end-to-end test runs without Tailscale.
-  The address crawl-signer looks up is checked: Envoy sends `source.address` as address and port, the form the unit
-  tests use.
 - Throughput and latency: no test measures them.
 - The host firewall and systemd units in [Deploy with Envoy](guides/deploy-with-envoy.md). The nftables table is
   syntax-checked by hand, not in CI.

@@ -329,6 +329,8 @@ run_checks() {
   # Guards: G6
   check "the access log records the verdict and the robots.txt outcome" logged \
     'select(.path == "/private" and .verdict == "robots" and .robots == "disallowed" and .robots_rule == "/private")'
+  check "the access log records the caller's address" logged \
+    'select(.path == "/private" and (.caller_address | test("^[0-9a-f.:\\[\\]]+:[0-9]+$")))'
   check "the access log records the origin's content signals" logged \
     'select(.authority == "origin.test" and (.content_signal | tostring | contains("search=yes, ai-train=no")))'
   check "metrics count verdicts" bash -c \

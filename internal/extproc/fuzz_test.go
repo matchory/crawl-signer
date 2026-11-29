@@ -14,7 +14,7 @@ func FuzzHeaders(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, n1, v1, n2, v2 string) {
 		fx := newFixture()
-		r := fx.run(t, request(callerAddr, n1, v1, n2, v2))
+		r := fx.run(t, request(n1, v1, n2, v2))
 
 		if r.GetRequestHeaders() == nil {
 			return

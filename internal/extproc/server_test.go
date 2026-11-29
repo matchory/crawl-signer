@@ -372,12 +372,9 @@ func TestSchemeHeader(t *testing.T) {
 
 	for _, v := range []string{"http", "https"} {
 		f := newFixture()
-		_, remove := mutation(t, f.run(t, request(callerAddr, "x-route-scheme", v)))
+		mutation(t, f.run(t, request(callerAddr, "x-route-scheme", v)))
 		if f.robots.calls[0].origin.Scheme != v {
 			t.Errorf("%s: robots origin %+v", v, f.robots.calls[0])
-		}
-		if !slices.Contains(remove, "x-route-scheme") {
-			t.Errorf("%s: scheme header not removed: %v", v, remove)
 		}
 	}
 }
@@ -401,19 +398,11 @@ func TestAllowedMutation(t *testing.T) {
 	if !maps.Equal(set, want) {
 		t.Errorf("set: got %v, want %v", set, want)
 	}
-	if w := []string{
-		"content-length",
-		"cookie",
-		"x-crawl-upstream",
-		"x-forwarded-for",
-	}; !slices.Equal(
-		remove,
-		w,
-	) {
-		t.Errorf("remove: got %v, want %v", remove, w)
+	// Which other headers leave is Envoy's route config to decide.
+	if len(remove) != 0 {
+		t.Errorf("remove: got %v, want none", remove)
 	}
-	// Clearing it would choose the route again without the headers just
-	// removed.
+	// Clearing it would choose the route again, perhaps differently.
 	if r.GetRequestHeaders().GetResponse().GetClearRouteCache() {
 		t.Error("route cache cleared")
 	}
@@ -428,21 +417,23 @@ func TestAllowedMutation(t *testing.T) {
 }
 
 // Guards: G4
-func TestTracingHeadersRemoved(t *testing.T) {
+//
+// Without a configured From, a caller's From goes: the request must not name
+// someone else.
+func TestCallerFromRemoved(t *testing.T) {
 	f := newFixture()
-	_, remove := mutation(t, f.run(t, request(callerAddr,
-		"baggage", "k=v", "sentry-trace", "0123-4567-1", "traceparent", "00-0af7-b7ad-01",
-		"tracestate", "vendor=x")))
-	if w := []string{
-		"baggage",
-		"sentry-trace",
-		"traceparent",
-		"tracestate",
-	}; !slices.Equal(
-		remove,
-		w,
-	) {
-		t.Errorf("remove: got %v, want %v", remove, w)
+	c := cfg
+	c.From = ""
+	f.srv = New(c, f.robots, f.robots, f.signer, f.whois)
+	set, remove := mutation(t, f.run(t, request(callerAddr, "from", "me@example.org")))
+	if _, ok := set["from"]; ok || !slices.Equal(remove, []string{"from"}) {
+		t.Errorf("set %v, remove %v", set, remove)
+	}
+
+	f = newFixture()
+	f.srv = New(c, f.robots, f.robots, f.signer, f.whois)
+	if _, remove := mutation(t, f.run(t, request(callerAddr))); len(remove) != 0 {
+		t.Errorf("remove %v without a From", remove)
 	}
 }
 
@@ -543,15 +534,14 @@ func TestInternalListener(t *testing.T) {
 		f.robots.outcome = robots.Disallowed
 		r := f.run(
 			t,
-			internalListener(request(src, ":path", "/elsewhere/robots.txt", "cookie", "x")),
+			internalListener(request(src, ":path", "/elsewhere/robots.txt")),
 		)
-		_, remove := mutation(t, r)
+		set, _ := mutation(t, r)
 		if len(f.robots.calls) != 0 || len(f.whois.calls) != 0 {
 			t.Errorf("%q: robots %v, whois %v", src, f.robots.calls, f.whois.calls)
 		}
-		if !slices.Equal(f.signer.calls, []string{"example.com"}) ||
-			!slices.Contains(remove, "cookie") {
-			t.Errorf("%q: signer %v, remove %v", src, f.signer.calls, remove)
+		if !slices.Equal(f.signer.calls, []string{"example.com"}) || set["signature"] == "" {
+			t.Errorf("%q: signer %v, set %v", src, f.signer.calls, set)
 		}
 		m := meta(t, r)
 		if m["caller"].GetStringValue() != "internal" || m["robots"].GetStringValue() != "skipped" {

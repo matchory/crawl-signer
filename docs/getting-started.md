@@ -100,9 +100,9 @@ curl -sS --proxy http://127.0.0.1:3128 -A curl -H 'Cookie: session=secret' http:
 }
 ```
 
-The request went out over https, although you sent `http://`. Your `User-Agent` and cookie are gone, and `Accept`,
-which is on the allowlist, stayed. The gateway's `User-Agent` and a signature for `httpbin.org` are there. Headers
-that httpbin's own load balancer adds, such as `X-Amzn-Trace-Id`, appear too.
+The request went out over https, although you sent `http://`. Your `User-Agent` is replaced, the example route
+config removed the cookie, and `Accept` stayed. The gateway's `User-Agent` and a signature for `httpbin.org` are
+there. Headers that httpbin's own load balancer adds, such as `X-Amzn-Trace-Id`, appear too.
 
 ## 6. Send a request robots.txt disallows
 

@@ -79,10 +79,46 @@ static_resources:
                     string_match: { exact: http }
                 route: { cluster: dfp_http, timeout: 300s }
                 request_headers_to_remove: &strip
+                # crawl-signer sets the bot's identity and leaves every other
+                # header as the caller sent it. These are the ones that
+                # would give away the caller, its credentials or its traces;
+                # add any your callers use. x-forwarded-proto must stay
+                # until here: Envoy matches no route without it.
+                - cookie
+                - authorization
+                - proxy-authorization
+                - forwarded
+                - via
+                - x-forwarded-for
+                - x-forwarded-host
+                - x-forwarded-proto
+                - x-forwarded-port
+                - x-real-ip
+                - true-client-ip
+                - x-api-key
+                - traceparent
+                - tracestate
+                - baggage
+                - sentry-trace
+                - b3
+                - x-b3-traceid
+                - x-b3-spanid
+                - x-b3-parentspanid
+                - x-b3-sampled
+                - x-b3-flags
+                - x-cloud-trace-context
+                - x-amzn-trace-id
+                - uber-trace-id
+                - x-ot-span-context
+                - x-datadog-trace-id
+                - x-datadog-parent-id
+                - x-datadog-sampling-priority
+                - x-datadog-origin
+                - x-datadog-tags
+                - x-client-trace-id
+                - grpc-trace-bin
                 # The scheme header, and what Envoy adds itself.
                 - x-crawl-scheme
-                - x-forwarded-for
-                - x-forwarded-proto
                 - x-envoy-external-address
                 - x-envoy-internal
                 - x-envoy-expected-rq-timeout-ms
@@ -121,7 +157,6 @@ static_resources:
               message_timeout: 15s
               max_message_timeout: 15s
               mutation_rules:
-                allow_envoy: true
                 disallow_is_error: true
           - name: envoy.filters.http.dynamic_forward_proxy
             typed_config:

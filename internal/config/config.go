@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-
-	"github.com/matchory/crawl-signer/internal/rules"
 )
 
 // Config is the whole configuration file. docs/reference/config.md describes
@@ -235,12 +233,11 @@ func (c Config) validateHeaders() error {
 		}
 	}
 
-	// crawl-signer removes the scheme header; one it keeps or sets itself
-	// would reach the origin, or carry another meaning.
-	if kept, _ := rules.Allowlist([]rules.Header{{Name: c.SchemeHeader}}); len(kept) > 0 ||
-		reservedHeaders[c.SchemeHeader] || c.SchemeHeader == c.RefusalHeader {
+	// A header crawl-signer sets, or Envoy needs, can't also choose the
+	// scheme.
+	if reservedHeaders[c.SchemeHeader] || c.SchemeHeader == c.RefusalHeader {
 		return fmt.Errorf(
-			"config: scheme_header %q is a header crawl-signer keeps or sets",
+			"config: scheme_header %q is a header crawl-signer or Envoy uses",
 			c.SchemeHeader,
 		)
 	}
@@ -301,7 +298,8 @@ func (k SigningKey) validate() error {
 	return nil
 }
 
-// reservedHeaders are the headers crawl-signer keeps or sets on a request.
+// reservedHeaders are the headers crawl-signer sets on a request, and those
+// Envoy needs to route it.
 var reservedHeaders = map[string]bool{
 	"host": true, "x-forwarded-proto": true, "user-agent": true, "from": true,
 	"signature": true, "signature-input": true, "signature-agent": true,

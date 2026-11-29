@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- crawl-signer sets the identity headers (`User-Agent`, `From`,
+  `Signature-Agent`, `Signature-Input`, `Signature`) and leaves every other
+  header alone; the allowlist of six headers is gone. Envoy's route removes
+  private headers instead: `examples/envoy.yaml` lists cookies, credentials,
+  forwarding and tracing headers. A caller's `From` is removed when none is
+  configured. `mutation_rules.allow_envoy` is no longer needed.
 - Envoy's routes choose the plain-http cluster by the scheme header, before
   crawl-signer runs: crawl-signer no longer sets `X-Crawl-Upstream`, and no
   longer clears the route cache. Change the routes as `examples/envoy.yaml`

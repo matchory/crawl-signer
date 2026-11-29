@@ -33,7 +33,7 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 
 | Package | Holds |
 | --- | --- |
-| `internal/rules` | Static request rules and the header allowlist; standard library only |
+| `internal/rules` | Static request rules; standard library only |
 | `internal/robots` | robots.txt parsing (grobotstxt), the per-origin cache, the fetcher through Envoy's internal listener, and the Crawl-delay `Pacer` |
 | `internal/sign` | Signature bases (`Params`), the `Window` that caches and refreshes signatures, and the `Backend`s: `LocalKey` and `Transit` |
 | `internal/directory` | The signed key directory `directory_listen` serves |
@@ -49,15 +49,15 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 `extproc.Server.requestHeaders`: caller (listener metadata `crawl.internal`, optional whois) → scheme
 (`scheme_header`, which Envoy routes by too) → `rules.Check` → `robots.Check` (skipped for internal) →
 `signer.Headers` → `Pacer.Pace` (skipped for internal; last, so only a request that goes out takes the slot) →
-`mutation` (set identity, remove everything not allowlisted), without `ClearRouteCache`. Any refusal is an
+`mutation` (set the identity headers, touch nothing else: Envoy's route removes private headers), without
+`ClearRouteCache`. Any refusal is an
 `ImmediateResponse` with `<refusal_header>: <reason>`; the reason is also the `verdict` metadata and metric label.
 
 ## Rules that are easy to break
 
 - Fail closed. Anything crawl-signer can't decide on is refused.
-- Keep `host` and `x-forwarded-proto` out of `RemoveHeaders`: Envoy matches no route without `x-forwarded-proto`
-  after the route cache is cleared. Don't clear it: a route may match a header crawl-signer removes. The end-to-end
-  test catches this; unit tests don't.
+- Don't clear the route cache, and don't remove headers beyond a caller's `From`: a route may match them, and Envoy
+  matches no route without `x-forwarded-proto`. The end-to-end test catches this; unit tests don't.
 - Two authority forms (`internal/sign/base.go`): `CanonicalAuthority` keys the caches; `SignatureAuthority` is
   `@authority` and keeps a trailing dot, because Envoy forwards it as received.
 - `Signature-Agent` defaults to the structured-string form (`"https://…"`, no `key` parameter): Cloudflare fails the

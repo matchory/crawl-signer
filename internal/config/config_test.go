@@ -101,7 +101,6 @@ func TestLoadRefuses(t *testing.T) {
 		{"robots_cache_bytes", `"robots_cache_bytes":1048576`, `"robots_cache_bytes":0`},
 		{"scheme_header not a name", `"robots_agent"`, `"scheme_header":"x scheme","robots_agent"`},
 		{"refusal_header not a name", `"robots_agent"`, `"refusal_header":"x:refusal","robots_agent"`},
-		{"scheme_header allowlisted", `"robots_agent"`, `"scheme_header":"Accept","robots_agent"`},
 		{"scheme_header set by crawl-signer", `"robots_agent"`, `"scheme_header":"user-agent","robots_agent"`},
 		{"scheme_header kept for routing", `"robots_agent"`, `"scheme_header":"x-forwarded-proto","robots_agent"`},
 		{"scheme_header is refusal_header", `"robots_agent"`, `"scheme_header":"x-h","refusal_header":"X-H","robots_agent"`},

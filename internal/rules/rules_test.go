@@ -1,9 +1,6 @@
 package rules
 
-import (
-	"reflect"
-	"testing"
-)
+import "testing"
 
 func req(method, scheme, authority string, hs ...Header) Request {
 	return Request{Method: method, Scheme: scheme, Authority: authority, Path: "/", Headers: hs}
@@ -100,45 +97,5 @@ func TestNonHTTPSchemeIs403Scheme(t *testing.T) {
 		if v := Check(req("GET", sc, "example.com")); v != want {
 			t.Errorf("scheme %q: got %+v, want %+v", sc, v, want)
 		}
-	}
-}
-
-func TestAllowlist(t *testing.T) {
-	in := []Header{
-		{"Cookie", "a"},
-		{"Authorization", "b"},
-		{"User-Agent", "c"},
-		{"accept", "d"},
-		{"Range", "e"},
-		{"X-Forwarded-For", "f"},
-		{"Signature", "g"},
-		{"ACCEPT-LANGUAGE", "h"},
-		{"Accept-Encoding", "i"},
-		{"If-None-Match", "j"},
-		{"if-modified-since", "k"},
-	}
-	keep, drop := Allowlist(in)
-	wantKeep := []Header{
-		{"accept", "d"},
-		{"Range", "e"},
-		{"ACCEPT-LANGUAGE", "h"},
-		{"Accept-Encoding", "i"},
-		{"If-None-Match", "j"},
-		{"if-modified-since", "k"},
-	}
-	if !reflect.DeepEqual(keep, wantKeep) {
-		t.Errorf("keep = %v, want %v", keep, wantKeep)
-	}
-	if want := []string{
-		"Cookie",
-		"Authorization",
-		"User-Agent",
-		"X-Forwarded-For",
-		"Signature",
-	}; !reflect.DeepEqual(
-		drop,
-		want,
-	) {
-		t.Errorf("drop = %v, want %v", drop, want)
 	}
 }

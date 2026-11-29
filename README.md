@@ -26,10 +26,9 @@ For every request, in this order:
   Literal internal addresses are refused in every spelling, including IPv4 embedded in IPv6.
 - **robots.txt.** The origin's rules for your product token, per [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309)
   and Google's parser. If robots.txt can't be fetched and no copy is cached, the request is refused.
-- **Identity.** crawl-signer sets `User-Agent`, `From`, `Signature-Agent`, `Signature-Input` and `Signature`. It
-  removes every other header except six content-negotiation and caching headers, including cookies and
-  credentials. `X-Forwarded-Proto` stays, because Envoy matches no route without it, so your route config
-  must strip it (`request_headers_to_remove`).
+- **Identity.** crawl-signer sets `User-Agent`, `From`, `Signature-Agent`, `Signature-Input` and `Signature`, and
+  leaves the caller's other headers alone. Which headers stay private, such as cookies, credentials and tracing
+  headers, is your route config's to say (`request_headers_to_remove`); the example removes the common ones.
 
 A request crawl-signer can't decide on is refused, never sent unchecked. Each refusal says why in an
 `X-Crawl-Gateway-Refusal` header, and every verdict reaches Envoy's access log and a Prometheus counter.

@@ -235,7 +235,7 @@ run_checks() {
   check "it carries the configured User-Agent" \
     body_is '.headers["User-Agent"] == ["Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)"]'
   check "it carries From" body_is '.headers["From"] == ["bot@example.com"]'
-  check "it keeps an allowlisted header" body_is '.headers["Accept"] == ["text/html"]'
+  check "it keeps a header crawl-signer doesn't set" body_is '.headers["Accept"] == ["text/html"]'
 
   # Guards: G1
   local x

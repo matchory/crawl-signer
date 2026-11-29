@@ -94,7 +94,10 @@ static_resources:
                 - x-forwarded-for
                 - x-forwarded-host
                 - x-forwarded-proto
+                - x-forwarded-port
                 - x-real-ip
+                - true-client-ip
+                - x-api-key
                 - traceparent
                 - tracestate
                 - baggage
@@ -107,6 +110,15 @@ static_resources:
                 - x-b3-flags
                 - x-cloud-trace-context
                 - x-amzn-trace-id
+                - uber-trace-id
+                - x-ot-span-context
+                - x-datadog-trace-id
+                - x-datadog-parent-id
+                - x-datadog-sampling-priority
+                - x-datadog-origin
+                - x-datadog-tags
+                - x-client-trace-id
+                - grpc-trace-bin
                 # The scheme header, and what Envoy adds itself.
                 - x-crawl-scheme
                 - x-envoy-external-address

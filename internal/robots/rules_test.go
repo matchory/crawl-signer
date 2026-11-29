@@ -145,7 +145,7 @@ const agent = "ExampleBot"
 func TestNormalizedMatching(t *testing.T) {
 	r := Parse([]byte("User-agent: *\n"+
 		"Disallow: /private\nDisallow: /%7Euser\nDisallow: /%c3%a4\n"+
-		"Disallow: /caf\u00e9%20menu\nDisallow: /a%2fb\nDisallow: /dir/\nDisallow: /q?id=%41\n"), agent)
+		"Disallow: /men\u00fc%20heute\nDisallow: /a%2fb\nDisallow: /dir/\nDisallow: /q?id=%41\n"), agent)
 	for path, want := range map[string]bool{
 		"/%70rivate":          false,
 		"/pub/../private":     false,
@@ -157,7 +157,7 @@ func TestNormalizedMatching(t *testing.T) {
 		"/%C3%A4":             false,
 		"/%c3%a4x":            false,
 		"/\u00e4":             false,
-		"/caf%C3%A9%20menu":   false,
+		"/men%C3%BC%20heute":  false,
 		"/a%2Fb":              false,
 		"/a/b":                true,
 		"/dir/./":             false,

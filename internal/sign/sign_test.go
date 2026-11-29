@@ -44,6 +44,8 @@ func TestCanonicalAuthority(t *testing.T) {
 		{"https", "a.xn--.example.com", ""},
 		{"https", strings.Repeat("a", 64) + ".com", ""},
 		{"https", strings.Repeat("a", 63) + ".com", strings.Repeat("a", 63) + ".com"},
+		{"https", strings.Repeat("a.", 125) + "com", strings.Repeat("a.", 125) + "com"},
+		{"https", strings.Repeat("a.", 125) + "comx", ""},
 		{"https", strings.Repeat("a.", 127) + "com", ""},
 		{"https", "", ""},
 	} {

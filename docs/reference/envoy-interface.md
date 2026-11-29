@@ -76,7 +76,7 @@ Every answer carries dynamic metadata in the namespace `crawl`, for the access l
 | --- | --- |
 | `verdict` | `ok`, or the refusal's reason |
 | `robots` | `allowed`, `disallowed`, `unavailable` or `skipped`; absent when the request was refused before robots.txt |
-| `robots_rule` | the path pattern of the robots.txt rule that disallowed the request, percent-encoded as crawl-signer matches it (`/café` is `/caf%C3%A9`); only with `disallowed` |
+| `robots_rule` | the path pattern of the robots.txt rule that disallowed the request, percent-encoded as crawl-signer matches it (`/ü` is `/%C3%BC`); only with `disallowed` |
 | `caller` | `internal` for crawl-signer's own fetches; with [`tailscale_whois`](config.md#tailscale_whois), the node's name; otherwise `unknown` |
 | `caller_tags` | the node's Tailscale tags, or an empty list |
 | `keyid` | the signing key's `keyid` |

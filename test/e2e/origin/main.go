@@ -33,6 +33,7 @@ const robots = `User-agent: *
 Disallow: /
 
 User-agent: ExampleBot
+Content-Signal: search=yes, ai-train=no
 Disallow: /private
 Allow: /
 `

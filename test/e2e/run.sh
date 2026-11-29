@@ -330,6 +330,8 @@ run_checks() {
   # Guards: G6
   check "the access log records the verdict and the robots.txt outcome" logged \
     'select(.path == "/private" and .verdict == "robots" and .robots == "disallowed" and .robots_rule == "/private")'
+  check "the access log records the origin's content signals" logged \
+    'select(.authority == "origin.test" and (.content_signal | tostring | contains("search=yes, ai-train=no")))'
   check "metrics count verdicts" bash -c \
     'docker compose --file compose.yaml exec -T client curl -sS http://signer:9100/metrics |
       grep -q "^crawl_signer_requests_total{verdict=\"robots\"} [1-9]"'

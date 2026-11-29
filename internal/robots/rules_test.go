@@ -1,6 +1,9 @@
 package robots
 
 import (
+	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -135,3 +138,40 @@ func TestRulesSize(t *testing.T) {
 }
 
 const agent = "ExampleBot"
+
+func TestParseSignals(t *testing.T) {
+	body := "Content-Signal: search=yes\n" + // outside a group: no one's
+		"User-agent: *\nContent-Signal: search=yes, ai-train=no\nCONTENT-USAGE: train-ai=n\nAllow: /\n\n" +
+		"User-agent: OtherBot\nContent-Signal: ai-input=no\n"
+	r := Parse([]byte(body), agent)
+	want := Signals{
+		ContentSignal: []string{"search=yes, ai-train=no"},
+		ContentUsage:  []string{"train-ai=n"},
+	}
+	if !reflect.DeepEqual(r.Signals, want) {
+		t.Errorf("signals %+v, want %+v", r.Signals, want)
+	}
+
+	// A group for the bot replaces *, its signals included.
+	r = Parse(
+		[]byte(body+"\nUser-agent: ExampleBot\nContent-Signal: ai-train=yes\nDisallow: /x\n"),
+		agent,
+	)
+	if !reflect.DeepEqual(r.Signals, Signals{ContentSignal: []string{"ai-train=yes"}}) {
+		t.Errorf("specific group: %+v", r.Signals)
+	}
+
+	// Non-ASCII arrives percent-encoded from the parser; control characters
+	// drop the line; only so many lines are kept.
+	var b strings.Builder
+	b.WriteString("User-agent: *\nContent-Signal: search=\u00e9\nContent-Signal: a\x01b\n")
+	for i := range 20 {
+		fmt.Fprintf(&b, "Content-Signal: n=%d\n", i)
+	}
+	r = Parse([]byte(b.String()), agent)
+	if len(r.Signals.ContentSignal) != maxSignals ||
+		r.Signals.ContentSignal[0] != "search=%C3%A9" ||
+		r.Signals.ContentSignal[1] != "n=0" {
+		t.Errorf("signals %q", r.Signals.ContentSignal)
+	}
+}

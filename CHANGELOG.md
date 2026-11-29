@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The dynamic metadata has `content_signal` and `content_usage`: the
+  `Content-Signal` and `Content-Usage` lines of the robots.txt group that
+  applies, as information. crawl-signer doesn't act on them.
 - `published_keys` lists more keys in the key directory, for a rotation: each
   signs the directory, as the directory draft asks, and none signs requests.
 - An origin's `Retry-After` on a `429` or `503` holds requests to it, at most

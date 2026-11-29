@@ -8,7 +8,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/matchory/crawl-signer/internal/config"
+	"github.com/matchory/crawl-signer/internal/directory"
+	"github.com/matchory/crawl-signer/internal/metrics"
 	"github.com/matchory/crawl-signer/internal/sign"
 )
 
@@ -115,5 +119,32 @@ func TestSigningBackendTransitUnreachable(t *testing.T) {
 
 	if _, _, _, err := signingBackend(context.Background(), transitKey(srv.URL, "k")); err == nil {
 		t.Error("Transit unreachable: want error")
+	}
+}
+
+// A published key is opened and listed after the signing key; one listed
+// twice stops startup.
+func TestDirectoryKeys(t *testing.T) {
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	m := metrics.New(prometheus.NewRegistry())
+	published := config.SigningKey{
+		PrivateKey: &config.DataSource{EnvironmentVariable: "CRAWL_SIGNER_TEST_KEY"},
+	}
+
+	other, _, _ := ed25519.GenerateKey(nil)
+	keys, err := directoryKeys(context.Background(), directory.Key{Public: other},
+		[]config.SigningKey{published}, m)
+	if err != nil || len(keys) != 2 || sign.Thumbprint(keys[1].Public) != testKeyID {
+		t.Fatalf("keys %v, %v", keys, err)
+	}
+
+	pub := keys[1].Public
+	if _, err := directoryKeys(context.Background(), directory.Key{Public: pub},
+		[]config.SigningKey{published}, m); err == nil {
+		t.Error("the signing key published again")
+	}
+	if _, err := directoryKeys(context.Background(), directory.Key{Public: other},
+		[]config.SigningKey{published, published}, m); err == nil {
+		t.Error("a key published twice")
 	}
 }

@@ -1,6 +1,6 @@
-// Package directory serves the Web Bot Auth key directory: the signing key's
-// public part as a JSON Web Key Set, signed with the key itself to prove that
-// the directory's owner holds it.
+// Package directory serves the Web Bot Auth key directory: the public parts
+// of the signing key and of the keys published beside it, as a JSON Web Key
+// Set, signed with each key to prove that the directory's owner holds it.
 package directory
 
 import (
@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/matchory/crawl-signer/internal/sign"
@@ -33,26 +35,34 @@ type signature struct {
 	params, value string
 }
 
+// Key is a key the directory lists: its public part, and the backend that
+// signs with it.
+type Key struct {
+	Backend sign.Backend
+	Public  ed25519.PublicKey
+}
+
 // Directory is an http.Handler for the key directory.
 type Directory struct {
-	b         sign.Backend
+	keys      []Key
+	keyids    []string
 	authority string
-	keyid     string
 	body      []byte
 	digest    string
 	now       func() time.Time
-	w         *sign.Window[signature]
+	w         *sign.Window[[]signature]
 }
 
-// New returns a Directory for the public key pub, signed through b for the
+// New returns a Directory listing keys, each of which signs it, for the
 // authority of agentURL, the Signature-Agent: whatever Host a request names,
 // the proof only holds for that authority, so a copy elsewhere doesn't verify.
-func New(
-	b sign.Backend,
-	pub ed25519.PublicKey,
-	agentURL string,
-	now func() time.Time,
-) (*Directory, error) {
+// Listing a key beside the signing key lets verifiers know it before or after
+// it signs requests, so a rotation doesn't fail verification.
+func New(keys []Key, agentURL string, now func() time.Time) (*Directory, error) {
+	if len(keys) == 0 {
+		return nil, errors.New("directory: no key")
+	}
+
 	u, err := url.Parse(agentURL)
 	if err != nil || u.Scheme != "https" {
 		return nil, errors.New("directory: signature_agent must be an https:// URL")
@@ -63,18 +73,25 @@ func New(
 		return nil, fmt.Errorf("directory: invalid authority %q", u.Host)
 	}
 
-	body := []byte(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":"` +
-		base64.RawURLEncoding.EncodeToString(pub) + `"}]}`)
+	jwks := make([]string, len(keys))
+	keyids := make([]string, len(keys))
+	for i, k := range keys {
+		jwks[i] = `{"kty":"OKP","crv":"Ed25519","x":"` +
+			base64.RawURLEncoding.EncodeToString(k.Public) + `"}`
+		keyids[i] = sign.Thumbprint(k.Public)
+	}
+
+	body := []byte(`{"keys":[` + strings.Join(jwks, ",") + `]}`)
 	sum := sha256.Sum256(body)
 
 	return &Directory{
-		b:         b,
+		keys:      keys,
+		keyids:    keyids,
 		authority: authority,
-		keyid:     sign.Thumbprint(pub),
 		body:      body,
 		digest:    "sha-256=:" + base64.StdEncoding.EncodeToString(sum[:]) + ":",
 		now:       now,
-		w:         sign.NewWindow[signature](int64(refresh / time.Second)),
+		w:         sign.NewWindow[[]signature](int64(refresh / time.Second)),
 	}, nil
 }
 
@@ -93,18 +110,26 @@ func (d *Directory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sig, err := d.signature(r.Context())
+	sigs, err := d.signatures(r.Context())
 	if err != nil {
 		http.Error(w, "directory signature unavailable", http.StatusServiceUnavailable)
 		return
+	}
+
+	inputs := make([]string, len(sigs))
+	values := make([]string, len(sigs))
+	for i, sig := range sigs {
+		label := "sig" + strconv.Itoa(i+1)
+		inputs[i] = label + "=" + sig.params
+		values[i] = label + "=:" + sig.value + ":"
 	}
 
 	h := w.Header()
 	h.Set("Content-Type", mediaType)
 	h.Set("Content-Digest", d.digest)
 	h.Set("Cache-Control", maxAge)
-	h.Set("Signature-Input", "sig1="+sig.params)
-	h.Set("Signature", "sig1=:"+sig.value+":")
+	h.Set("Signature-Input", strings.Join(inputs, ", "))
+	h.Set("Signature", strings.Join(values, ", "))
 
 	if r.Method == http.MethodHead {
 		return
@@ -113,32 +138,37 @@ func (d *Directory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(d.body)
 }
 
-// signature returns the cached signature, re-signing within refresh of its
-// expiry. If re-signing fails, an unexpired signature is still served.
-func (d *Directory) signature(ctx context.Context) (signature, error) {
+// signatures returns the cached signatures, one per key, re-signing within
+// refresh of their expiry. If re-signing fails, unexpired signatures are
+// still served. Without a signature from every key there is none: a listed
+// key that doesn't sign would fail verification.
+func (d *Directory) signatures(ctx context.Context) ([]signature, error) {
 	created := d.now().Unix()
 
-	return d.w.Get("", created, func() (signature, int64, error) {
+	return d.w.Get("", created, func() ([]signature, int64, error) {
 		expires := created + int64(validity/time.Second)
-		base, params := sign.Params{
-			Components: []sign.Component{
-				{ID: `"@authority";req`, Value: d.authority},
-				{ID: `"content-digest"`, Value: d.digest},
-			},
-			Created: created,
-			Expires: expires,
-			KeyID:   d.keyid,
-			Tag:     "http-message-signatures-directory",
-		}.Base()
+		sigs := make([]signature, len(d.keys))
 
-		raw, err := d.b.Sign(context.WithoutCancel(ctx), []byte(base))
-		if err != nil {
-			return signature{}, 0, err
+		for i, k := range d.keys {
+			base, params := sign.Params{
+				Components: []sign.Component{
+					{ID: `"@authority";req`, Value: d.authority},
+					{ID: `"content-digest"`, Value: d.digest},
+				},
+				Created: created,
+				Expires: expires,
+				KeyID:   d.keyids[i],
+				Tag:     "http-message-signatures-directory",
+			}.Base()
+
+			raw, err := k.Backend.Sign(context.WithoutCancel(ctx), []byte(base))
+			if err != nil {
+				return nil, 0, err
+			}
+
+			sigs[i] = signature{params: params, value: base64.StdEncoding.EncodeToString(raw)}
 		}
 
-		return signature{
-			params: params,
-			value:  base64.StdEncoding.EncodeToString(raw),
-		}, expires, nil
+		return sigs, expires, nil
 	})
 }

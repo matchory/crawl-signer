@@ -245,6 +245,21 @@ key. A sign call times out after 2 seconds.
 Leading and trailing whitespace is removed from the token. For `https` addresses, crawl-signer trusts the system's CA
 certificates; set `SSL_CERT_FILE` in its environment to trust another.
 
+## `published_keys`
+
+| Type | Default |
+| --- | --- |
+| list of keys, each like [`signing_key`](#signing_key) | none |
+
+Keys the [key directory](#directory_listen) lists after the signing key, and which sign it too, but which sign no
+request: the next key before a rotation, the last one after it.
+[Rotate the key](../guides/choose-a-signing-key.md#rotate-the-key) walks through it. Each needs its private part or
+its Transit version, a key listed twice stops crawl-signer at startup, and `directory_listen` is required.
+
+```json
+"published_keys": [{ "private_key": { "filename": "/run/credentials/crawl-signer.service/next.pem" } }]
+```
+
 ## Data sources
 
 A secret's location, in the shape of Envoy's

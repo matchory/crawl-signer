@@ -45,9 +45,11 @@ cluster if that matters to you.
 
 ## The key directory
 
-The directory crawl-signer serves with [`directory_listen`](../reference/config.md#directory_listen) lists only the key
-it signs with. A key rotation needs both keys listed for a while, so serve the directory from your site for that
-time: [Become a verified bot](../guides/become-a-verified-bot.md#serve-it-yourself).
+The directory crawl-signer serves with [`directory_listen`](../reference/config.md#directory_listen) lists the key it
+signs with and the [`published_keys`](../reference/config.md#published_keys), and each of them signs it. A key it has
+no private part or Transit version for can't be listed: serve the directory from your site for that
+([Become a verified bot](../guides/become-a-verified-bot.md#serve-it-yourself)). The JSON Web Keys carry no validity
+period; a key is listed while it is configured.
 
 ## Signature components
 

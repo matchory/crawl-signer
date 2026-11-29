@@ -43,6 +43,10 @@ type Config struct {
 	AllowInternalTargets bool       `json:"allow_internal_targets"`
 	TailscaleWhois       bool       `json:"tailscale_whois"`
 	SigningKey           SigningKey `json:"signing_key"`
+	// PublishedKeys are listed in the key directory beside SigningKey, and
+	// sign it, but sign no request: the next key before a rotation, or the
+	// last one after it.
+	PublishedKeys []SigningKey `json:"published_keys"`
 }
 
 // SigningKey says where the Ed25519 signing key is: exactly one of
@@ -139,8 +143,10 @@ func Load(path string) (Config, error) {
 	c.SchemeHeader = strings.ToLower(c.SchemeHeader)
 	c.RefusalHeader = strings.ToLower(c.RefusalHeader)
 
-	if c.SigningKey.Transit != nil && c.SigningKey.Transit.Mount == "" {
-		c.SigningKey.Transit.Mount = DefaultTransitMount
+	for _, k := range append([]*SigningKey{&c.SigningKey}, pointers(c.PublishedKeys)...) {
+		if k.Transit != nil && k.Transit.Mount == "" {
+			k.Transit.Mount = DefaultTransitMount
+		}
 	}
 
 	return c, c.validate()
@@ -228,7 +234,34 @@ func (c Config) validate() error {
 		return errors.New("config: max_retry_after_seconds must not be negative")
 	}
 
-	return c.SigningKey.validate()
+	if err := c.SigningKey.validate(); err != nil {
+		return err
+	}
+
+	return c.validatePublishedKeys()
+}
+
+func (c Config) validatePublishedKeys() error {
+	if len(c.PublishedKeys) > 0 && c.DirectoryListen == "" {
+		return errors.New("config: published_keys needs directory_listen")
+	}
+
+	for i, k := range c.PublishedKeys {
+		if err := k.validate(); err != nil {
+			return fmt.Errorf("published_keys[%d]: %w", i, err)
+		}
+	}
+
+	return nil
+}
+
+func pointers(keys []SigningKey) []*SigningKey {
+	out := make([]*SigningKey, len(keys))
+	for i := range keys {
+		out[i] = &keys[i]
+	}
+
+	return out
 }
 
 // validateRobots checks what robots.txt and Crawl-delay need, unless

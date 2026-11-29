@@ -85,6 +85,11 @@ const DefaultMaxCrawlDelaySeconds = 60
 // DefaultMaxRetryAfterSeconds is the Retry-After cap when none is configured.
 const DefaultMaxRetryAfterSeconds = 3600
 
+const (
+	maxCrawlDelaySeconds = 24 * 60 * 60
+	maxRetryAfterSeconds = 7 * 24 * 60 * 60
+)
+
 // The headers' names when none are configured.
 const (
 	DefaultSchemeHeader  = "x-crawl-scheme"
@@ -213,8 +218,13 @@ func (c Config) validate() error {
 		return errors.New("config: signature_agent must be an https:// URL with a host")
 	}
 
-	if c.MaxRetryAfterSeconds < 0 {
-		return errors.New("config: max_retry_after_seconds must not be negative")
+	// An unbounded cap would overflow a time.Duration into a negative one,
+	// which turns the hold off.
+	if c.MaxRetryAfterSeconds < 0 || c.MaxRetryAfterSeconds > maxRetryAfterSeconds {
+		return fmt.Errorf(
+			"config: max_retry_after_seconds must be between 0 and %d",
+			maxRetryAfterSeconds,
+		)
 	}
 
 	if err := c.SigningKey.validate(); err != nil {
@@ -267,8 +277,12 @@ func (c Config) validateRobots() error {
 		return errors.New("config: robots_cache_bytes must be > 0")
 	}
 
-	if c.MaxCrawlDelaySeconds < 0 {
-		return errors.New("config: max_crawl_delay_seconds must not be negative")
+	// As for max_retry_after_seconds; robots.txt delays stop at a day anyway.
+	if c.MaxCrawlDelaySeconds < 0 || c.MaxCrawlDelaySeconds > maxCrawlDelaySeconds {
+		return fmt.Errorf(
+			"config: max_crawl_delay_seconds must be between 0 and %d",
+			maxCrawlDelaySeconds,
+		)
 	}
 
 	return c.validateAgents()

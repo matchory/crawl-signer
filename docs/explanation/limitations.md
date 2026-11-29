@@ -67,8 +67,8 @@ is no way to flush the cache other than restarting crawl-signer.
 ## Configuration and keys
 
 crawl-signer reads its configuration and its key once, at startup. To rotate a key or change a setting, restart it;
-Envoy refuses requests during the restart, which takes well under a second. Run two instances behind one Envoy
-cluster if that matters to you.
+Envoy refuses requests during the restart, which takes well under a second. Two instances behind one Envoy cluster
+would avoid that, but each would pace the same origins on its own, which breaks Crawl-delay (E6).
 
 ## The key directory
 

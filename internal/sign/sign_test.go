@@ -544,3 +544,16 @@ func TestTransitStaysOnItsAddress(t *testing.T) {
 		t.Error("PublicKey through a redirect: want error")
 	}
 }
+
+// Guards: I3
+// A backend that signs with another key than the one the keyid names fails.
+func TestVerifiedRefusesAnotherKey(t *testing.T) {
+	fb, pub := newFake(t)
+	if _, err := Verified(fb, pub).Sign(context.Background(), []byte("m")); err != nil {
+		t.Fatalf("own key: %v", err)
+	}
+	other, _, _ := ed25519.GenerateKey(nil)
+	if _, err := Verified(fb, other).Sign(context.Background(), []byte("m")); err == nil {
+		t.Error("a signature by another key passed")
+	}
+}

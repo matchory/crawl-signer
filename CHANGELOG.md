@@ -70,6 +70,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `examples/envoy.yaml` raises the circuit breakers of the crawl-signer and
+  forward proxy clusters, and of the DNS cache, to 16384. Each ext_proc
+  stream lasts the whole crawl, so Envoy's default of 1024 turned crawl 1025
+  into a `500`.
+- `max_crawl_delay_seconds` above 86400 and `max_retry_after_seconds` above
+  604800 stop crawl-signer at startup. A huge value overflowed into a
+  negative duration, which turned pacing off.
+- A Transit signature is checked against the public key read at startup;
+  one by another key is refused as `signing` instead of being sent.
+- The directory and metrics servers close idle connections after two
+  minutes and limit each read and write to 10 seconds.
 - An expired robots.txt no longer makes requests wait up to 10 seconds
   when a good copy is cached: the copy decides while the fetch refreshes it.
 - A signature is renewed in the background from 20 seconds before it

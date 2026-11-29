@@ -2,6 +2,7 @@ package sign
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"time"
@@ -19,6 +20,29 @@ const (
 // Backend signs a message with the Ed25519 key.
 type Backend interface {
 	Sign(ctx context.Context, msg []byte) ([]byte, error)
+}
+
+// Verified returns b with every signature checked against pub, the public
+// key the keyid names. A remote backend that signs with another key, through
+// a misconfigured proxy or a rotated key version, then fails closed instead
+// of sending signatures no verifier accepts.
+func Verified(b Backend, pub ed25519.PublicKey) Backend { return verified{b, pub} }
+
+type verified struct {
+	Backend
+
+	pub ed25519.PublicKey
+}
+
+func (v verified) Sign(ctx context.Context, msg []byte) ([]byte, error) {
+	sig, err := v.Backend.Sign(ctx, msg)
+	if err != nil {
+		return nil, err
+	}
+	if !ed25519.Verify(v.pub, msg, sig) {
+		return nil, errors.New("sign: the signature doesn't verify with the key read at startup")
+	}
+	return sig, nil
 }
 
 // Signer caches one signature per authority; a signature is valid for 60 s.

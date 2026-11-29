@@ -143,7 +143,7 @@ func hmap(hs []rules.Header) map[string]string {
 	return m
 }
 
-// Guards: G5
+// Guards: I3
 func TestSignatureVerifies(t *testing.T) {
 	fb, pub := newFake(t)
 	now := time.Unix(1795425007, 0)
@@ -167,7 +167,7 @@ func TestSignatureVerifies(t *testing.T) {
 	}
 }
 
-// Guards: G5
+// Guards: I3
 func TestWindowCache(t *testing.T) {
 	fb, _ := newFake(t)
 	now := time.Unix(1795425007, 0)
@@ -199,7 +199,7 @@ func TestWindowCache(t *testing.T) {
 	}
 }
 
-// Guards: G1
+// Guards: I1
 func TestTransitDown(t *testing.T) {
 	fb, _ := newFake(t)
 	now := time.Unix(1795425007, 0)
@@ -395,7 +395,7 @@ func TestHeadersAreCopies(t *testing.T) {
 	}
 }
 
-// Guards: G5
+// Guards: I3
 func TestSignatureAuthority(t *testing.T) {
 	for _, c := range []struct{ scheme, in, want string }{
 		{"https", "A.Example.:443", "a.example."},

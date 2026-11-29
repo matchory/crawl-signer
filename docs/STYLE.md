@@ -82,8 +82,8 @@ Use one term for one concept.
 - Examples use `ExampleBot`, `bot.example.com` and `example.com`, never a real crawler or site.
 - Don't write dates or provisional text such as "still to be tested". History belongs in `CHANGELOG.md`.
 
-`SECURITY.md` holds the security guarantees and the environment properties they assume. A test reads its
-`### G<n>:` headings, so don't change their format.
+`docs/reference/guarantees.md` holds the guarantees and the environment properties they rely on. A test reads its
+`### C<n>:` and `### I<n>:` headings, so don't change their format. `SECURITY.md` holds only the reporting policy.
 
 ## Before and after
 

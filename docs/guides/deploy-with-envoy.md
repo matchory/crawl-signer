@@ -73,7 +73,7 @@ group. Envoy creates it with mode `0660` (`mode: 432` in the example).
 ## 2. Start from the example configuration
 
 Copy [`examples/envoy.yaml`](../../examples/envoy.yaml) to `/etc/envoy/envoy.yaml`. When you change it, keep these
-parts, which the [security model](../../SECURITY.md#environment-properties) relies on (E1):
+parts, which the [guarantees](../reference/guarantees.md#environment-properties) rely on (E1):
 
 - the `ext_proc` filter, first, with `failure_mode_allow: false` and the processing mode, attributes and timeouts the
   [Envoy interface](../reference/envoy-interface.md#what-envoy-must-send) lists;

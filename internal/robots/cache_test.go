@@ -112,7 +112,7 @@ func TestNotFoundAllows(t *testing.T) {
 	}
 }
 
-// Guards: G3
+// Guards: C1
 func TestStaleOnError(t *testing.T) {
 	clk := newClock()
 	f := newFake(body("User-agent: ExampleBot\nDisallow: /x\n"))
@@ -186,7 +186,7 @@ func TestExpiredNotFoundOnWaitTimeout(t *testing.T) {
 	}
 }
 
-// Guards: G3
+// Guards: C1
 func TestFailureBackoff(t *testing.T) {
 	clk := newClock()
 	f := newFake(func(Origin) (Result, error) { return Result{Status: 500}, nil })
@@ -252,7 +252,7 @@ func TestSingleflight(t *testing.T) {
 	}
 }
 
-// Guards: G3
+// Guards: C1
 func TestWaitTimeout(t *testing.T) {
 	old := waitTimeout
 	waitTimeout = 100 * time.Millisecond // stands in for 10 s; the fetcher stands in for 11 s

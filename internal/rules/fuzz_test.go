@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Guards: G2
+// Guards: C3
 //
 // FuzzCheck: an authority the rules accept names a hostname or a public
 // address, on the scheme's default port. The oracle is net/netip's own

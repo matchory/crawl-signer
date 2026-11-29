@@ -65,8 +65,9 @@ shellcheck test/e2e/run.sh && shfmt -d test/e2e/run.sh
   `ExampleBot`, `bot.example.com` and `example.com`.
 - Envoy's behaviour is part of the contract. A change to what crawl-signer
   sends or expects needs the end-to-end test to show it works with Envoy.
-- Tests that verify a guarantee in [SECURITY.md](SECURITY.md) name it in a
-  `// Guards: G<n>` comment.
+- Tests that verify a guarantee in
+  [docs/reference/guarantees.md](docs/reference/guarantees.md) name it in a
+  `// Guards: C<n>` or `// Guards: I<n>` comment.
 
 ## Pull requests
 

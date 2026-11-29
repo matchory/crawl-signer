@@ -202,7 +202,7 @@ func TestFetchUnreachableSocket(t *testing.T) {
 	}
 }
 
-// Guards: G1
+// Guards: I1
 //
 // A fetcher that couldn't tell a gateway refusal from the origin's 4xx, which
 // allows everything, fetches nothing.

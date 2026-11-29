@@ -38,7 +38,7 @@ func TestSigningBackendComputesKeyID(t *testing.T) {
 	}
 }
 
-// Guards: G5
+// Guards: I3
 func TestSigningBackendRefusesAMismatchedKeyID(t *testing.T) {
 	_, _, _, err := signingBackend(context.Background(), config.SigningKey{
 		KeyID:      "not-the-thumbprint",
@@ -99,7 +99,7 @@ func TestSigningBackendTransit(t *testing.T) {
 	}
 }
 
-// Guards: G5
+// Guards: I3
 func TestSigningBackendRefusesAMismatchedTransitKeyID(t *testing.T) {
 	t.Setenv("CRAWL_SIGNER_TEST_TOKEN", "s.token")
 	pub, _, _ := ed25519.GenerateKey(nil)

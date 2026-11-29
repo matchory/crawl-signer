@@ -18,7 +18,7 @@ func newPaced(t *testing.T, bodies map[string]string, maxBytes int64) (*Cache, *
 	return c, NewPacer(c.Delay, time.Minute, time.Hour, clk.now), clk
 }
 
-// Guards: G8
+// Guards: C2
 func TestPace(t *testing.T) {
 	c, p, clk := newPaced(
 		t,
@@ -56,7 +56,7 @@ func TestPace(t *testing.T) {
 	}
 }
 
-// Guards: G8
+// Guards: C2
 func TestPaceCap(t *testing.T) {
 	c, p, _ := newPaced(
 		t,
@@ -80,7 +80,7 @@ func TestPaceWithoutDelay(t *testing.T) {
 	}
 }
 
-// Guards: G8
+// Guards: C2
 //
 // A caller's first request to an origin, for /robots.txt, goes before
 // robots.txt is fetched, so its delay isn't known yet. It still counts.
@@ -104,7 +104,7 @@ func TestPaceRobotsTxtFirst(t *testing.T) {
 	}
 }
 
-// Guards: G8
+// Guards: C2
 //
 // An origin dropped from the robots.txt cache keeps its pacing.
 func TestPaceSurvivesEviction(t *testing.T) {

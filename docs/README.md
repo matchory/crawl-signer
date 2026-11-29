@@ -15,7 +15,7 @@
 | Understand what happens to a request | [How a request flows](explanation/how-a-request-flows.md) |
 | Know how robots.txt is applied | [robots.txt](explanation/robots-txt.md) |
 | Know what a signature covers | [Signatures](explanation/signatures.md) |
-| Know what crawl-signer guarantees, and what it assumes | [Security model](../SECURITY.md#security-model) |
+| Know what crawl-signer guarantees, and what it assumes | [Guarantees](reference/guarantees.md) |
 | Know what it doesn't do | [Limitations](explanation/limitations.md) |
 | Run or add tests | [Testing](testing.md) |
 | Cut a release | [Releasing](releasing.md) |

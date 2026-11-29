@@ -6,7 +6,8 @@ An Envoy `ext_proc` server for a crawl gateway: Envoy asks it about every reques
 robots.txt and signs what it lets through with Web Bot Auth (RFC 9421, Ed25519). It is public, generic software:
 nothing in code, docs or tests may name a particular organisation, crawler or deployment.
 
-Read [SECURITY.md](SECURITY.md) before changing what is refused, signed or forwarded.
+Read [docs/reference/guarantees.md](docs/reference/guarantees.md) before changing what is refused, signed or
+forwarded: crawl-signer guarantees rule compliance (C1 to C4) and integrity (I1 to I5).
 
 ## Commands
 
@@ -64,8 +65,8 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 - A local key's keyid is its RFC 7638 thumbprint; a configured keyid that differs stops startup.
 - robots.txt fetches run on their own contexts and timeouts, so a caller giving up never poisons a cache. Time is
   injected (`now func() time.Time`); timeouts tests shorten are package variables.
-- A test that proves a guarantee carries `// Guards: G<n>` (Go) or `# Guards: G<n>` before a `check` block (end-to-end).
-  `security_test.go` fails if a guarantee has none or a marker marks no test.
+- A test that proves a guarantee carries `// Guards: C<n>` or `I<n>` (Go), or `# Guards: …` before a `check` block
+  (end-to-end). `guarantees_test.go` fails if a guarantee has none or a marker marks no test.
 - `examples/envoy.yaml` is what the end-to-end test runs. Change Envoy behaviour there, then in the docs.
 
 ## Standards

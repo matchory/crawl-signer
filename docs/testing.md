@@ -6,7 +6,7 @@ crawl-signer has four kinds of test. Each answers a different question, and CI r
 | --- | --- | --- | --- |
 | Unit | `*_test.go` in each package | `make test`, on every push | Does each rule, cache and conversion behave as specified? |
 | Fuzz | `fuzz_test.go` in `rules`, `sign`, `robots` and `extproc` | weekly, 10 minutes per target | Does any input make crawl-signer accept what it must refuse, sign what it mustn't, or crash? |
-| Guarantee check | `security_test.go` | `make test`, on every push | Does every guarantee in `SECURITY.md` have a test that proves it? |
+| Guarantee check | `guarantees_test.go` | `make test`, on every push | Does every guarantee in [Guarantees](reference/guarantees.md) have a test that proves it? |
 | End-to-end | `test/e2e/run.sh` | `make e2e`, on every pull request | Do Envoy, crawl-signer and a signing key together send what a verifier accepts, and refuse what they should? |
 
 ## Unit tests
@@ -40,17 +40,17 @@ A failing input is saved under the package's `testdata/fuzz/`; commit it with th
 test. The weekly run keeps its corpus in the Actions cache from one run to the next, and opens an issue when it finds a
 failing input.
 
-## Security model
+## Guarantees
 
-`SECURITY.md` publishes the guarantees as headings of the form `### G1: …`. A test that proves one says so in its doc
-comment:
+[Guarantees](reference/guarantees.md) publishes them as headings of the form `### C1: …` (compliance) or `### I1: …`
+(integrity). A test that proves one says so in its doc comment:
 
 ```go
-// Guards: G4
+// Guards: I2
 func FuzzHeaders(f *testing.F) {
 ```
 
-The end-to-end script marks its sections the same way, with `# Guards: G3` followed by lines that run a `check`
+The end-to-end script marks its sections the same way, with `# Guards: C1` followed by lines that run a `check`
 before the next empty line. `TestEveryGuaranteeIsGuarded` fails when a published guarantee has no guard, when a guard
 names a guarantee that isn't published, and when a marker marks no test. A marker says which guarantee a test is
 about, not that the test covers all of it. Run it with `-v` to list the files guarding each guarantee:

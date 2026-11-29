@@ -225,7 +225,7 @@ start() {
 
 # run_checks FORM: the checks, for a signer that sends Signature-Agent in FORM.
 run_checks() {
-  # Guards: G1, G3
+  # Guards: C1, I1
   fetch http://origin.test/page -H 'Accept: text/html'
   check "an allowed request reaches the origin over https" is "${status}" 200
   check "its signature verifies with the public key" body_is '.signature == "valid"'
@@ -236,17 +236,17 @@ run_checks() {
   check "it carries From" body_is '.headers["From"] == ["bot@example.com"]'
   check "it keeps a header crawl-signer doesn't set" body_is '.headers["Accept"] == ["text/html"]'
 
-  # Guards: G1
+  # Guards: I1
   local x
   x=$(base64 -d <"${WORK}/public-key" | openssl base64 -A | tr '+/' '-_' | tr -d '=')
   fetch http://origin.test/page
   check "Cloudflare's verifier accepts the signature" cloudflare_verifies "${x}"
 
-  # Guards: G9
+  # Guards: I4
   check "Cloudflare's validator accepts the key directory" cloudflare_validates_directory
   check "the directory lists ${directory_keys} key(s), each signing it" directory_lists "${directory_keys}"
 
-  # Guards: G4
+  # Guards: I2
   fetch http://origin.test/page -H 'User-Agent: spoof' -H 'From: me@example.org' -H 'Signature: sig1=:AAAA:' \
     -H 'Signature-Agent: "https://spoof.example"' -H 'X-Example: kept'
   check "a caller's User-Agent is replaced" body_is '.headers["User-Agent"] | length == 1 and (.[0] | test("ExampleBot"))'
@@ -269,18 +269,18 @@ run_checks() {
   check "a caller's x-envoy-* headers don't reach the origin" \
     body_is '.headers | keys | map(ascii_downcase) | map(select(startswith("x-envoy-"))) == []'
 
-  # Guards: G1
+  # Guards: I1
   fetch http://origin.test/page -H 'X-Crawl-Scheme: http'
   check "X-Crawl-Scheme: http reaches the origin over plain http" body_is '.tls == false and .signature == "valid"'
   check "X-Crawl-Scheme doesn't reach the origin" body_is '.headers | has("X-Crawl-Scheme") | not'
   fetch http://origin.test/page -H 'X-Crawl-Scheme: https'
   check "X-Crawl-Scheme: https reaches the origin over https" body_is '.tls == true and .signature == "valid"'
 
-  # Guards: G2
+  # Guards: C3
   fetch http://origin.test/page -H 'X-Crawl-Scheme: HTTP'
   check "a scheme the route wouldn't match is refused" refused 403 scheme
 
-  # Guards: G3
+  # Guards: C1
   # plain.test has no certificate, so only a robots.txt fetched over plain
   # http can disallow /private.
   fetch http://plain.test/private -H 'X-Crawl-Scheme: http'
@@ -288,7 +288,7 @@ run_checks() {
   fetch http://plain.test/page -H 'X-Crawl-Scheme: http'
   check "a plain-http origin is crawled" body_is '.tls == false and .signature == "valid"'
 
-  # Guards: G3
+  # Guards: C1
   fetch http://origin.test/private
   check "a path robots.txt disallows is refused" refused 403 robots
   fetch http://norobots.test/private
@@ -298,7 +298,7 @@ run_checks() {
   fetch http://moved.test/private
   check "a redirected robots.txt is followed" refused 403 robots
 
-  # Guards: G7, G8
+  # Guards: C2, C4
   # crawl-signer's own robots.txt fetch for slow.test goes first. Only if
   # Envoy's listener metadata marks it internal is it left unpaced.
   fetch http://slow.test/page
@@ -307,14 +307,14 @@ run_checks() {
   check "the next one within the delay is refused" refused 429 crawl-delay
   check "the refusal says when to retry" bash -c "[[ ${retry_after} =~ ^[0-9]+$ && ${retry_after} -ge 1 && ${retry_after} -le 30 ]]"
 
-  # Guards: G8
+  # Guards: C2
   fetch 'http://busy.test/page?busy' -H 'X-Crawl-Scheme: http'
   check "an origin's 429 reaches the caller" bash -c "[[ ${status} == 429 && -z '${refusal}' ]]"
   fetch http://busy.test/page -H 'X-Crawl-Scheme: http'
   check "its Retry-After holds the next request" refused 429 retry-after
   check "the refusal says when to retry" bash -c "[[ ${retry_after} =~ ^[0-9]+$ && ${retry_after} -ge 1 && ${retry_after} -le 30 ]]"
 
-  # Guards: G2
+  # Guards: C3
   fetch http://origin.test/page -X POST
   check "POST is refused" refused 405 method
   fetch http://origin.test/page -H 'Content-Length: 4' --data-binary abcd -X GET
@@ -326,7 +326,7 @@ run_checks() {
   fetch "http://[::ffff:10.0.0.1]/page"
   check "an IPv4-mapped private address is refused" refused 403 target
 
-  # Guards: G6
+  # Guards: I5
   check "the access log records the verdict and the robots.txt outcome" logged \
     'select(.path == "/private" and .verdict == "robots" and .robots == "disallowed" and .robots_rule == "/private")'
   check "the access log records the caller's address" logged \
@@ -337,7 +337,7 @@ run_checks() {
     'docker compose --file compose.yaml exec -T client curl -sS http://signer:9100/metrics |
       grep -q "^crawl_signer_requests_total{verdict=\"robots\"} [1-9]"'
 
-  # Guards: G1
+  # Guards: I1
   compose stop signer >/dev/null
   fetch http://origin.test/page
   check "nothing is sent while crawl-signer is down" bash -c "[[ ${status} =~ ^5 ]]"

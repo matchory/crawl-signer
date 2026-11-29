@@ -85,9 +85,10 @@ presets = ["std-error-handling", "common-false-positives"]
 source = "TODO"
 linters = ["godot"]
 
-# "Guards: Gn" markers (SECURITY.md) are a machine-readable directive, not prose.
+# "Guards: C1" markers (docs/reference/guarantees.md) are a machine-readable
+# directive, not prose.
 [[linters.exclusions.rules]]
-source = "^// Guards: G[0-9]+"
+source = "^// Guards: [CI][0-9]+"
 linters = ["godot"]
 
 [[linters.exclusions.rules]]

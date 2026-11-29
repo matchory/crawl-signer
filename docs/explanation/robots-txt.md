@@ -2,7 +2,7 @@
 
 crawl-signer checks every request against the origin's robots.txt before it is signed, so a crawler that forgets to,
 or gets it wrong, can't fetch a disallowed path under your bot's name. This page explains the choices behind the
-check. The numbers are in the [security model](../../SECURITY.md#g3-a-path-robotstxt-disallows-is-not-fetched).
+check. The numbers are in [the guarantees](../reference/guarantees.md#c1-a-path-robotstxt-disallows-is-not-fetched).
 
 ## Which rules apply
 

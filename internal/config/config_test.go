@@ -224,3 +224,26 @@ func TestDataSourceRead(t *testing.T) {
 		t.Error("missing file: want error")
 	}
 }
+
+// Without robots.txt, nothing it needs is required.
+func TestLoadSkipRobotsTxt(t *testing.T) {
+	body := strings.NewReplacer(
+		`"envoy_socket":"/run/envoy/internal.sock",`, ``,
+		`"robots_agent":"ExampleBot",`, `"skip_robots_txt":true,`,
+		`"robots_cache_bytes":1048576,`, ``,
+	).Replace(valid)
+	c, err := Load(write(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.SkipRobotsTxt || c.AllowInternalTargets {
+		t.Errorf("got %+v", c)
+	}
+
+	// The same file without the switch is incomplete.
+	if _, err := Load(
+		write(t, strings.Replace(body, `"skip_robots_txt":true,`, ``, 1)),
+	); err == nil {
+		t.Error("loaded without robots_agent, envoy_socket and robots_cache_bytes")
+	}
+}

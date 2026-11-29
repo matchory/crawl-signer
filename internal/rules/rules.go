@@ -13,6 +13,9 @@ type Header struct{ Name, Value string }
 type Request struct {
 	Method, Scheme, Authority, Path string
 	Headers                         []Header
+	// AllowInternal lets through a literal internal address, for an
+	// operator whose firewall alone decides what Envoy may reach.
+	AllowInternal bool
 }
 
 // Verdict is the rules' decision: OK, or the status and reason of the
@@ -97,7 +100,7 @@ func Check(r Request) Verdict {
 		return Verdict{false, 403, "port"}
 	}
 
-	if isInternal(host) {
+	if !r.AllowInternal && isInternal(host) {
 		return Verdict{false, 403, "target"}
 	}
 	return Verdict{OK: true}

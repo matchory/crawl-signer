@@ -42,7 +42,7 @@ and gives it mode `0660`, so a process in its group can connect. Point Envoy's `
 
 | Type | Default |
 | --- | --- |
-| path | required |
+| path | required, unless [`skip_robots_txt`](#skip_robots_txt) |
 
 The Unix socket of Envoy's internal listener. crawl-signer fetches robots.txt through it, so a fetch leaves the way a
 crawl does. See [Envoy interface](envoy-interface.md#the-internal-listener).
@@ -113,7 +113,7 @@ explains which verifier accepts which.
 
 | Type | Default |
 | --- | --- |
-| product token | required |
+| product token | required, unless [`skip_robots_txt`](#skip_robots_txt) |
 
 The name robots.txt groups are matched against, such as `ExampleBot`. It may contain only letters, `_` and `-`
 (RFC 9309, section 2.2.1), and it must appear in `user_agent`, compared without case, so site operators can tell
@@ -123,7 +123,7 @@ from their logs which group applies.
 
 | Type | Default |
 | --- | --- |
-| integer, bytes | required |
+| integer, bytes | required, unless [`skip_robots_txt`](#skip_robots_txt) |
 
 How much memory the parsed robots.txt rules may take. Past it, the least recently used origins are dropped and
 fetched again when next needed. The size is an estimate: each origin counts 64 bytes, plus 32 bytes and the
@@ -164,6 +164,26 @@ it reaches the origin.
 
 The response header that carries the reason when crawl-signer refuses a request. crawl-signer's robots.txt fetcher
 takes a response with it as Envoy's refusal, not the origin's answer.
+
+## `skip_robots_txt`
+
+| Type | Default |
+| --- | --- |
+| boolean | `false` |
+
+With `true`, crawl-signer neither checks robots.txt nor paces by `Crawl-delay`: it applies the static rules and signs.
+For callers whose own crawler applies robots.txt; a bot that verifies with Web Bot Auth must still honour it. The
+`robots` metadata is `off`, and `envoy_socket`, `robots_agent` and `robots_cache_bytes` aren't needed.
+
+## `allow_internal_targets`
+
+| Type | Default |
+| --- | --- |
+| boolean | `false` |
+
+With `true`, crawl-signer lets through a literal internal address (`localhost`, a private, loopback or link-local
+range) instead of refusing it as `target`. For an operator whose firewall alone decides what Envoy may reach; that
+firewall then has to stop every internal address, as it already must for names that resolve to one.
 
 ## `tailscale_whois`
 

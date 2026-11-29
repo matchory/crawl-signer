@@ -14,7 +14,7 @@ name: crawl-gateway
 
 services:
   crawl-signer:
-    image: ghcr.io/matchory/crawl-signer:1.0.0
+    image: ghcr.io/matchory/crawl-signer:1.1.0
     volumes:
       - ./crawl-signer.json:/etc/crawl-signer/config.json:ro
       - ./key.pem:/etc/crawl-signer/key.pem:ro

@@ -268,7 +268,7 @@ func TestRefusal(t *testing.T) {
 func TestHostnameDNSCantHoldRefused(t *testing.T) {
 	for _, a := range []string{"a..b.example", strings.Repeat("a", 64) + ".example", "a.xn--.example"} {
 		f := newFixture()
-		assertRefusal(t, f.run(t, request(callerAddr, ":authority", a)), 403, "target")
+		assertRefusal(t, f.run(t, request(":authority", a)), 403, "target")
 		if len(f.robots.calls)+len(f.signer.calls) != 0 {
 			t.Errorf("%s reached robots or the signer", a)
 		}

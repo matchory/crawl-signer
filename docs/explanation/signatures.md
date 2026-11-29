@@ -60,7 +60,7 @@ Web Bot Auth identifies a key by its JWK thumbprint, so the same key always has 
 look it up in your directory. For a private key, crawl-signer computes it at startup and logs it:
 
 ```text
-crawl-signer v0.2.0 listening on /run/crawl-signer/grpc.sock, signing with keyid poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U
+crawl-signer v1.0.0 listening on /run/crawl-signer/grpc.sock, signing with keyid poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U
 ```
 
 With Transit you compute the thumbprint once and configure it, and crawl-signer checks it against the public part it

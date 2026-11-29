@@ -636,3 +636,31 @@ func TestOtherPhasesContinue(t *testing.T) {
 		t.Errorf("got %v", s.out)
 	}
 }
+
+// skip_robots_txt: no robots.txt, and no Crawl-delay, which comes from it.
+func TestSkipRobotsTxt(t *testing.T) {
+	f := newFixture()
+	c := cfg
+	c.SkipRobotsTxt = true
+	f.srv = New(c, f.robots, f.robots, f.signer, f.whois)
+	f.robots.outcome, f.robots.wait = robots.Disallowed, time.Minute
+	r := f.run(t, request(callerAddr))
+	set, _ := mutation(t, r)
+	if len(f.robots.calls)+len(f.robots.paced) != 0 || set["signature"] == "" {
+		t.Errorf("robots %v, paced %v, set %v", f.robots.calls, f.robots.paced, set)
+	}
+	if v := meta(t, r)["robots"].GetStringValue(); v != "off" {
+		t.Errorf("robots metadata %q", v)
+	}
+}
+
+func TestAllowInternalTargets(t *testing.T) {
+	f := newFixture()
+	c := cfg
+	c.AllowInternalTargets = true
+	f.srv = New(c, f.robots, f.robots, f.signer, f.whois)
+	mutation(t, f.run(t, request(callerAddr, ":authority", "10.0.0.1")))
+
+	f = newFixture()
+	assertRefusal(t, f.run(t, request(callerAddr, ":authority", "10.0.0.1")), 403, "target")
+}

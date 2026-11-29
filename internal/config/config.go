@@ -33,9 +33,14 @@ type Config struct {
 	// reads the upstream scheme from: http or https, https when absent.
 	SchemeHeader string `json:"scheme_header"`
 	// RefusalHeader carries the reason on a response crawl-signer refuses.
-	RefusalHeader  string     `json:"refusal_header"`
-	TailscaleWhois bool       `json:"tailscale_whois"`
-	SigningKey     SigningKey `json:"signing_key"`
+	RefusalHeader string `json:"refusal_header"`
+	// SkipRobotsTxt turns off robots.txt and Crawl-delay, for callers that
+	// apply them themselves.
+	SkipRobotsTxt bool `json:"skip_robots_txt"`
+	// AllowInternalTargets lets through literal internal addresses.
+	AllowInternalTargets bool       `json:"allow_internal_targets"`
+	TailscaleWhois       bool       `json:"tailscale_whois"`
+	SigningKey           SigningKey `json:"signing_key"`
 }
 
 // SigningKey says where the Ed25519 signing key is: exactly one of
@@ -171,10 +176,8 @@ func (d DataSource) validate(name string) error {
 func (c Config) validate() error {
 	for _, f := range []struct{ name, value string }{
 		{"listen", c.Listen},
-		{"envoy_socket", c.EnvoySocket},
 		{"user_agent", c.UserAgent},
 		{"signature_agent", c.SignatureAgent},
-		{"robots_agent", c.RobotsAgent},
 	} {
 		if f.value == "" {
 			return fmt.Errorf("config: %s is required", f.name)
@@ -194,7 +197,7 @@ func (c Config) validate() error {
 		}
 	}
 
-	if err := c.validateAgents(); err != nil {
+	if err := c.validateRobots(); err != nil {
 		return err
 	}
 
@@ -212,6 +215,25 @@ func (c Config) validate() error {
 		return errors.New("config: signature_agent must be an https:// URL with a host")
 	}
 
+	return c.SigningKey.validate()
+}
+
+// validateRobots checks what robots.txt and Crawl-delay need, unless
+// skip_robots_txt turns them off.
+func (c Config) validateRobots() error {
+	if c.SkipRobotsTxt {
+		return nil
+	}
+
+	for _, f := range []struct{ name, value string }{
+		{"envoy_socket", c.EnvoySocket},
+		{"robots_agent", c.RobotsAgent},
+	} {
+		if f.value == "" {
+			return fmt.Errorf("config: %s is required", f.name)
+		}
+	}
+
 	if c.RobotsCacheBytes <= 0 {
 		return errors.New("config: robots_cache_bytes must be > 0")
 	}
@@ -220,7 +242,7 @@ func (c Config) validate() error {
 		return errors.New("config: max_crawl_delay_seconds must not be negative")
 	}
 
-	return c.SigningKey.validate()
+	return c.validateAgents()
 }
 
 func (c Config) validateHeaders() error {

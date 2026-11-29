@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `skip_robots_txt` turns off robots.txt and Crawl-delay, and
+  `allow_internal_targets` lets literal internal addresses through, for
+  operators who apply them elsewhere. Both are off by default.
 - `scheme_header` and `refusal_header` name the scheme and refusal headers;
   they default to `x-crawl-scheme` and `x-crawl-gateway-refusal`.
 - The dynamic metadata has `robots_rule`, the robots.txt rule that disallowed

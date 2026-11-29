@@ -201,11 +201,12 @@ func (s *Server) requestHeaders(
 	}
 
 	v := rules.Check(rules.Request{
-		Method:    r.method,
-		Scheme:    scheme,
-		Authority: r.authority,
-		Path:      r.path,
-		Headers:   r.headers,
+		Method:        r.method,
+		Scheme:        scheme,
+		Authority:     r.authority,
+		Path:          r.path,
+		Headers:       r.headers,
+		AllowInternal: s.cfg.AllowInternalTargets,
 	})
 	if !v.OK {
 		return s.refuse(md, v.Status, v.Reason)
@@ -233,7 +234,7 @@ func (s *Server) requestHeaders(
 
 	// Last, so only a request that goes out takes the origin's slot. Refused,
 	// not held: waiting here would queue requests in crawl-signer.
-	if !internal {
+	if !internal && !s.cfg.SkipRobotsTxt {
 		if wait := s.pacer.Pace(origin); wait > 0 {
 			secs := int64((wait + time.Second - 1) / time.Second)
 			return s.refuse(md, http.StatusTooManyRequests, "crawl-delay",
@@ -297,6 +298,12 @@ func (s *Server) robotsVerdict(
 		// crawl-signer's own robots.txt fetches, redirects included: checking
 		// robots.txt here would wait on the very fetch that is in flight.
 		md["robots"] = "skipped"
+
+		return ""
+	}
+
+	if s.cfg.SkipRobotsTxt {
+		md["robots"] = "off"
 
 		return ""
 	}

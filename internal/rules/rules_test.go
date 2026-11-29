@@ -99,3 +99,23 @@ func TestNonHTTPSchemeIs403Scheme(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowInternal(t *testing.T) {
+	for _, a := range []string{"127.0.0.1", "10.0.0.1", "[::1]", "localhost"} {
+		r := req("GET", "https", a)
+		if v := Check(r); v.OK {
+			t.Errorf("%s allowed by default", a)
+		}
+		r.AllowInternal = true
+		if v := Check(r); !v.OK {
+			t.Errorf("%s refused with AllowInternal: %+v", a, v)
+		}
+	}
+
+	// A malformed authority stays refused.
+	r := req("GET", "https", "user@127.0.0.1")
+	r.AllowInternal = true
+	if v := Check(r); v.OK {
+		t.Error("user information allowed")
+	}
+}

@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any other case, is refused.
 - crawl-signer's own robots.txt fetches send the configured scheme header.
 
+### Fixed
+
+- A hostname DNS can't hold is refused as `target`: one with an empty label
+  (`a..b`, or `a.xn--`, which IDNA empties), a label over 63 bytes or more
+  than 253 bytes in all. Before, such a name had no stable cache key.
+
 ## [0.2.0] - 2026-11-27
 
 ### Changed

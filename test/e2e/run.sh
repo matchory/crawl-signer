@@ -125,9 +125,8 @@ build() {
   *) echo "unsupported Docker architecture" >&2 && exit 1 ;;
   esac
   (cd "${root}" && make build GOARCH="${arch}" >/dev/null)
-  cp "${root}/bin/crawl-signer_linux_${arch}" "${WORK}/crawl-signer"
   (cd "${root}" && CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -o "${WORK}/origin" ./test/e2e/origin)
-  compose build cloudflare >/dev/null
+  compose build cloudflare signer >/dev/null
 }
 
 # Named-curve keys and SHA-256: LibreSSL, macOS's openssl, otherwise writes

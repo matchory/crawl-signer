@@ -30,6 +30,13 @@ gh attestation verify crawl-signer_1.0.0_linux_amd64 \
 It prints that the verification succeeded, with the workflow and the tag the binary was built from. A binary
 that was changed after the build, or built anywhere else, fails this check.
 
+The container image from v1.0.0 on holds the same binaries, checked against `SHA256SUMS` when it is built, and has
+its own attestation:
+
+```bash
+gh attestation verify oci://ghcr.io/matchory/crawl-signer:1.0.0 --repo matchory/crawl-signer
+```
+
 ## Build it yourself
 
 Releases are reproducible. With the Go toolchain `go.mod` names, the same tag gives the same bytes. The `go` line

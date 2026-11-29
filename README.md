@@ -63,6 +63,14 @@ Then send a request through it, as through any HTTP proxy:
 curl --proxy http://127.0.0.1:3128 http://example.com/
 ```
 
+Or run both in containers, from a checkout, on a Linux host with Docker:
+
+```bash
+cd examples
+openssl genpkey -algorithm ed25519 -out key.pem && chmod 0644 key.pem
+docker compose up -d
+```
+
 [Getting started](docs/getting-started.md) covers the whole setup, from download to a verified signature.
 
 ## Before you deploy it

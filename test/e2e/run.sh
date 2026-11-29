@@ -145,14 +145,16 @@ certificates() {
 }
 
 # signer_config SIGNING_KEY_JSON [PUBLISHED_KEYS_JSON]: writes
-# crawl-signer's configuration.
+# crawl-signer's configuration. It replaces the file rather than rewriting
+# it: Docker Desktop's file sharing can show a container the cached size of
+# a file rewritten in place, which an earlier run read.
 signer_config() {
   local published=""
   if [[ -n ${2:-} ]]; then
     published=",
   \"published_keys\": $2"
   fi
-  cat >"${WORK}/signer.json" <<EOF
+  cat >"${WORK}/signer.json.new" <<EOF
 {
   "listen": "/run/crawl-signer/grpc.sock",
   "envoy_socket": "/run/envoy/internal.sock",
@@ -166,6 +168,7 @@ signer_config() {
   "signing_key": $1${published}
 }
 EOF
+  mv -f "${WORK}/signer.json.new" "${WORK}/signer.json"
 }
 
 # setup_file: a private key in a file, as a secret manager would deliver it,
@@ -332,11 +335,14 @@ run_checks() {
   # Guards: I5
   check "the access log records the verdict and the robots.txt outcome" logged \
     'select(.path == "/private" and .verdict == "robots" and .robots == "disallowed" and .robots_rule == "/private")'
+  check "the access log records crawl-signer's own robots.txt fetches" logged \
+    'select(.path == "/robots.txt" and .robots == "skipped")'
   check "the access log records the caller's address" logged \
     'select(.path == "/private" and (.caller_address | test("^[0-9a-f.:\\[\\]]+:[0-9]+$")))'
   check "metrics count verdicts" bash -c \
     'docker compose --file compose.yaml exec -T client curl -sS http://signer:9100/metrics |
       grep -q "^crawl_signer_requests_total{verdict=\"robots\"} [1-9]"'
+  check "the health check passes" compose exec -T signer /crawl-signer -config /e2e/signer.json -healthcheck
 
   # Guards: I1
   compose stop signer >/dev/null

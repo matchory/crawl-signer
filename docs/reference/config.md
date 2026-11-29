@@ -220,7 +220,9 @@ key. A sign call times out after 2 seconds.
 | `version` | integer ≥ 1 | required | The key version to sign with, so a rotation takes effect only when you change it |
 | `token` | [data source](#data-sources) | none | The token, sent as `X-Vault-Token`. Leave it out behind a proxy that adds the token, such as OpenBao Proxy or Vault Agent with `use_auto_auth_token` |
 
-Leading and trailing whitespace is removed from the token. For `https` addresses, crawl-signer trusts the system's CA
+Leading and trailing whitespace is removed from the token. When Transit answers `403`, crawl-signer reads the token
+again and, if it changed, retries once with the new one, so a token an agent renews in a file is picked up without a
+restart. For `https` addresses, crawl-signer trusts the system's CA
 certificates; set `SSL_CERT_FILE` in its environment to trust another.
 
 ## `published_keys`

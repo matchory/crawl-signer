@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,8 +29,13 @@ type Transit struct {
 	endpoint string // the sign path
 	keys     string // the key's read path, for its public key
 	version  int
-	token    string
+	token    atomic.Pointer[string]
 	hc       *http.Client
+
+	// TokenSource, if set, reads the token again after a 403, so a token an
+	// agent renewed in place is picked up without a restart. Set it before
+	// the first call.
+	TokenSource func() (string, error)
 }
 
 // maxIdleConns is how many idle connections to Transit are kept for reuse.
@@ -47,7 +53,7 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 	// environment, and no redirect, to which Go would copy X-Vault-Token.
 	// Every call goes to one host, and Go keeps only 2 idle connections per
 	// host by default, so a burst of signatures would open and close many.
-	t := &Transit{version: version, token: token, hc: &http.Client{
+	t := &Transit{version: version, hc: &http.Client{
 		Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: maxIdleConns},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -66,6 +72,7 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 		base = "http://transit"
 	}
 
+	t.token.Store(&token)
 	prefix := base + "/v1/" + strings.Trim(mount, "/")
 	t.endpoint = prefix + "/sign/" + url.PathEscape(key)
 	t.keys = prefix + "/keys/" + url.PathEscape(key)
@@ -173,9 +180,41 @@ func (t *Transit) PublicKey(ctx context.Context) (ed25519.PublicKey, error) {
 }
 
 func (t *Transit) do(req *http.Request) (*http.Response, error) {
-	if t.token != "" {
-		req.Header.Set("X-Vault-Token", t.token)
+	used := *t.token.Load()
+	resp, err := t.send(req, used)
+	if err != nil || resp.StatusCode != http.StatusForbidden || t.TokenSource == nil {
+		return resp, err
+	}
+
+	// A 403 may mean the token expired and was renewed where it is read
+	// from: read it again and, if it changed, try once more.
+	fresh, rerr := t.TokenSource()
+	fresh = strings.TrimSpace(fresh)
+	if rerr != nil || fresh == used {
+		return resp, err
+	}
+	discard(resp)
+	t.token.Store(&fresh)
+	retry := req.Clone(req.Context())
+	if req.GetBody != nil {
+		if retry.Body, err = req.GetBody(); err != nil {
+			return nil, err
+		}
+	}
+	return t.send(retry, fresh)
+}
+
+func (t *Transit) send(req *http.Request, token string) (*http.Response, error) {
+	if token != "" {
+		req.Header.Set("X-Vault-Token", token)
 	}
 
 	return t.hc.Do(req)
+}
+
+// discard drains a little of a response body and closes it, so the
+// connection can be reused.
+func discard(resp *http.Response) {
+	_, _ = io.CopyN(io.Discard, resp.Body, 4<<10)
+	resp.Body.Close()
 }

@@ -15,6 +15,12 @@ services:
       - ./key.pem:/etc/crawl-signer/key.pem:ro
       - envoy-run:/run/envoy
       - signer-run:/run/crawl-signer
+    # The image has no shell; the binary asks itself over its socket.
+    healthcheck:
+      test: ["CMD", "/crawl-signer", "-config", "/etc/crawl-signer/config.json", "-healthcheck"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
     restart: unless-stopped
 
   envoy:
@@ -31,7 +37,8 @@ services:
       - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
       - envoy-run:/run/envoy
       - signer-run:/run/crawl-signer
-    depends_on: [crawl-signer]
+    depends_on:
+      crawl-signer: { condition: service_healthy }
     restart: unless-stopped
 
 # In memory, and owned by that user: a new named volume belongs to root.

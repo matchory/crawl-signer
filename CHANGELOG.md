@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The gRPC health service on crawl-signer's socket, and
+  `crawl-signer -healthcheck`, which asks it and exits `0` when it serves;
+  `examples/compose.yaml` starts Envoy once crawl-signer is healthy.
+- Metrics: `crawl_signer_decision_seconds`,
+  `crawl_signer_robots_fetch_seconds` and `crawl_signer_build_info`, and
+  every `crawl_signer_requests_total` verdict from the start.
+- A Transit `403` makes crawl-signer read the token again, and retry once if
+  it changed.
+- `examples/envoy.yaml` logs the internal listener too, so robots.txt
+  fetches and their redirects leave a record.
+- At most 256 robots.txt fetches run at once.
 - A container image, `ghcr.io/matchory/crawl-signer:<version>` for amd64
   and arm64, with the released binaries on distroless static and a build
   provenance attestation; `examples/compose.yaml` runs it with Envoy.

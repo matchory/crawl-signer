@@ -10,6 +10,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/matchory/crawl-signer/internal/robots"
 )
@@ -49,16 +50,29 @@ func TestMetrics(t *testing.T) {
 
 	m.Backend(fakeBackend{}).Sign(ctx, nil)
 	m.Backend(fakeBackend{err: errors.New("down")}).Sign(ctx, nil)
-	m.Verdict("ok")
-	m.Verdict("robots")
-	m.Verdict("ok")
+	m.Verdict("ok", time.Millisecond)
+	m.Verdict("robots", time.Millisecond)
+	m.Verdict("ok", 2*time.Second)
+	m.BuildInfo("v1.2.3")
 
 	_, size := c.Stats()
 	want := `
 # HELP crawl_signer_requests_total Requests by verdict.
 # TYPE crawl_signer_requests_total counter
+crawl_signer_requests_total{verdict="body"} 0
+crawl_signer_requests_total{verdict="crawl-delay"} 0
+crawl_signer_requests_total{verdict="method"} 0
 crawl_signer_requests_total{verdict="ok"} 2
+crawl_signer_requests_total{verdict="port"} 0
+crawl_signer_requests_total{verdict="retry-after"} 0
 crawl_signer_requests_total{verdict="robots"} 1
+crawl_signer_requests_total{verdict="robots-unavailable"} 0
+crawl_signer_requests_total{verdict="scheme"} 0
+crawl_signer_requests_total{verdict="signing"} 0
+crawl_signer_requests_total{verdict="target"} 0
+# HELP crawl_signer_build_info Always 1; the version label names the running build.
+# TYPE crawl_signer_build_info gauge
+crawl_signer_build_info{version="v1.2.3"} 1
 # HELP crawl_signer_robots_cache_bytes Size of the cached robots.txt rules.
 # TYPE crawl_signer_robots_cache_bytes gauge
 crawl_signer_robots_cache_bytes ` + strconv.FormatInt(size, 10) + `
@@ -83,6 +97,7 @@ crawl_signer_sign_total{result="ok"} 1
 `
 	names := []string{
 		"crawl_signer_requests_total",
+		"crawl_signer_build_info",
 		"crawl_signer_robots_cache_bytes",
 		"crawl_signer_robots_cache_entries",
 		"crawl_signer_robots_cache_hits_total",
@@ -93,7 +108,29 @@ crawl_signer_sign_total{result="ok"} 1
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), names...); err != nil {
 		t.Error(err)
 	}
-	if n := testutil.CollectAndCount(m.signSeconds, "crawl_signer_sign_seconds"); n != 1 {
-		t.Errorf("sign histogram: %d series", n)
+	for _, h := range []struct {
+		c     prometheus.Collector
+		name  string
+		count uint64
+	}{
+		{m.signSeconds, "crawl_signer_sign_seconds", 2},
+		{m.fetchSecs, "crawl_signer_robots_fetch_seconds", 3},
+		{m.decisions, "crawl_signer_decision_seconds", 3},
+	} {
+		if n := testutil.CollectAndCount(h.c, h.name); n != 1 {
+			t.Errorf("%s: %d series", h.name, n)
+		}
+		var mm dto.Metric
+		if err := h.c.(prometheus.Histogram).Write(
+			&mm,
+		); err != nil ||
+			mm.GetHistogram().GetSampleCount() != h.count {
+			t.Errorf(
+				"%s: %d observations, want %d",
+				h.name,
+				mm.GetHistogram().GetSampleCount(),
+				h.count,
+			)
+		}
 	}
 }

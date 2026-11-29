@@ -23,6 +23,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/matchory/crawl-signer/internal/config"
 	"github.com/matchory/crawl-signer/internal/directory"
@@ -36,11 +39,42 @@ var version = "dev"
 
 func main() {
 	path := flag.String("config", "", "path to the JSON config file")
+	check := flag.Bool("healthcheck", false,
+		"ask the running crawl-signer whether it serves, and exit 0 if it does")
 	flag.Parse()
-	if err := run(*path); err != nil {
+	do := run
+	if *check {
+		do = healthcheck
+	}
+	if err := do(*path); err != nil {
 		fmt.Fprintln(os.Stderr, "crawl-signer:", err)
 		os.Exit(1)
 	}
+}
+
+// healthcheck asks the crawl-signer that path configures, over its socket,
+// whether it serves: a probe for a container without a shell.
+func healthcheck(path string) error {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	conn, err := grpc.NewClient("unix://"+cfg.Listen,
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	resp, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+	if err != nil {
+		return err
+	}
+	if s := resp.GetStatus(); s != healthpb.HealthCheckResponse_SERVING {
+		return fmt.Errorf("health: %s", s)
+	}
+	return nil
 }
 
 func run(path string) error {
@@ -55,6 +89,7 @@ func run(path string) error {
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
 	m := metrics.New(reg)
+	m.BuildInfo(version)
 
 	backend, pub, keyid, err := signingBackend(context.Background(), cfg.SigningKey)
 	if err != nil {
@@ -112,6 +147,10 @@ func run(path string) error {
 
 	g := grpc.NewServer()
 	extprocv3.RegisterExternalProcessorServer(g, srv)
+	// Serving once it gets here: the key or Transit answered, so a request
+	// can be signed.
+	hs := health.NewServer()
+	healthpb.RegisterHealthServer(g, hs)
 	errc := make(chan error, 3)
 	go func() { errc <- g.Serve(lis) }()
 
@@ -148,6 +187,7 @@ func run(path string) error {
 	case <-sig:
 	}
 	slog.Info("crawl-signer stopping")
+	hs.Shutdown()
 	if metricsSrv != nil {
 		metricsSrv.Close()
 	}
@@ -256,6 +296,12 @@ func signingBackend(
 		tr, err := sign.NewTransit(t.Address, t.Mount, t.Key, t.Version, token)
 		if err != nil {
 			return nil, nil, "", err
+		}
+		if t.Token != nil {
+			tr.TokenSource = func() (string, error) {
+				b, err := t.Token.Read()
+				return string(b), err
+			}
 		}
 
 		pub, err := tr.PublicKey(ctx)

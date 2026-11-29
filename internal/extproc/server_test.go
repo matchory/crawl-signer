@@ -579,7 +579,12 @@ func TestOnlyListenerMetadataMakesInternal(t *testing.T) {
 func TestVerdictCounter(t *testing.T) {
 	f := newFixture()
 	var got []string
-	f.srv.Count = func(v string) { got = append(got, v) }
+	f.srv.Count = func(v string, took time.Duration) {
+		if took <= 0 {
+			t.Errorf("%s took %v", v, took)
+		}
+		got = append(got, v)
+	}
 	f.run(t, request())
 	f.run(t, request(":method", "POST"))
 	if !slices.Equal(got, []string{"ok", "method"}) {

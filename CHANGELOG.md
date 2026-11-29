@@ -70,6 +70,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A request with a body but neither `Content-Length` nor
+  `Transfer-Encoding`, as HTTP/2 allows, is refused as `body`: crawl-signer
+  now also asks Envoy whether a body follows the headers.
+- Hostnames with hyphens where UTS 46's registration check refuses them,
+  such as `r3---sn-x.example` or `-a.example`, are accepted, as browsers
+  accept them. They were refused as `target`.
+- The documentation ranges (`192.0.2.0/24`, `198.51.100.0/24`,
+  `203.0.113.0/24`, `2001:db8::/32`, `3fff::/20`), IPv6 benchmarking
+  (`2001:2::/48`) and `5f00::/16` are refused as `target`, as C3 says
+  reserved ranges are.
 - robots.txt rules match as RFC 9309 asks: paths and patterns are compared
   after percent-encoding normalisation, and the request path with dot
   segments resolved and repeated slashes merged. `/%70rivate`,

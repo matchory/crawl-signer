@@ -66,14 +66,15 @@ Relies on: E1, E3.
 The bot crawls the public web, so crawl-signer refuses:
 
 - any method but `GET` and `HEAD` (`405 method`);
-- a request with `Transfer-Encoding` or a `Content-Length` other than `0` (`413 body`);
+- a request with `Transfer-Encoding`, a `Content-Length` other than `0`, or a body Envoy says follows the headers,
+  as an HTTP/2 request may send without either (`413 body`);
 - a port other than 443 for https or 80 for http (`403 port`);
 - a scheme header ([`scheme_header`](config.md#scheme_header), `X-Crawl-Scheme` by default) other than one `http` or
   `https` (`403 scheme`);
 - an authority with user information, an IPv6 zone, a character outside letters, digits, `-` and `.`, or a hostname
   DNS can't hold: an empty label, a label over 63 bytes or more than 253 in all (`403 target`);
 - `localhost` and its subdomains, and a literal address in a private, loopback, link-local, shared, benchmarking,
-  multicast or reserved range, including IPv4 written as one number, in hex or octal, or embedded in IPv6
+  documentation, multicast or reserved range, including IPv4 written as one number, in hex or octal, or embedded in IPv6
   (IPv4-mapped, IPv4-compatible, NAT64, 6to4 and Teredo) (`403 target`).
 
 crawl-signer sees names, not the addresses they resolve to. A hostname that resolves to an internal address is E3's

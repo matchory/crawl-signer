@@ -258,6 +258,18 @@ func TestRefusal(t *testing.T) {
 }
 
 // Guards: C3
+// A body Envoy says follows is refused, whatever the headers claim.
+func TestBodyAfterHeadersRefused(t *testing.T) {
+	f := newFixture()
+	r := request()
+	r.GetRequestHeaders().EndOfStream = false
+	assertRefusal(t, f.run(t, r), 413, "body")
+	if len(f.robots.calls)+len(f.signer.calls) != 0 {
+		t.Error("a request with a body reached robots or the signer")
+	}
+}
+
+// Guards: C3
 func TestHostnameDNSCantHoldRefused(t *testing.T) {
 	for _, a := range []string{"a..b.example", strings.Repeat("a", 64) + ".example", "a.xn--.example"} {
 		f := newFixture()
@@ -519,9 +531,9 @@ func TestInternalListener(t *testing.T) {
 
 func TestIPv6Literal(t *testing.T) {
 	f := newFixture()
-	mutation(t, f.run(t, request(":authority", "[2001:DB8::1]:443")))
-	if f.robots.calls[0].origin.Authority != "[2001:db8::1]" ||
-		!slices.Equal(f.signer.calls, []string{"[2001:db8::1]"}) {
+	mutation(t, f.run(t, request(":authority", "[2600:AB::1]:443")))
+	if f.robots.calls[0].origin.Authority != "[2600:ab::1]" ||
+		!slices.Equal(f.signer.calls, []string{"[2600:ab::1]"}) {
 		t.Errorf("robots %+v, signed for %v", f.robots.calls, f.signer.calls)
 	}
 }

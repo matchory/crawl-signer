@@ -201,6 +201,7 @@ func (s *Server) requestHeaders(
 		Authority:     r.authority,
 		Path:          r.path,
 		Headers:       r.headers,
+		Body:          !h.GetEndOfStream(),
 		AllowInternal: s.cfg.AllowInternalTargets,
 	})
 	if !v.OK {

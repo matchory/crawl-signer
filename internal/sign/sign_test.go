@@ -28,6 +28,11 @@ func TestCanonicalAuthority(t *testing.T) {
 		{"https", "example.com:8443", "example.com:8443"},
 		{"https", "bücher.de", "xn--bcher-kva.de"},
 		{"https", "Example.com.", "example.com"},
+		// Hyphens where UTS 46's registration check would refuse them.
+		{"https", "r3---sn-x.example", "r3---sn-x.example"},
+		{"https", "-a.example", "-a.example"},
+		{"https", "a-.example", "a-.example"},
+		{"https", "xn--a.example", ""},
 		{"https", "a b.com", ""},
 		{"https", "[2001:DB8::1]:443", "[2001:db8::1]"},
 		{"https", "[2001:db8:0::1]:8443", "[2001:db8::1]:8443"},

@@ -53,7 +53,7 @@ A `crawl-delay` or `retry-after` refusal also has `Retry-After`.
 | Reason | Status | When |
 | --- | --- | --- |
 | `method` | 405 | The method isn't `GET` or `HEAD` |
-| `body` | 413 | The request has `Transfer-Encoding`, or `Content-Length` other than `0` |
+| `body` | 413 | The request has `Transfer-Encoding`, `Content-Length` other than `0`, or a body after its headers |
 | `scheme` | 403 | The scheme header isn't exactly one `http` or `https` |
 | `port` | 403 | The port isn't the scheme's default: 443 for https, 80 for http |
 | `target` | 403 | The authority is malformed, has user information or an IPv6 zone, or names `localhost` or an internal address |

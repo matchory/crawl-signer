@@ -30,7 +30,7 @@ func CanonicalAuthority(scheme, authority string) string {
 		host = "[" + addr.String() + "]"
 	} else {
 		host = strings.TrimRight(strings.ToLower(host), ".")
-		a, err := idna.Lookup.ToASCII(host)
+		a, err := lookup.ToASCII(host)
 		if err != nil || !resolvable(a) {
 			return ""
 		}
@@ -44,6 +44,11 @@ func CanonicalAuthority(scheme, authority string) string {
 	}
 	return host
 }
+
+// lookup is idna.Lookup without CheckHyphens, as the WHATWG URL Standard has
+// it: UTS 46 meant that check for registration, and names such as
+// r3---sn-x.example or -a.example resolve and are crawled.
+var lookup = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.CheckHyphens(false))
 
 // resolvable reports whether a, an A-label name, fits DNS: no empty label,
 // none over 63 bytes, 253 in all. idna.Lookup checks none of it, and

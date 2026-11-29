@@ -13,6 +13,9 @@ type Header struct{ Name, Value string }
 type Request struct {
 	Method, Scheme, Authority, Path string
 	Headers                         []Header
+	// Body is true when a body follows the headers, whatever they say: an
+	// HTTP/2 request may send one without Content-Length.
+	Body bool
 	// AllowInternal lets through a literal internal address, for an
 	// operator whose firewall alone decides what Envoy may reach.
 	AllowInternal bool
@@ -26,8 +29,9 @@ type Verdict struct {
 	Reason string
 }
 
-// Private, loopback, link-local, shared, benchmarking, multicast and reserved
-// ranges, and the IPv6 ranges that embed an IPv4 address.
+// Private, loopback, link-local, shared, benchmarking, documentation,
+// multicast and reserved ranges, and the IPv6 ranges that embed an IPv4
+// address.
 var internal = mustPrefixes(
 	"0.0.0.0/8",
 	"10.0.0.0/8",
@@ -37,12 +41,19 @@ var internal = mustPrefixes(
 	"172.16.0.0/12",
 	"192.0.0.0/24",
 	"192.168.0.0/16",
+	"192.0.2.0/24",
 	"198.18.0.0/15",
+	"198.51.100.0/24",
+	"203.0.113.0/24",
 	"224.0.0.0/4",
 	"240.0.0.0/4",
 	"::/128",
 	"::1/128",
 	"100::/64",
+	"2001:2::/48",
+	"2001:db8::/32",
+	"3fff::/20",
+	"5f00::/16",
 	"fc00::/7",
 	"fe80::/10",
 	"fec0::/10",
@@ -64,20 +75,32 @@ func mustPrefixes(s ...string) []netip.Prefix {
 	return out
 }
 
+// hasBody reports whether r has a body: Envoy says one follows, or a header
+// announces one.
+func hasBody(r Request) bool {
+	if r.Body {
+		return true
+	}
+	for _, h := range r.Headers {
+		switch strings.ToLower(h.Name) {
+		case "transfer-encoding":
+			return true
+		case "content-length":
+			if strings.TrimSpace(h.Value) != "0" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Check applies the static rules: method, body, scheme, port and target.
 func Check(r Request) Verdict {
 	if r.Method != "GET" && r.Method != "HEAD" {
 		return Verdict{false, 405, "method"}
 	}
-	for _, h := range r.Headers {
-		switch strings.ToLower(h.Name) {
-		case "transfer-encoding":
-			return Verdict{false, 413, "body"}
-		case "content-length":
-			if strings.TrimSpace(h.Value) != "0" {
-				return Verdict{false, 413, "body"}
-			}
-		}
+	if hasBody(r) {
+		return Verdict{false, 413, "body"}
 	}
 
 	scheme := strings.ToLower(r.Scheme)

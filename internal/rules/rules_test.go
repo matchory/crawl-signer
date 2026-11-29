@@ -33,6 +33,12 @@ func TestBody(t *testing.T) {
 	); v != want {
 		t.Errorf("transfer-encoding: got %+v", v)
 	}
+	// An HTTP/2 request can send DATA frames without Content-Length.
+	r := req("GET", "https", "example.com")
+	r.Body = true
+	if v := Check(r); v != want {
+		t.Errorf("a body without headers: got %+v", v)
+	}
 }
 
 func TestPort(t *testing.T) {
@@ -57,6 +63,7 @@ func TestTarget(t *testing.T) {
 		"[169.254.169.254].", "[::1].", "[::1]x:443", "[127.0.0.1]x", "[::1]:", "example.com:44a",
 		"[::]", "[::]:443", " 127.0.0.1", "127.0.0.1 ", "127.0.0.1\t", "\t127.0.0.1", " localhost", "127.0.0.1\n",
 		"10.0.0.1/", "127.0.0.1#", "%31%32%37.0.0.1", "under_score.example.com",
+		"192.0.2.1", "198.51.100.1", "203.0.113.1", "[2001:db8::1]", "[3fff::1]", "[5f00::1]", "[2001:2::1]",
 		"[::127.0.0.1]", "[::a9fe:a9fe]", "[64:ff9b::7f00:1]", "[64:ff9b:1::a00:1]", "[2002:7f00:1::1]",
 		"[::ffff:127.0.0.1]", "[::ffff:a9fe:a9fe]", "[fe80::1%25eth0]", "LOCALHOST", "foo.localhost.", "0.0.0.0",
 		"[0:0:0:0:0:0:0:1]",
@@ -76,7 +83,7 @@ func TestTarget(t *testing.T) {
 
 func TestAllowedAuthorities(t *testing.T) {
 	for _, a := range []string{
-		"[2001:db8::1]:443", "example.com.", "example.com.:443",
+		"[2600::1]:443", "example.com.", "example.com.:443", "r3---sn-x.example", "-a.example",
 		"xn--bcher-kva.de",
 	} {
 		if v := Check(req("GET", "https", a)); !v.OK {

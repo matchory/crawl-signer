@@ -258,12 +258,17 @@ run_checks() {
   # The route's request_headers_to_remove, not crawl-signer, keeps these private.
   fetch http://origin.test/page -H 'Cookie: a=b' -H 'Authorization: Bearer x' -H 'X-Forwarded-For: 192.0.2.1' \
     -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' -H 'tracestate: a=b' \
-    -H 'baggage: k=v' -H 'sentry-trace: 4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1'
+    -H 'baggage: k=v' -H 'sentry-trace: 4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1' \
+    -H 'X-Envoy-Upstream-Rq-Timeout-Ms: 1' -H 'X-Envoy-Retry-On: 5xx' -H 'X-Envoy-Original-Path: /admin'
   check "Envoy removes Cookie and Authorization" body_is '.headers | has("Cookie") or has("Authorization") | not'
   check "Envoy removes tracing headers" body_is \
     '.headers | keys | map(ascii_downcase) | map(select(. == "baggage" or . == "sentry-trace" or startswith("trace"))) == []'
   check "Envoy removes forwarding headers and its own" \
     body_is '.headers | keys | map(ascii_downcase) | map(select(startswith("x-"))) == []'
+  # A 1 ms upstream timeout Envoy obeyed would answer 504.
+  check "Envoy ignores a caller's x-envoy-* headers" is "${status}" 200
+  check "a caller's x-envoy-* headers don't reach the origin" \
+    body_is '.headers | keys | map(ascii_downcase) | map(select(startswith("x-envoy-"))) == []'
 
   # Guards: G1
   fetch http://origin.test/page -H 'X-Crawl-Scheme: http'

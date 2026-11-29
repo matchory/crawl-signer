@@ -12,7 +12,7 @@ Download the binary and `SHA256SUMS` from the [latest release](https://github.co
 and check them:
 
 ```bash
-version=0.2.0
+version=1.0.0
 arch=$(dpkg --print-architecture 2>/dev/null || echo amd64)
 curl -sSLO "https://github.com/matchory/crawl-signer/releases/download/v${version}/crawl-signer_${version}_linux_${arch}"
 curl -sSLO "https://github.com/matchory/crawl-signer/releases/download/v${version}/SHA256SUMS"
@@ -77,7 +77,7 @@ Then start crawl-signer in a second terminal:
 It prints the `keyid` it signs with:
 
 ```text
-crawl-signer v0.2.0 listening on /run/crawl-signer/grpc.sock, signing with keyid qxN8…
+crawl-signer v1.0.0 listening on /run/crawl-signer/grpc.sock, signing with keyid qxN8…
 ```
 
 ## 5. Send a request

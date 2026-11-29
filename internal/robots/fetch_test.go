@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -198,5 +199,31 @@ func TestFetchUnreachableSocket(t *testing.T) {
 		Origin{Scheme: "https", Authority: "example.com"},
 	); err == nil {
 		t.Fatal("Fetch: want an error")
+	}
+}
+
+// Guards: G1
+//
+// A fetcher that couldn't tell a gateway refusal from the origin's 4xx, which
+// allows everything, fetches nothing.
+func TestFetchNeedsHeaderNames(t *testing.T) {
+	var hits atomic.Int32
+	f := gateway(t, func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		http.Error(w, "refused", http.StatusForbidden)
+	})
+	for _, g := range []*HTTPFetcher{
+		{Socket: f.Socket, SchemeHeader: f.SchemeHeader},
+		{Socket: f.Socket, RefusalHeader: f.RefusalHeader},
+	} {
+		if _, err := g.Fetch(
+			context.Background(),
+			Origin{Scheme: "https", Authority: "example.com"},
+		); err == nil {
+			t.Errorf("%+v fetched", g)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Errorf("%d requests sent", hits.Load())
 	}
 }

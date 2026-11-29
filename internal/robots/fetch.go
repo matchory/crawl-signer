@@ -3,6 +3,7 @@ package robots
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -46,6 +47,11 @@ var envoyProxy = &url.URL{Scheme: schemeHTTP, Host: "envoy"}
 // Fetch requests http://<authority>/robots.txt in absolute form; the gateway
 // upgrades it to https unless SchemeHeader says http.
 func (f *HTTPFetcher) Fetch(ctx context.Context, o Origin) (Result, error) {
+	// Without RefusalHeader, a refusal by the gateway would read as the
+	// origin's 4xx, which allows everything.
+	if f.SchemeHeader == "" || f.RefusalHeader == "" {
+		return Result{}, errors.New("robots.txt fetcher: scheme or refusal header not set")
+	}
 	client := f.httpClient()
 	target := &url.URL{Scheme: o.Scheme, Host: o.Authority, Path: "/robots.txt"}
 	for hop := 0; ; hop++ {

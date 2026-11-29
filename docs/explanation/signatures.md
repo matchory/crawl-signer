@@ -45,13 +45,18 @@ Signing costs a call to the signing key: nothing for a local key, a round trip t
 crawl-signer signs once per authority and time window, and reuses the signature:
 
 - `created` is the current time rounded down to a multiple of 30 seconds, and `expires` is 60 seconds later;
-- a cached signature is reused until 10 seconds before it expires, then replaced.
+- from 20 seconds before it expires, a cached signature is renewed in the background while it is still sent; from 10
+  seconds before, a request waits for the renewal.
 
 Every request therefore leaves with a signature that is valid for at least 10 more seconds, and has at most 30
-seconds of clock difference to absorb. Concurrent requests for the same authority share one call to the key.
+seconds of clock difference to absorb. Requests don't wait on the key while a signature is cached, and concurrent
+requests for the same authority share one call to it.
 
 When the key can't be reached, crawl-signer reuses the cached signature for as long as it hasn't expired, then
-refuses with `signing`. A Transit outage shorter than about 10 seconds goes unnoticed by most authorities.
+refuses with `signing`. After a failure it waits 5 seconds before calling the key again for that authority, so an
+outage costs one call per authority every 5 seconds, not one per request. crawl-signer logs a warning when signing
+starts to fail and a line when it works again. A Transit outage shorter than about 20 seconds goes unnoticed by most
+authorities.
 
 ## The key ID
 

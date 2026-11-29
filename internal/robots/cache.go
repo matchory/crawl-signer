@@ -3,6 +3,8 @@ package robots
 import (
 	"container/list"
 	"context"
+	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -177,6 +179,11 @@ func (c *Cache) Check(ctx context.Context, o Origin, path string) (Outcome, stri
 		r, err := c.f.Fetch(fctx, o)
 		return c.store(key, r, err), nil
 	})
+	// A good copy within maxStale decides at once while the fetch refreshes
+	// it, so an expiry or a failing origin doesn't make requests wait.
+	if ok && e.good && c.now().Sub(e.goodAt) <= maxStale {
+		return c.decide(e, path)
+	}
 	timer := time.NewTimer(waitTimeout)
 	defer timer.Stop()
 	select {
@@ -285,6 +292,9 @@ func (c *Cache) store(key string, r Result, err error) entry {
 		e.expires = now.Add(TTL(r, 0))
 	default:
 		e.allowAll = false
+		if errors.Is(err, ErrRefused) && e.failures == 0 {
+			slog.Warn("the gateway refused a robots.txt fetch", "origin", key, "err", err)
+		}
 		if err != nil {
 			r = Result{}
 		}

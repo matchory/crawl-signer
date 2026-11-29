@@ -32,9 +32,11 @@ an origin would: dot segments are removed and repeated slashes merged. So `/%70r
 - A 429, 5xx, a timeout or an unreachable origin is a failure. The last 2xx copy applies while it is at most 30 days
   old; without one, every path but `/robots.txt` is refused. The next fetch waits 5 minutes, doubling with each
   failure to at most an hour.
-- A request waits at most 10 seconds for a fetch, then uses the cached copy if any or is refused.
+- A request whose origin has a 2xx copy at most 30 days old doesn't wait: the copy decides while a refetch runs.
+  Without one, a request waits at most 10 seconds for the fetch, then is refused.
 
-A change to an origin's robots.txt therefore applies once the cached copy expires, at most 24 hours later.
+A change to an origin's robots.txt therefore applies once the cached copy has expired and been fetched again: at most
+24 hours later, plus the fetch.
 
 ### C2: Requests to an origin are at least its Crawl-delay apart, and pause when it asks
 
@@ -98,8 +100,8 @@ Relies on: E1.
 Envoy forwards a request only after crawl-signer has answered for it, and crawl-signer lets a request through only
 after the rules (C3) and robots.txt (C1) allowed it and it has a signature for it. When it can't decide, it refuses:
 
-- the signing key gives no signature within 2 seconds, and no unexpired signature for the authority is cached:
-  `503 signing`;
+- the signing key gives no signature within 2 seconds, or failed less than 5 seconds ago, and no unexpired signature
+  for the authority is cached: `503 signing`;
 - robots.txt can't be fetched and no usable copy is cached: `403 robots-unavailable`;
 - crawl-signer itself doesn't answer: Envoy refuses the request (E1).
 
@@ -122,8 +124,10 @@ Relies on: E4.
 
 The signature covers `@authority` as Envoy forwards it, lowercased and without the scheme's default port, and the
 `Signature-Agent` header. A byte outside visible ASCII in the authority refuses the request, so a caller can't add a
-line to the signed text. A signature is created on a 30-second boundary and expires 60 seconds after it; a request
-always leaves with one that is valid for at least 10 more seconds.
+line to the signed text. A signature is created on a 30-second boundary and expires 60 seconds after it. It is renewed
+in the background from 20 seconds before it expires, and a request waits for the renewal from 10 seconds before, so
+a request leaves with a signature valid for at least 10 more seconds. While the key fails to sign, the cached
+signature is still sent until it expires, with less time left, as I1 says.
 
 The `keyid` is the signing key's RFC 7638 thumbprint. For a private key crawl-signer computes it; a Transit key's
 public part is read from Transit at startup. A configured `keyid` that differs from the thumbprint stops crawl-signer
@@ -140,7 +144,8 @@ signature, which carries `web-bot-auth`. A copy of the directory under another a
 
 The directory lists the signing key and the `published_keys`, and carries one signature per key, each with its own
 `keyid`; requests are signed only with the signing key. crawl-signer signs the directory at most once per 50 minutes,
-so requests to the listener can't make it call a key more often. A signature is valid for an hour; without one, the
+and while a key fails, tries again at most once per 5 seconds, so requests to the listener can't make it call a key
+more often. A signature is valid for an hour; without one, the
 listener answers `503`.
 
 ### I5: Every verdict carries its reasons

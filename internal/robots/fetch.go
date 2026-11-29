@@ -28,6 +28,10 @@ const (
 	schemeHTTPS = "https"
 )
 
+// ErrRefused marks a fetch the gateway itself refused, which points at its
+// configuration rather than at the origin.
+var ErrRefused = errors.New("gateway refused")
+
 // HTTPFetcher fetches robots.txt through Envoy's internal listener on Socket,
 // so the fetch leaves through the same egress (and signing) as the crawl.
 type HTTPFetcher struct {
@@ -63,8 +67,9 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, o Origin) (Result, error) {
 		if reason := resp.Header.Get(f.RefusalHeader); reason != "" {
 			discard(resp)
 			return Result{}, fmt.Errorf(
-				"robots.txt for %s: gateway refused: %s",
+				"robots.txt for %s: %w: %s",
 				o.Authority,
+				ErrRefused,
 				reason,
 			)
 		}
@@ -117,8 +122,10 @@ func (f *HTTPFetcher) httpClient() *http.Client {
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 					return d.DialContext(ctx, "unix", f.Socket)
 				},
-				MaxIdleConns:    16,
-				IdleConnTimeout: 90 * time.Second,
+				// Every fetch goes to the one proxy host.
+				MaxIdleConns:        16,
+				MaxIdleConnsPerHost: 16,
+				IdleConnTimeout:     90 * time.Second,
 			},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}

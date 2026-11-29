@@ -70,6 +70,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An expired robots.txt no longer makes requests wait up to 10 seconds
+  when a good copy is cached: the copy decides while the fetch refreshes it.
+- A signature is renewed in the background from 20 seconds before it
+  expires, so requests no longer wait on the key at :20 and :50 of each
+  minute. After a failure the key isn't called again for that authority,
+  or for the directory, for 5 seconds.
+- crawl-signer logs, with `log/slog`, when a key starts failing to sign
+  and when it works again, when the gateway refuses a robots.txt fetch, and
+  when it starts and stops.
 - A request with a body but neither `Content-Length` nor
   `Transfer-Encoding`, as HTTP/2 allows, is refused as `body`: crawl-signer
   now also asks Envoy whether a body follows the headers.

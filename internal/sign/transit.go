@@ -32,6 +32,9 @@ type Transit struct {
 	hc       *http.Client
 }
 
+// maxIdleConns is how many idle connections to Transit are kept for reuse.
+const maxIdleConns = 64
+
 // NewTransit returns a Transit client. address is unix:///path or an http(s)
 // URL; token may be empty when a proxy in front of the server adds it.
 func NewTransit(address, mount, key string, version int, token string) (*Transit, error) {
@@ -42,8 +45,10 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 
 	// The token goes to the configured address only: no proxy from the
 	// environment, and no redirect, to which Go would copy X-Vault-Token.
+	// Every call goes to one host, and Go keeps only 2 idle connections per
+	// host by default, so a burst of signatures would open and close many.
 	t := &Transit{version: version, token: token, hc: &http.Client{
-		Transport: &http.Transport{Proxy: nil},
+		Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: maxIdleConns},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -56,6 +61,7 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 			},
+			MaxIdleConnsPerHost: maxIdleConns,
 		}
 		base = "http://transit"
 	}

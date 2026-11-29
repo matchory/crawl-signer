@@ -91,7 +91,7 @@ func New(keys []Key, agentURL string, now func() time.Time) (*Directory, error) 
 		body:      body,
 		digest:    "sha-256=:" + base64.StdEncoding.EncodeToString(sum[:]) + ":",
 		now:       now,
-		w:         sign.NewWindow[[]signature](int64(refresh / time.Second)),
+		w:         sign.NewWindow[[]signature](int64(refresh/time.Second), 0),
 	}, nil
 }
 

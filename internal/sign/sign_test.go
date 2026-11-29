@@ -21,45 +21,6 @@ import (
 	"github.com/matchory/crawl-signer/internal/rules"
 )
 
-func TestCanonicalAuthority(t *testing.T) {
-	for _, c := range []struct{ scheme, in, want string }{
-		{"https", "Example.COM:443", "example.com"},
-		{"http", "example.com:80", "example.com"},
-		{"https", "example.com:8443", "example.com:8443"},
-		{"https", "bücher.de", "xn--bcher-kva.de"},
-		{"https", "Example.com.", "example.com"},
-		// Hyphens where UTS 46's registration check would refuse them.
-		{"https", "r3---sn-x.example", "r3---sn-x.example"},
-		{"https", "-a.example", "-a.example"},
-		{"https", "a-.example", "a-.example"},
-		{"https", "xn--a.example", ""},
-		{"https", "a b.com", ""},
-		{"https", "[2001:DB8::1]:443", "[2001:db8::1]"},
-		{"https", "[2001:db8:0::1]:8443", "[2001:db8::1]:8443"},
-		{"https", "[fe80::1%eth0]", ""},
-		{"https", "[example.com]", ""},
-		{"https", "[1.2.3.4]", ""},
-		// No host: nothing to sign for or cache under.
-		{"https", ":8443", ""},
-		{"https", ".:8443", ""},
-		// Names DNS can't hold: an empty label, also one ToASCII makes of
-		// "xn--", a label over 63 bytes, a name over 253.
-		{"https", "a..b", ""},
-		{"https", "0.Xn--", ""},
-		{"https", "a.xn--.example.com", ""},
-		{"https", strings.Repeat("a", 64) + ".com", ""},
-		{"https", strings.Repeat("a", 63) + ".com", strings.Repeat("a", 63) + ".com"},
-		{"https", strings.Repeat("a.", 125) + "com", strings.Repeat("a.", 125) + "com"},
-		{"https", strings.Repeat("a.", 125) + "comx", ""},
-		{"https", strings.Repeat("a.", 127) + "com", ""},
-		{"https", "", ""},
-	} {
-		if got := CanonicalAuthority(c.scheme, c.in); got != c.want {
-			t.Errorf("%s %s: got %q, want %q", c.scheme, c.in, got, c.want)
-		}
-	}
-}
-
 // The base for the structured-string form Cloudflare verifies: no key
 // parameter anywhere.
 const wantStringBase = `"@authority": example.com
@@ -405,29 +366,6 @@ func TestHeadersAreCopies(t *testing.T) {
 	h2, _ := s.Headers(context.Background(), "example.com")
 	if h2[0].Value == "x" {
 		t.Error("cached slice was mutated through the returned one")
-	}
-}
-
-// Guards: I3
-func TestSignatureAuthority(t *testing.T) {
-	for _, c := range []struct{ scheme, in, want string }{
-		{"https", "A.Example.:443", "a.example."},
-		{"https", "Example.com", "example.com"},
-		{"http", "example.com:80", "example.com"},
-		{"https", "example.com:80", "example.com:80"},
-		{"http", "example.com:443", "example.com:443"},
-		{"https", "a b.com", ""},
-		{"https", "[2001:DB8::1]:443", "[2001:db8::1]"},
-		{"http", "[2001:db8::1]:443", "[2001:db8::1]:443"},
-		{"https", "[example.com]", ""},
-		{"https", "", ""},
-		{"https", ":443", ""},
-		{"https", "bücher.de", ""},
-		{"https", "a.example\n", ""},
-	} {
-		if got := SignatureAuthority(c.scheme, c.in); got != c.want {
-			t.Errorf("%s %s: got %q, want %q", c.scheme, c.in, got, c.want)
-		}
 	}
 }
 

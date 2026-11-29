@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/matchory/crawl-signer/internal/authority"
 	"github.com/matchory/crawl-signer/internal/rules"
 )
 
@@ -68,16 +69,16 @@ func NewSigner(b Backend, agent Agent, keyid string, now func() time.Time) *Sign
 
 // Headers returns Signature-Agent, Signature-Input and Signature for the
 // canonical authority. If re-signing fails, a still-unexpired entry is served.
-func (s *Signer) Headers(ctx context.Context, authority string) ([]rules.Header, error) {
-	if CanonicalAuthority("", authority) == "" {
+func (s *Signer) Headers(ctx context.Context, sigAuthority string) ([]rules.Header, error) {
+	if authority.Canonical("", sigAuthority) == "" {
 		return nil, errors.New("sign: invalid authority")
 	}
 	now := s.now().Unix()
 
-	h, err := s.w.Get(authority, now, func() ([]rules.Header, int64, error) {
+	h, err := s.w.Get(sigAuthority, now, func() ([]rules.Header, int64, error) {
 		created := now - now%step
 		expires := created + validity
-		base, input := Base(authority, s.agent, s.keyid, created, expires)
+		base, input := Base(sigAuthority, s.agent, s.keyid, created, expires)
 		sig, err := s.b.Sign(context.WithoutCancel(ctx), []byte(base))
 		if err != nil {
 			return nil, 0, err

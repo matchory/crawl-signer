@@ -3,6 +3,8 @@ package sign
 import (
 	"strings"
 	"testing"
+
+	"github.com/matchory/crawl-signer/internal/authority"
 )
 
 // Guards: I3
@@ -18,54 +20,30 @@ func FuzzSignatureAuthority(f *testing.F) {
 		f.Add(s, true)
 	}
 
-	f.Fuzz(func(t *testing.T, authority string, https bool) {
+	f.Fuzz(func(t *testing.T, auth string, https bool) {
 		scheme := "http"
 		if https {
 			scheme = "https"
 		}
 
-		a := SignatureAuthority(scheme, authority)
+		a := authority.Signature(scheme, auth)
 		if a == "" {
 			return
 		}
 
 		for _, r := range a {
 			if r <= ' ' || r >= 0x7f {
-				t.Fatalf("%q gives @authority %q, with %q", authority, a, r)
+				t.Fatalf("%q gives @authority %q, with %q", auth, a, r)
 			}
 		}
 
 		if a != strings.ToLower(a) {
-			t.Fatalf("%q gives @authority %q, not lowercase", authority, a)
+			t.Fatalf("%q gives @authority %q, not lowercase", auth, a)
 		}
 
 		base, _ := Base(a, Agent{URL: "https://bot.example.com"}, "K", 1, 2)
 		if n := strings.Count(base, "\n"); n != 2 {
-			t.Fatalf("%q gives a signature base of %d lines", authority, n+1)
-		}
-	})
-}
-
-// FuzzCanonicalAuthority: canonicalising twice changes nothing, so one site
-// has one cache entry however its name is spelt.
-func FuzzCanonicalAuthority(f *testing.F) {
-	for _, s := range []string{"Example.com.:443", "bücher.de", "[2001:DB8::1]:8443", "a..b", "xn--bcher-kva.de"} {
-		f.Add(s, true)
-	}
-
-	f.Fuzz(func(t *testing.T, authority string, https bool) {
-		scheme := "http"
-		if https {
-			scheme = "https"
-		}
-
-		c := CanonicalAuthority(scheme, authority)
-		if c == "" {
-			return
-		}
-
-		if again := CanonicalAuthority(scheme, c); again != c {
-			t.Fatalf("%q -> %q -> %q", authority, c, again)
+			t.Fatalf("%q gives a signature base of %d lines", auth, n+1)
 		}
 	})
 }

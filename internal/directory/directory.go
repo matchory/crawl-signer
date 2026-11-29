@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/matchory/crawl-signer/internal/authority"
 	"github.com/matchory/crawl-signer/internal/sign"
 )
 
@@ -68,8 +69,8 @@ func New(keys []Key, agentURL string, now func() time.Time) (*Directory, error) 
 		return nil, errors.New("directory: signature_agent must be an https:// URL")
 	}
 
-	authority := sign.CanonicalAuthority("https", u.Host)
-	if authority == "" {
+	host := authority.Canonical("https", u.Host)
+	if host == "" {
 		return nil, fmt.Errorf("directory: invalid authority %q", u.Host)
 	}
 
@@ -87,7 +88,7 @@ func New(keys []Key, agentURL string, now func() time.Time) (*Directory, error) 
 	return &Directory{
 		keys:      keys,
 		keyids:    keyids,
-		authority: authority,
+		authority: host,
 		body:      body,
 		digest:    "sha-256=:" + base64.StdEncoding.EncodeToString(sum[:]) + ":",
 		now:       now,

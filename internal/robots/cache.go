@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/matchory/crawl-signer/internal/sign"
+	"github.com/matchory/crawl-signer/internal/authority"
 )
 
 // Origin is the scheme and authority whose robots.txt governs a request.
@@ -223,7 +223,7 @@ func canonical(o Origin) (Origin, bool) {
 	if scheme != schemeHTTP && scheme != schemeHTTPS {
 		return Origin{}, false
 	}
-	auth := sign.CanonicalAuthority(scheme, o.Authority)
+	auth := authority.Canonical(scheme, o.Authority)
 	if auth == "" {
 		return Origin{}, false
 	}

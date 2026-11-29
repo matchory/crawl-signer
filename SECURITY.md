@@ -229,7 +229,7 @@ only what G1 to G4 allow.
   path, and carry no nonce, so whoever sees a request can send another to the
   same host until the signature expires, at most 60 seconds later. Origins
   see such requests come from the replayer's address, not the gateway's.
-- Load on an origin beyond its `Crawl-delay` (G8). Without one, or above
+- Load on an origin beyond its `Crawl-delay` and `Retry-After` (G8). Without one, or above
   what it allows, crawl-signer doesn't limit request rates; the caller's
   scheduler must. Where E6 doesn't hold, n instances let n requests through
   per delay.

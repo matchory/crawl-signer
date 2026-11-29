@@ -30,6 +30,9 @@ For every request, in this order:
   leaves the caller's other headers alone. Which headers stay private, such as cookies, credentials and tracing
   headers, is your route config's to say (`request_headers_to_remove`); the example removes the common ones.
 
+Callers send `http://` URLs, as to any HTTP proxy, and the gateway fetches them over https; `CONNECT` tunnels and
+headless browsers aren't supported ([why](docs/explanation/limitations.md#https-urls-and-browsers)).
+
 A request crawl-signer can't decide on is refused, never sent unchecked. Each refusal says why in an
 `X-Crawl-Gateway-Refusal` header, and every verdict reaches Envoy's access log and a Prometheus counter.
 

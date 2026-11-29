@@ -5,13 +5,19 @@ What crawl-signer doesn't do, and what to do about it.
 ## Rates and crawl delay
 
 crawl-signer paces requests to an origin only by its `Crawl-delay`, capped at
-[`max_crawl_delay_seconds`](../reference/config.md#max_crawl_delay_seconds): a request that comes too soon is refused
-with `429 crawl-delay` and a `Retry-After`, not held back. Your crawlers' scheduler retries it. An origin without
-`Crawl-delay` gets no limit, and neither does the gateway overall.
+[`max_crawl_delay_seconds`](../reference/config.md#max_crawl_delay_seconds), and by the `Retry-After` of a `429` or
+`503`: a request that comes too soon is refused with `429` and a `Retry-After`, not held back. Your crawlers'
+scheduler retries it. An origin without either gets no limit, and neither does the gateway overall.
 
-The pacing is per crawl-signer instance and in memory. Two instances in front of the same origins let through two
-requests per delay, and a restart forgets when the last request went. Keep request rates in your crawlers' scheduler,
-or add Envoy's
+The pacing is per crawl-signer instance and in memory, and a restart forgets it. Two instances in front of the same
+origins let through two requests per delay, and one doesn't know the pause another was asked for. Envoy can't send a
+request's `ext_proc` call to an instance chosen by the request's origin, so make one instance answer for each origin:
+
+- One gateway, one crawl-signer: the simplest answer. Envoy refuses requests for the moment crawl-signer restarts.
+- Several gateways, each with its own crawl-signer, and callers that send each origin to one of them, for example by
+  a hash of the registrable domain. Your scheduler usually already groups work by domain.
+
+To limit rates beyond what sites ask, keep them in your crawlers' scheduler, or add Envoy's
 [local rate limit](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/local_rate_limit_filter)
 filter.
 
@@ -25,6 +31,27 @@ firewall: [Deploy with Envoy](../guides/deploy-with-envoy.md#3-restrict-what-env
 
 Only `GET` and `HEAD` without a body, over HTTP/1.1 from the caller and to the origin. No `CONNECT`, so a caller can't
 open a tunnel, and no WebSockets.
+
+## HTTPS URLs and browsers
+
+crawl-signer has to see a request to sign it. A client that sends an `http://` URL to a proxy sends the request itself,
+which the gateway signs and fetches over https. A client that sends an `https://` URL opens a `CONNECT` tunnel instead,
+and speaks TLS to the origin through it: the gateway sees only the hostname, and refuses the tunnel. Signing inside it
+would mean decrypting it, with certificates minted for every site by a CA your clients trust. Envoy can't mint them,
+and a CA key on the gateway host would be a bigger risk than everything else crawl-signer guards against, so
+crawl-signer doesn't.
+
+| Client | Works |
+| --- | --- |
+| `curl`, `wget` | Yes, with `http://` URLs: `curl --proxy http://gateway:3128 http://example.com/` |
+| Python `requests`, `httpx`, `aiohttp` | Yes, with `http://` URLs and the gateway as the `http` proxy |
+| Scrapy | Yes, with `http://` URLs and the gateway in `request.meta["proxy"]` or `http_proxy` |
+| Go `net/http` | Yes, with `http://` URLs and the gateway as the proxy |
+| Any client, with `https://` URLs | No: the client opens a `CONNECT` tunnel, refused as `method` |
+| Headless browsers (Playwright, Puppeteer, Selenium) | No: pages load `https://` resources, which a browser always tunnels |
+
+Rewrite `https://` to `http://` before a URL reaches your HTTP client; the gateway still fetches it over https. To
+fetch an origin over plain http, set the [scheme header](../reference/config.md#scheme_header) to `http`.
 
 ## Replay
 

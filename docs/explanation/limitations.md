@@ -36,14 +36,14 @@ open a tunnel, and no WebSockets.
 
 crawl-signer has to see a request to sign it. A client that sends an `http://` URL to a proxy sends the request itself,
 which the gateway signs and fetches over https. A client that sends an `https://` URL opens a `CONNECT` tunnel instead,
-and speaks TLS to the origin through it: the gateway sees only the host name, and refuses the tunnel. Signing inside it
+and speaks TLS to the origin through it: the gateway sees only the hostname, and refuses the tunnel. Signing inside it
 would mean decrypting it, with certificates minted for every site by a CA your clients trust. Envoy can't mint them,
 and a CA key on the gateway host would be a bigger risk than everything else crawl-signer guards against, so
 crawl-signer doesn't.
 
 | Client | Works |
 | --- | --- |
-| curl, wget | Yes, with `http://` URLs: `curl --proxy http://gateway:3128 http://example.com/` |
+| `curl`, `wget` | Yes, with `http://` URLs: `curl --proxy http://gateway:3128 http://example.com/` |
 | Python `requests`, `httpx`, `aiohttp` | Yes, with `http://` URLs and the gateway as the `http` proxy |
 | Scrapy | Yes, with `http://` URLs and the gateway in `request.meta["proxy"]` or `http_proxy` |
 | Go `net/http` | Yes, with `http://` URLs and the gateway as the proxy |

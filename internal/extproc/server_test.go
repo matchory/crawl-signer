@@ -264,6 +264,17 @@ func TestRefusal(t *testing.T) {
 	}
 }
 
+// Guards: G2
+func TestHostnameDNSCantHoldRefused(t *testing.T) {
+	for _, a := range []string{"a..b.example", strings.Repeat("a", 64) + ".example", "a.xn--.example"} {
+		f := newFixture()
+		assertRefusal(t, f.run(t, request(callerAddr, ":authority", a)), 403, "target")
+		if len(f.robots.calls)+len(f.signer.calls) != 0 {
+			t.Errorf("%s reached robots or the signer", a)
+		}
+	}
+}
+
 // Guards: G1, G3
 func TestRobotsRefusal(t *testing.T) {
 	for _, c := range []struct {

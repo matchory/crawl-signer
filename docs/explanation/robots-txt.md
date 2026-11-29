@@ -17,8 +17,9 @@ Google's parser, and keeps the rules of one group:
 
 Of the rules in that group, the longest matching pattern decides, and `Allow` wins a tie, as RFC 9309 specifies.
 Patterns support `*` and `$`. Paths and patterns are compared after percent-encoding normalisation, and the request
-path as the origin resolves it, so `/%70rivate` and `/pub/../private` meet `Disallow: /private`. Like Google's parser, crawl-signer accepts common misspellings such as `Disalow`, and
-reads the first 500 KiB of a file, dropping the line that limit cuts.
+path as the origin resolves it, so `/%70rivate` and `/pub/../private` meet `Disallow: /private`. Like Google's
+parser, crawl-signer accepts common misspellings such as `Disalow`, and reads the first 500 KiB of a file, dropping
+the line that limit cuts.
 
 `/robots.txt` itself is always allowed, so a crawler can read the file.
 

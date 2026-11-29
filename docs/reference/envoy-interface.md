@@ -14,7 +14,6 @@ is a configuration that meets every requirement; the end-to-end test runs it unc
 | `failure_mode_allow` | `false` | Without it, a request crawl-signer doesn't answer leaves unchecked and unsigned |
 | `metadata_options.receiving_namespaces.untyped` | `[crawl]` | Lets the [dynamic metadata](#dynamic-metadata) reach the access log |
 | `message_timeout` | at least `13s` | crawl-signer can wait 10 seconds for robots.txt and 2 for a signature |
-| `mutation_rules.allow_envoy` | `true` | crawl-signer removes `x-envoy-*` headers a caller sends |
 
 The filter must come before the dynamic forward proxy and the router, and the gRPC cluster must use HTTP/2.
 
@@ -35,15 +34,14 @@ The request continues, with these changes:
 | Header | Change |
 | --- | --- |
 | `User-Agent` | set to [`user_agent`](config.md#user_agent) |
-| `From` | set to [`from`](config.md#from), if configured |
+| `From` | set to [`from`](config.md#from); removed when none is configured |
 | `Signature-Agent`, `Signature-Input`, `Signature` | set to a signature for the request's authority |
-| `Accept`, `Accept-Encoding`, `Accept-Language`, `If-Modified-Since`, `If-None-Match`, `Range` | kept |
-| `Host`, `X-Forwarded-Proto` | kept: Envoy ignores a removal of `Host`, and matches no route without `X-Forwarded-Proto` should a filter clear the route cache |
-| every other header, the scheme header and tracing headers (`traceparent`, `tracestate`, `baggage`, `sentry-trace`) among them | removed |
+| every other header | kept |
 
-crawl-signer leaves the route cache alone: it sets no header a route matches, and a route chosen again could match a
-header it removed. Envoy's route must remove the scheme header, `X-Forwarded-Proto` and the headers Envoy adds itself,
-so the origin doesn't see them: `request_headers_to_remove` in the example.
+crawl-signer leaves every other header to Envoy, and the route cache alone: it sets no header a route matches. Envoy's
+route must remove what the origin mustn't see: the scheme header, `X-Forwarded-Proto` and the headers Envoy adds
+itself, and the caller's private headers, such as `Cookie`, `Authorization`, forwarding and tracing headers.
+`request_headers_to_remove` in the example lists them; add any your callers use.
 
 ### A request it refuses
 

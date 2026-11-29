@@ -221,18 +221,22 @@ run_checks() {
   check "Cloudflare's validator accepts the key directory" cloudflare_validates_directory
 
   # Guards: G4
-  fetch http://origin.test/page -H 'User-Agent: spoof' -H 'Cookie: a=b' -H 'Authorization: Bearer x' \
-    -H 'Signature: sig1=:AAAA:' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Crawl-Upstream: http' \
+  fetch http://origin.test/page -H 'User-Agent: spoof' -H 'From: me@example.org' -H 'Signature: sig1=:AAAA:' \
+    -H 'Signature-Agent: "https://spoof.example"' -H 'X-Example: kept'
+  check "a caller's User-Agent is replaced" body_is '.headers["User-Agent"] | length == 1 and (.[0] | test("ExampleBot"))'
+  check "a caller's From is replaced" body_is '.headers["From"] == ["bot@example.com"]'
+  check "a caller's own Signature is replaced, and verifies" body_is '.signature == "valid"'
+  check "a caller's other headers reach the origin" body_is '.headers["X-Example"] == ["kept"]'
+
+  # The route's request_headers_to_remove, not crawl-signer, keeps these private.
+  fetch http://origin.test/page -H 'Cookie: a=b' -H 'Authorization: Bearer x' -H 'X-Forwarded-For: 192.0.2.1' \
     -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' -H 'tracestate: a=b' \
     -H 'baggage: k=v' -H 'sentry-trace: 4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1'
-  check "a caller's User-Agent is replaced" body_is '.headers["User-Agent"] | length == 1 and (.[0] | test("ExampleBot"))'
-  check "a caller's own Signature is replaced, and verifies" body_is '.signature == "valid"'
-  check "Cookie and Authorization are removed" body_is '.headers | has("Cookie") or has("Authorization") | not'
-  check "tracing headers are removed" body_is \
+  check "Envoy removes Cookie and Authorization" body_is '.headers | has("Cookie") or has("Authorization") | not'
+  check "Envoy removes tracing headers" body_is \
     '.headers | keys | map(ascii_downcase) | map(select(. == "baggage" or . == "sentry-trace" or startswith("trace"))) == []'
-  check "Envoy's and crawl-signer's own headers are removed" \
+  check "Envoy removes forwarding headers and its own" \
     body_is '.headers | keys | map(ascii_downcase) | map(select(startswith("x-"))) == []'
-  check "a caller can't choose plain http with X-Crawl-Upstream" body_is '.tls == true'
 
   # Guards: G1
   fetch http://origin.test/page -H 'X-Crawl-Scheme: http'

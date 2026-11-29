@@ -100,16 +100,15 @@ expires, at most 24 hours later.
 Attackers: a caller.
 Assumes: E1.
 
-`User-Agent`, `From` (when configured), `Signature-Agent`, `Signature-Input`
-and `Signature` are always the gateway's own. Every other header a caller
-sends is removed unless it is one of `Accept`, `Accept-Encoding`,
-`Accept-Language`, `If-Modified-Since`, `If-None-Match` and `Range`. This
-removes cookies, credentials, forwarding headers and tracing headers
-(`traceparent`, `tracestate`, `baggage`, `sentry-trace`). Plain http is chosen
-only by the scheme header set to `http`, which crawl-signer removes. Envoy's
-route chooses the cluster by the same header before crawl-signer runs, and
-crawl-signer accepts no value a route could read differently, so a request
-leaves over the scheme crawl-signer checked and signed for (E1).
+`User-Agent`, `Signature-Agent`, `Signature-Input` and `Signature` are always
+the gateway's own, and so is `From`: the configured one, or none, so a request
+never names someone else. crawl-signer changes no other header; Web Bot Auth
+doesn't limit what a bot may ask for. Envoy's route removes the headers that
+would give away the caller, its credentials or its traces (E1). Plain http is
+chosen only by the scheme header set to `http`. Envoy's route chooses the
+cluster by the same header before crawl-signer runs, and crawl-signer accepts
+no value a route could read differently, so a request leaves over the scheme
+crawl-signer checked and signed for (E1).
 
 ### G5: A signature covers exactly the authority the request goes to, and names its key
 
@@ -194,7 +193,7 @@ valid for an hour; without one, the listener answers `503`.
 
 | ID | Property | Ensured by |
 | --- | --- | --- |
-| E1 | Envoy runs with an equivalent of `examples/envoy.yaml`: `ext_proc` with `failure_mode_allow: false` before the forward proxy, routes that choose the plain-http cluster by the scheme header crawl-signer reads, `crawl.internal` listener metadata only on the internal listener, and an access log with the `crawl` metadata | operator |
+| E1 | Envoy runs with an equivalent of `examples/envoy.yaml`: `ext_proc` with `failure_mode_allow: false` before the forward proxy, routes that choose the plain-http cluster by the scheme header crawl-signer reads and remove the headers callers must not pass on, `crawl.internal` listener metadata only on the internal listener, and an access log with the `crawl` metadata | operator |
 | E2 | Only crawl-signer can connect to Envoy's internal listener, and only Envoy to crawl-signer's socket | operator, file permissions |
 | E3 | The host's firewall stops Envoy from connecting to internal addresses, and stops everything but Envoy from sending from the gateway's published addresses | operator |
 | E4 | Only crawl-signer can read the private key, or use the Transit key, and only to sign and to read its public part | operator, OpenBao or Vault policy |
@@ -206,6 +205,9 @@ only what G1 to G4 allow.
 
 ### What crawl-signer does not defend against
 
+- A private header Envoy's route doesn't remove. crawl-signer passes on every
+  header but the identity it sets, so a caller's credentials in a header the
+  route config doesn't list reach the origin.
 - A replayed signature. Web Bot Auth signatures cover the authority, not the
   path, and carry no nonce, so whoever sees a request can send another to the
   same host until the signature expires, at most 60 seconds later. Origins

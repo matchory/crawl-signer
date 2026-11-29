@@ -1,22 +1,16 @@
 package extproc
 
-import (
-	"slices"
-	"strings"
-	"testing"
-
-	"github.com/matchory/crawl-signer/internal/rules"
-)
+import "testing"
 
 // Guards: G4
 //
 // FuzzHeaders: whatever headers a caller sends, a request crawl-signer lets
-// through leaves with the gateway's User-Agent and signature, and without
-// any header outside the allowlist.
+// through leaves with the gateway's User-Agent, From and signature, and with
+// nothing else of the caller's removed.
 func FuzzHeaders(f *testing.F) {
 	f.Add("User-Agent", "spoof", "Signature", "sig1=:AA==:")
-	f.Add("cookie", "a=b", "X-Crawl-Upstream", "http")
-	f.Add("Accept", "*/*", "authorization", "Bearer x")
+	f.Add("cookie", "a=b", "From", "me@example.org")
+	f.Add("Accept", "*/*", "signature-agent", `"https://evil.example"`)
 
 	f.Fuzz(func(t *testing.T, n1, v1, n2, v2 string) {
 		fx := newFixture()
@@ -27,28 +21,14 @@ func FuzzHeaders(f *testing.F) {
 		}
 
 		set, remove := mutation(t, r)
-		if set["user-agent"] != cfg.UserAgent || set["signature"] == "" {
+		if set["user-agent"] != cfg.UserAgent || set["from"] != cfg.From ||
+			set["signature"] != "sig1=:example.com:" ||
+			set["signature-agent"] == "" || set["signature-input"] == "" {
 			t.Fatalf("headers %q=%q %q=%q: set %v", n1, v1, n2, v2, set)
 		}
 
-		for _, name := range []string{n1, n2} {
-			lower := strings.ToLower(name)
-			if strings.HasPrefix(lower, ":") || lower == "host" || lower == "x-forwarded-proto" {
-				continue
-			}
-
-			if keep, _ := rules.Allowlist([]rules.Header{{Name: lower}}); len(keep) == 1 {
-				continue
-			}
-
-			if _, ok := set[lower]; !ok && !slices.Contains(remove, lower) {
-				t.Fatalf(
-					"%q is neither allowlisted, set nor removed: set %v, remove %v",
-					name,
-					set,
-					remove,
-				)
-			}
+		if len(remove) != 0 {
+			t.Fatalf("headers %q=%q %q=%q: removed %v", n1, v1, n2, v2, remove)
 		}
 	})
 }

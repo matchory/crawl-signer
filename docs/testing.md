@@ -34,7 +34,7 @@ go test -run='^$' -fuzz='^FuzzHeaders$' -fuzztime=30s ./internal/extproc/
 
 Each target checks a property against something other than the code under test: `FuzzCheck` against `net/netip`'s
 own classification of addresses, `FuzzSignatureAuthority` that the signature base keeps exactly three lines,
-`FuzzHeaders` that no header outside the allowlist survives.
+`FuzzHeaders` that the identity headers are always the gateway's and nothing else is removed.
 
 A failing input is saved under the package's `testdata/fuzz/`; commit it with the fix, and it becomes a regression
 test. The weekly run keeps its corpus in the Actions cache from one run to the next, and opens an issue when it finds a
@@ -80,11 +80,11 @@ origin for Docker's architecture, then starts, from `test/e2e/compose.yaml`:
 It runs three times: with a private key file and the `string` Signature-Agent form, with a Transit key in OpenBao, a
 token from the environment and the `dictionary` form, and with a Transit key in Vault and the `string` form. Each run
 checks that an allowed request arrives over TLS with a signature that both the test origin and Cloudflare's verifier
-accept, the configured identity and only allowlisted headers; that Cloudflare's validator accepts the key directory;
-that a caller can't replace the signature, the `User-Agent` or the scheme; that robots.txt is applied through a 404,
-a 503 and a redirect, and `Crawl-delay` with a 429; that the rules refuse a POST, a body, another port and internal
-addresses; that Envoy's access log and the metrics record the verdicts; and that nothing is sent once crawl-signer
-stops.
+accept, the configured identity and the caller's other headers, without those the route removes; that Cloudflare's
+validator accepts the key directory; that a caller can't replace the signature, the `User-Agent` or the scheme; that
+robots.txt is applied through a 404, a 503 and a redirect, and `Crawl-delay` with a 429; that the rules refuse a POST,
+a body, another port and internal addresses; that Envoy's access log and the metrics record the verdicts; and that
+nothing is sent once crawl-signer stops.
 
 `ENVOY_VERSION`, `OPENBAO_VERSION` and `VAULT_VERSION` choose the versions, and the script records the image digest
 of each: a new version needs its digest added to `run.sh`. The Rust image that builds Cloudflare's verifiers is

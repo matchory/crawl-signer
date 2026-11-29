@@ -204,25 +204,3 @@ func looksNumeric(host string) bool {
 	}
 	return strings.Trim(host, "0123456789abcdefABCDEFxX.") == ""
 }
-
-var allowed = map[string]bool{
-	"accept": true, "accept-language": true, "accept-encoding": true,
-	"if-none-match": true, "if-modified-since": true, "range": true,
-}
-
-// Allowlist keeps only headers the gateway lets through and names the rest.
-func Allowlist(h []Header) ([]Header, []string) {
-	var (
-		keep []Header
-		drop []string
-	)
-
-	for _, x := range h {
-		if allowed[strings.ToLower(x.Name)] {
-			keep = append(keep, x)
-		} else {
-			drop = append(drop, x.Name)
-		}
-	}
-	return keep, drop
-}

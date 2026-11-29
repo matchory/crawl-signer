@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 
 const (
 	namespace   = "crawl"
+	fromHeader  = "from"
 	schemeHTTP  = "http"
 	schemeHTTPS = "https"
 )
@@ -314,39 +316,26 @@ func (s *Server) robotsVerdict(
 	}
 }
 
-// mutation sets the gateway's headers and the signature, and removes every
-// header the allowlist does not keep.
+// mutation sets the identity Web Bot Auth asks for: User-Agent, From and the
+// signature. It leaves every other header alone; which headers a caller may
+// send is Envoy's route config to decide. A caller's From goes when none is
+// configured, so the request never names someone else.
 func (s *Server) mutation(sig, headers []rules.Header) *extprocv3.HeaderMutation {
 	set := []rules.Header{{Name: "user-agent", Value: s.cfg.UserAgent}}
 	if s.cfg.From != "" {
-		set = append(set, rules.Header{Name: "from", Value: s.cfg.From})
+		set = append(set, rules.Header{Name: fromHeader, Value: s.cfg.From})
 	}
 
 	set = append(set, sig...)
 
 	mut := &extprocv3.HeaderMutation{}
-	setNames := map[string]bool{}
-
 	for _, x := range set {
-		name := strings.ToLower(x.Name)
-		setNames[name] = true
-		mut.SetHeaders = append(mut.SetHeaders, header(name, x.Value))
+		mut.SetHeaders = append(mut.SetHeaders, header(strings.ToLower(x.Name), x.Value))
 	}
 
-	// Envoy ignores removal of host; overwritten headers are left out so
-	// the result does not depend on whether Envoy removes or sets first.
-	// Without x-forwarded-proto Envoy matches no route should a filter clear
-	// the route cache; the route config strips it before the request leaves.
-	_, drop := rules.Allowlist(headers)
-	seen := map[string]bool{}
-
-	for _, name := range drop {
-		if name == "host" || name == "x-forwarded-proto" || setNames[name] || seen[name] {
-			continue
-		}
-
-		seen[name] = true
-		mut.RemoveHeaders = append(mut.RemoveHeaders, name)
+	if s.cfg.From == "" &&
+		slices.ContainsFunc(headers, func(h rules.Header) bool { return h.Name == fromHeader }) {
+		mut.RemoveHeaders = []string{fromHeader}
 	}
 
 	return mut

@@ -147,9 +147,9 @@ with `Crawl-delay: 86400` would otherwise allow one request a day.
 
 The request header that chooses plain http: `http` or `https`, exactly, and https without it. Envoy's routes must
 choose the plain-http cluster by the same header, before crawl-signer runs, so crawl-signer checks and signs for the
-scheme the route chose. crawl-signer sends it with its own robots.txt fetches of a plain-http origin, and removes it
-from the requests it lets through, so it can't be a header crawl-signer keeps or sets: an allowlisted header, `Host`,
-`X-Forwarded-Proto`, `User-Agent`, `From`, the signature headers, or `refusal_header`.
+scheme the route chose. crawl-signer sends it with its own robots.txt fetches of a plain-http origin; the route removes
+it before the request leaves. It can't be a header crawl-signer sets or Envoy needs: `Host`, `X-Forwarded-Proto`,
+`User-Agent`, `From`, the signature headers, or `refusal_header`.
 
 ## `refusal_header`
 

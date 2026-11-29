@@ -108,8 +108,8 @@ from their logs which group applies.
 | integer, bytes | required, unless [`skip_robots_txt`](#skip_robots_txt) |
 
 How much memory the parsed robots.txt rules may take. Past it, the least recently used origins are dropped and
-fetched again when next needed. The size is an estimate: each origin counts 64 bytes, plus 32 bytes and the
-pattern's length for each rule. 64 MiB holds tens of thousands of typical origins.
+fetched again when next needed. The size is an estimate: each origin counts about 260 bytes plus its name, and each
+rule 32 bytes plus its pattern. 64 MiB holds tens of thousands of typical origins.
 
 ## `max_crawl_delay_seconds`
 

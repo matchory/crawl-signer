@@ -3,6 +3,8 @@ package robots
 import (
 	"strings"
 	"testing"
+
+	"github.com/jimsmart/grobotstxt"
 )
 
 // Guards: C1
@@ -24,7 +26,7 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("no Disallow line, yet %q is refused by\n%s", path, body)
 		}
 
-		if !allowed && pattern == "" {
+		if !allowed && pattern == "" && !r.tooMany {
 			t.Fatalf("%q is refused by no pattern", path)
 		}
 
@@ -67,6 +69,27 @@ func FuzzMaxAge(f *testing.F) {
 		d, ok := maxAge([]string{v})
 		if d < 0 || d > maxTTL || !ok && d != 0 {
 			t.Fatalf("%q: %v, %v", v, d, ok)
+		}
+	})
+}
+
+// FuzzMatches: the wildcard matcher answers as grobotstxt.Matches, whose
+// algorithm it copies to reuse its buffer.
+func FuzzMatches(f *testing.F) {
+	f.Add("/a/b.php", "/*.php$")
+	f.Add("/fish.html", "/fish*")
+	f.Add("/x$y", "/x$y")
+
+	f.Fuzz(func(t *testing.T, path, pattern string) {
+		if got, want := matches(
+			path,
+			pattern,
+			make([]int, len(path)+1),
+		), grobotstxt.Matches(
+			path,
+			pattern,
+		); got != want {
+			t.Fatalf("matches(%q, %q) = %v, grobotstxt says %v", path, pattern, got, want)
 		}
 	})
 }

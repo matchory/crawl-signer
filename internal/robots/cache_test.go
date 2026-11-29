@@ -294,8 +294,8 @@ func TestCallerContextCancels(t *testing.T) {
 func TestEviction(t *testing.T) {
 	const robots = "User-agent: *\nDisallow: /x\n"
 	f := newFake(body(robots))
-	size := Parse([]byte(robots), agent).Size()
-	c := NewCache(f, agent, int64(3*size), newClock().now)
+	size := entrySize("https://a.com", Parse([]byte(robots), agent))
+	c := NewCache(f, agent, 3*size, newClock().now)
 	ctx := context.Background()
 	o := func(h string) Origin { return Origin{Scheme: "https", Authority: h} }
 
@@ -372,7 +372,7 @@ func TestLookupHookAndStats(t *testing.T) {
 		t.Errorf("hits %d misses %d, want 1 and 2", hits, misses)
 	}
 	entries, bytes := c.Stats()
-	if entries != 1 || bytes != int64(Parse([]byte(robots), agent).Size()) {
+	if entries != 1 || bytes != entrySize(example.key(), Parse([]byte(robots), agent)) {
 		t.Errorf("stats: %d entries, %d bytes", entries, bytes)
 	}
 }

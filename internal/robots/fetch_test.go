@@ -96,10 +96,8 @@ func TestFetchEdgeCases(t *testing.T) {
 				http.StatusFound,
 			)
 		case r.Host == "rel.example":
-			if r.URL.Path == "/robots.txt" {
-				http.Redirect(w, r, "/real/robots.txt", http.StatusFound)
-				return
-			}
+			http.Redirect(w, r, "//rel2.example/robots.txt#top", http.StatusFound)
+		case r.Host == "rel2.example":
 			fmt.Fprint(w, "User-agent: *\nDisallow: /rel\n")
 		case r.Host == "refused.example":
 			w.Header().Set("X-Refusal", "destination not allowed")
@@ -131,7 +129,7 @@ func TestFetchEdgeCases(t *testing.T) {
 			t.Errorf("Check = %v, want Allowed", got)
 		}
 	})
-	t.Run("relative redirect", func(t *testing.T) {
+	t.Run("scheme-relative redirect", func(t *testing.T) {
 		if got, _ := c.Check(ctx, o("rel.example"), "/rel"); got != Disallowed {
 			t.Errorf("Check = %v, want Disallowed", got)
 		}
@@ -225,5 +223,39 @@ func TestFetchNeedsHeaderNames(t *testing.T) {
 	}
 	if hits.Load() != 0 {
 		t.Errorf("%d requests sent", hits.Load())
+	}
+}
+
+// Guards: C4
+// A hop of a robots.txt fetch skips robots.txt and pacing, so a redirect may
+// lead only to another /robots.txt, never to a page an origin chooses.
+func TestFetchRedirectOnlyToRobotsTxt(t *testing.T) {
+	targets := map[string]string{
+		"page.example":     "https://victim.example/admin",
+		"query.example":    "https://victim.example/robots.txt?x=1",
+		"empty-q.example":  "https://victim.example/robots.txt?",
+		"case.example":     "https://victim.example/Robots.txt",
+		"relative.example": "/private",
+	}
+	var fetched atomic.Int32
+	f := gateway(t, func(w http.ResponseWriter, r *http.Request) {
+		fetched.Add(1)
+		if to, ok := targets[r.Host]; ok {
+			http.Redirect(w, r, to, http.StatusFound)
+			return
+		}
+		fmt.Fprint(w, "User-agent: *\nAllow: /\n")
+	})
+	for host, to := range targets {
+		fetched.Store(0)
+		if _, err := f.Fetch(
+			context.Background(),
+			Origin{Scheme: "https", Authority: host},
+		); err == nil {
+			t.Errorf("%s: followed", to)
+		}
+		if n := fetched.Load(); n != 1 {
+			t.Errorf("%s: %d requests", to, n)
+		}
 	}
 }

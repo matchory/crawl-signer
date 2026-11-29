@@ -23,7 +23,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
-	"tailscale.com/client/local"
 
 	"github.com/matchory/crawl-signer/internal/config"
 	"github.com/matchory/crawl-signer/internal/directory"
@@ -31,7 +30,6 @@ import (
 	"github.com/matchory/crawl-signer/internal/metrics"
 	"github.com/matchory/crawl-signer/internal/robots"
 	"github.com/matchory/crawl-signer/internal/sign"
-	"github.com/matchory/crawl-signer/internal/whois"
 )
 
 var version = "dev"
@@ -87,12 +85,7 @@ func run(path string) error {
 	)
 	m.Cache(cache)
 
-	var who extproc.Whois
-	if cfg.TailscaleWhois {
-		who = whois.New(&local.Client{}, time.Now)
-	}
-
-	srv := extproc.New(cfg, cache, pacer, signer, who)
+	srv := extproc.New(cfg, cache, pacer, signer)
 	srv.Count = m.Verdict
 
 	if err := os.Remove(cfg.Listen); err != nil && !errors.Is(err, os.ErrNotExist) {

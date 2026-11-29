@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -21,7 +20,6 @@ import (
 	"github.com/matchory/crawl-signer/internal/config"
 	"github.com/matchory/crawl-signer/internal/robots"
 	"github.com/matchory/crawl-signer/internal/rules"
-	"github.com/matchory/crawl-signer/internal/whois"
 )
 
 type fakeStream struct {
@@ -122,17 +120,6 @@ func (f *fakeSigner) Headers(_ context.Context, authority string) ([]rules.Heade
 	}, nil
 }
 
-type fakeWhois struct {
-	caller whois.Caller
-	err    error
-	calls  []netip.Addr
-}
-
-func (f *fakeWhois) Lookup(_ context.Context, a netip.Addr) (whois.Caller, error) {
-	f.calls = append(f.calls, a)
-	return f.caller, f.err
-}
-
 var cfg = config.Config{
 	UserAgent: "Mozilla/5.0 (compatible; ExampleBot/1.0)", From: "bot@example.com",
 	SchemeHeader: "x-route-scheme", RefusalHeader: "x-refusal",
@@ -142,7 +129,6 @@ var cfg = config.Config{
 type fixture struct {
 	robots *fakeRobots
 	signer *fakeSigner
-	whois  *fakeWhois
 	srv    *Server
 }
 
@@ -150,20 +136,13 @@ func newFixture() *fixture {
 	f := &fixture{
 		robots: &fakeRobots{outcome: robots.Allowed},
 		signer: &fakeSigner{},
-		whois: &fakeWhois{
-			caller: whois.Caller{Node: "worker-1", Tags: []string{"tag:example-crawler"}},
-		},
 	}
-	f.srv = New(cfg, f.robots, f.robots, f.signer, f.whois)
+	f.srv = New(cfg, f.robots, f.robots, f.signer)
 	return f
 }
 
-// callerAddr is a source.address in the form Envoy sends for a TCP caller,
-// address and port, as the end-to-end test sees it ("127.0.0.1:33232").
-const callerAddr = "100.101.102.103:54321"
-
-// request builds a request-headers message; source "-" omits the source.address attribute.
-func request(source string, kv ...string) *extprocv3.ProcessingRequest {
+// request builds a request-headers message.
+func request(kv ...string) *extprocv3.ProcessingRequest {
 	base := map[string]string{
 		":method":    "GET",
 		":scheme":    "http",
@@ -181,20 +160,12 @@ func request(source string, kv ...string) *extprocv3.ProcessingRequest {
 	for _, k := range []string{":path", ":authority", ":scheme", ":method"} {
 		hs = append([]*corev3.HeaderValue{{Key: k, RawValue: []byte(base[k])}}, hs...)
 	}
-	r := &extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_RequestHeaders{
+	return &extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_RequestHeaders{
 		RequestHeaders: &extprocv3.HttpHeaders{
 			Headers:     &corev3.HeaderMap{Headers: hs},
 			EndOfStream: true,
 		},
 	}}
-	if source != "-" {
-		r.Attributes = map[string]*structpb.Struct{
-			"envoy.filters.http.ext_proc": {Fields: map[string]*structpb.Value{
-				"source.address": structpb.NewStringValue(source),
-			}},
-		}
-	}
-	return r
 }
 
 // withAttribute sets the request attribute name of r to v.
@@ -286,7 +257,7 @@ func mutation(
 // Guards: G2
 func TestRefusal(t *testing.T) {
 	f := newFixture()
-	r := f.run(t, request(callerAddr, ":method", "POST"))
+	r := f.run(t, request(":method", "POST"))
 	assertRefusal(t, r, 405, "method")
 	if len(f.robots.calls)+len(f.signer.calls) != 0 {
 		t.Error("a refused request reached robots or the signer")
@@ -297,7 +268,7 @@ func TestRefusal(t *testing.T) {
 func TestHostnameDNSCantHoldRefused(t *testing.T) {
 	for _, a := range []string{"a..b.example", strings.Repeat("a", 64) + ".example", "a.xn--.example"} {
 		f := newFixture()
-		assertRefusal(t, f.run(t, request(callerAddr, ":authority", a)), 403, "target")
+		assertRefusal(t, f.run(t, request(":authority", a)), 403, "target")
 		if len(f.robots.calls)+len(f.signer.calls) != 0 {
 			t.Errorf("%s reached robots or the signer", a)
 		}
@@ -313,7 +284,7 @@ func TestRobotsRefusal(t *testing.T) {
 	}{{robots.Disallowed, "robots", "/private"}, {robots.Unavailable, "robots-unavailable", ""}} {
 		f := newFixture()
 		f.robots.outcome, f.robots.rule = c.outcome, c.rule
-		r := f.run(t, request(callerAddr))
+		r := f.run(t, request())
 		assertRefusal(t, r, 403, c.reason)
 		if len(f.signer.calls) != 0 {
 			t.Errorf("%s: signed a refused request", c.reason)
@@ -334,7 +305,7 @@ func TestCrawlDelayRefusal(t *testing.T) {
 	}{{10 * time.Second, "10"}, {1500 * time.Millisecond, "2"}, {time.Millisecond, "1"}} {
 		f := newFixture()
 		f.robots.wait = c.wait
-		r := f.run(t, request(callerAddr))
+		r := f.run(t, request())
 		assertRefusal(t, r, 429, "crawl-delay")
 		var got string
 		for _, h := range r.GetImmediateResponse().GetHeaders().GetSetHeaders() {
@@ -359,26 +330,26 @@ func TestPaceOnlyAllowed(t *testing.T) {
 	for _, outcome := range []robots.Outcome{robots.Disallowed, robots.Unavailable} {
 		f := newFixture()
 		f.robots.outcome = outcome
-		f.run(t, request(callerAddr))
+		f.run(t, request())
 		if len(f.robots.paced) != 0 {
 			t.Errorf("%v: paced", outcome)
 		}
 	}
 	f := newFixture()
-	f.run(t, internalListener(request("-", ":path", "/robots.txt")))
+	f.run(t, internalListener(request(":path", "/robots.txt")))
 	if len(f.robots.paced) != 0 {
 		t.Error("internal request paced")
 	}
 	// A request refused after robots.txt, for signing, sent nothing.
 	f = newFixture()
 	f.signer.err = errors.New("transit down")
-	f.run(t, request(callerAddr))
+	f.run(t, request())
 	if len(f.robots.paced) != 0 {
 		t.Error("a request refused for signing took a slot")
 	}
 
 	f = newFixture()
-	f.run(t, request(callerAddr, ":authority", "Example.com"))
+	f.run(t, request(":authority", "Example.com"))
 	want := []robots.Origin{{Scheme: "https", Authority: "example.com"}}
 	if !slices.Equal(f.robots.paced, want) {
 		t.Errorf("paced %v, want %v", f.robots.paced, want)
@@ -389,11 +360,11 @@ func TestPaceOnlyAllowed(t *testing.T) {
 func TestSigningRefusal(t *testing.T) {
 	f := newFixture()
 	f.signer.err = errors.New("transit down")
-	assertRefusal(t, f.run(t, request(callerAddr)), 503, "signing")
+	assertRefusal(t, f.run(t, request()), 503, "signing")
 
 	f = newFixture()
 	f.signer.empty = true
-	assertRefusal(t, f.run(t, request(callerAddr)), 503, "signing")
+	assertRefusal(t, f.run(t, request()), 503, "signing")
 }
 
 // Guards: G2
@@ -401,15 +372,15 @@ func TestSchemeHeader(t *testing.T) {
 	// Envoy routes by exact value, so crawl-signer accepts no other.
 	for _, v := range []string{"ftp", "", "HTTP", "https "} {
 		f := newFixture()
-		assertRefusal(t, f.run(t, request(callerAddr, "x-route-scheme", v)), 403, "scheme")
+		assertRefusal(t, f.run(t, request("x-route-scheme", v)), 403, "scheme")
 	}
 	f := newFixture()
-	assertRefusal(t, f.run(t, request(callerAddr,
+	assertRefusal(t, f.run(t, request(
 		"x-route-scheme", "http", "x-route-scheme", "http")), 403, "scheme")
 
 	for _, v := range []string{"http", "https"} {
 		f := newFixture()
-		mutation(t, f.run(t, request(callerAddr, "x-route-scheme", v)))
+		mutation(t, f.run(t, request("x-route-scheme", v)))
 		if f.robots.calls[0].origin.Scheme != v {
 			t.Errorf("%s: robots origin %+v", v, f.robots.calls[0])
 		}
@@ -419,7 +390,7 @@ func TestSchemeHeader(t *testing.T) {
 // Guards: G4
 func TestAllowedMutation(t *testing.T) {
 	f := newFixture()
-	r := f.run(t, request(callerAddr,
+	r := f.run(t, request(
 		"host", "example.com", "accept", "text/html", "range", "bytes=0-1", "cookie", "a=b",
 		"user-agent", "curl/8", "from", "me@example.org", "signature", "forged",
 		"x-forwarded-for", "1.2.3.4", "x-crawl-upstream", "http", "content-length", "0",
@@ -461,22 +432,22 @@ func TestCallerFromRemoved(t *testing.T) {
 	f := newFixture()
 	c := cfg
 	c.From = ""
-	f.srv = New(c, f.robots, f.robots, f.signer, f.whois)
-	set, remove := mutation(t, f.run(t, request(callerAddr, "from", "me@example.org")))
+	f.srv = New(c, f.robots, f.robots, f.signer)
+	set, remove := mutation(t, f.run(t, request("from", "me@example.org")))
 	if _, ok := set["from"]; ok || !slices.Equal(remove, []string{"from"}) {
 		t.Errorf("set %v, remove %v", set, remove)
 	}
 
 	f = newFixture()
-	f.srv = New(c, f.robots, f.robots, f.signer, f.whois)
-	if _, remove := mutation(t, f.run(t, request(callerAddr))); len(remove) != 0 {
+	f.srv = New(c, f.robots, f.robots, f.signer)
+	if _, remove := mutation(t, f.run(t, request())); len(remove) != 0 {
 		t.Errorf("remove %v without a From", remove)
 	}
 }
 
 func TestPlainHTTP(t *testing.T) {
 	f := newFixture()
-	r := f.run(t, request(callerAddr, "x-route-scheme", "http"))
+	r := f.run(t, request("x-route-scheme", "http"))
 	set, _ := mutation(t, r)
 	for name := range set {
 		if strings.HasPrefix(name, "x-") {
@@ -490,7 +461,7 @@ func TestPlainHTTP(t *testing.T) {
 	f = newFixture()
 	assertRefusal(
 		t,
-		f.run(t, request(callerAddr, "x-route-scheme", "http", ":authority", "example.com:443")),
+		f.run(t, request("x-route-scheme", "http", ":authority", "example.com:443")),
 		403,
 		"port",
 	)
@@ -502,7 +473,6 @@ func TestAuthorityFromPseudoHeader(t *testing.T) {
 	f.run(
 		t,
 		request(
-			callerAddr,
 			":authority",
 			"A.Example:443",
 			"host",
@@ -521,76 +491,34 @@ func TestAuthorityFromPseudoHeader(t *testing.T) {
 
 	// Envoy forwards a trailing dot, so the signature keeps it; robots does not.
 	f = newFixture()
-	f.run(t, request(callerAddr, ":authority", "A.Example.:443"))
+	f.run(t, request(":authority", "A.Example.:443"))
 	if f.robots.calls[0].origin.Authority != "a.example" ||
 		!slices.Equal(f.signer.calls, []string{"a.example."}) {
 		t.Errorf("robots %+v, signed for %v", f.robots.calls, f.signer.calls)
 	}
 }
 
-func TestCaller(t *testing.T) {
-	f := newFixture()
-	m := meta(t, f.run(t, request(callerAddr)))
-	if len(f.whois.calls) != 1 || f.whois.calls[0] != netip.MustParseAddr("100.101.102.103") {
-		t.Errorf("whois: %v", f.whois.calls)
-	}
-	tags := m["caller_tags"].GetListValue().AsSlice()
-	if m["caller"].GetStringValue() != "worker-1" || len(tags) != 1 ||
-		tags[0] != "tag:example-crawler" {
-		t.Errorf("metadata: %v", m)
-	}
-
-	f = newFixture()
-	f.whois.err = errors.New("no such peer")
-	r := f.run(t, request(callerAddr))
-	mutation(t, r)
-	if c := meta(t, r)["caller"].GetStringValue(); c != "unknown" {
-		t.Errorf("caller on whois error: %q", c)
-	}
-
-	// Without a whois source, every caller is unknown.
-	f = newFixture()
-	f.srv = New(cfg, f.robots, f.robots, f.signer, nil)
-	r = f.run(t, request(callerAddr))
-	mutation(t, r)
-	if c := meta(t, r)["caller"].GetStringValue(); c != "unknown" {
-		t.Errorf("caller without whois: %q", c)
-	}
-
-	// A refusal still names the caller.
-	f = newFixture()
-	if c := meta(t, f.run(t, request(callerAddr, ":method", "PUT")))["caller"].GetStringValue(); c != "worker-1" {
-		t.Errorf("caller on refusal: %q", c)
-	}
-}
-
 // Guards: G7
 func TestInternalListener(t *testing.T) {
-	for _, src := range []string{"-", "", "/run/envoy/internal.sock"} {
-		f := newFixture()
-		f.robots.outcome = robots.Disallowed
-		r := f.run(
-			t,
-			internalListener(request(src, ":path", "/elsewhere/robots.txt")),
-		)
-		set, _ := mutation(t, r)
-		if len(f.robots.calls) != 0 || len(f.whois.calls) != 0 {
-			t.Errorf("%q: robots %v, whois %v", src, f.robots.calls, f.whois.calls)
-		}
-		if !slices.Equal(f.signer.calls, []string{"example.com"}) || set["signature"] == "" {
-			t.Errorf("%q: signer %v, set %v", src, f.signer.calls, set)
-		}
-		m := meta(t, r)
-		if m["caller"].GetStringValue() != "internal" || m["robots"].GetStringValue() != "skipped" {
-			t.Errorf("%q: metadata %v", src, m)
-		}
+	f := newFixture()
+	f.robots.outcome = robots.Disallowed
+	r := f.run(t, internalListener(request(":path", "/elsewhere/robots.txt")))
+	set, _ := mutation(t, r)
+	if len(f.robots.calls) != 0 {
+		t.Errorf("robots %v", f.robots.calls)
+	}
+	if !slices.Equal(f.signer.calls, []string{"example.com"}) || set["signature"] == "" {
+		t.Errorf("signer %v, set %v", f.signer.calls, set)
+	}
+	if m := meta(t, r); m["robots"].GetStringValue() != "skipped" {
+		t.Errorf("metadata %v", m)
 	}
 
 	// Static rules still apply to the signer's own fetches.
-	f := newFixture()
+	f = newFixture()
 	assertRefusal(
 		t,
-		f.run(t, internalListener(request("", ":authority", "127.0.0.1"))),
+		f.run(t, internalListener(request(":authority", "127.0.0.1"))),
 		403,
 		"target",
 	)
@@ -598,7 +526,7 @@ func TestInternalListener(t *testing.T) {
 
 func TestIPv6Literal(t *testing.T) {
 	f := newFixture()
-	mutation(t, f.run(t, request(callerAddr, ":authority", "[2001:DB8::1]:443")))
+	mutation(t, f.run(t, request(":authority", "[2001:DB8::1]:443")))
 	if f.robots.calls[0].origin.Authority != "[2001:db8::1]" ||
 		!slices.Equal(f.signer.calls, []string{"[2001:db8::1]"}) {
 		t.Errorf("robots %+v, signed for %v", f.robots.calls, f.signer.calls)
@@ -607,7 +535,7 @@ func TestIPv6Literal(t *testing.T) {
 
 func TestEmptyPortRefused(t *testing.T) {
 	f := newFixture()
-	assertRefusal(t, f.run(t, request(callerAddr, ":authority", "example.com:")), 403, "target")
+	assertRefusal(t, f.run(t, request(":authority", "example.com:")), 403, "target")
 	if len(f.signer.calls)+len(f.robots.calls) != 0 {
 		t.Error("an empty port reached robots or the signer")
 	}
@@ -615,24 +543,21 @@ func TestEmptyPortRefused(t *testing.T) {
 
 // Guards: G7
 func TestOnlyListenerMetadataMakesInternal(t *testing.T) {
-	for _, src := range []string{"-", "", "/run/envoy/internal.sock", "envoy://internal_client_address/"} {
-		f := newFixture()
-		r := f.run(t, request(src))
-		mutation(t, r)
-		if len(f.robots.calls) != 1 {
-			t.Errorf("%q: robots skipped without listener metadata", src)
-		}
-		if c := meta(t, r)["caller"].GetStringValue(); c != "unknown" {
-			t.Errorf("%q: caller %q", src, c)
-		}
+	f := newFixture()
+	mutation(t, f.run(t, request()))
+	if len(f.robots.calls) != 1 {
+		t.Error("robots skipped without listener metadata")
 	}
 
 	// Only InternalAttribute as the boolean true marks a request internal;
-	// the whole listener metadata, as Envoy dumps it to text, doesn't.
+	// the whole listener metadata, as Envoy dumps it to text, doesn't, nor
+	// does a source address that looks internal.
 	for _, c := range []struct {
 		name, attr string
 		v          *structpb.Value
 	}{
+		{"socket source", "source.address", structpb.NewStringValue("/run/envoy/internal.sock")},
+		{"internal client source", "source.address", structpb.NewStringValue("envoy://internal_client_address/")},
 		{"string true", InternalAttribute, structpb.NewStringValue("true")},
 		{"false", InternalAttribute, structpb.NewBoolValue(false)},
 		{"metadata dump", "xds.listener_metadata", structpb.NewStringValue(
@@ -640,7 +565,7 @@ func TestOnlyListenerMetadataMakesInternal(t *testing.T) {
 		)},
 	} {
 		f := newFixture()
-		f.run(t, withAttribute(request(callerAddr), c.attr, c.v))
+		f.run(t, withAttribute(request(), c.attr, c.v))
 		if len(f.robots.calls) != 1 {
 			t.Errorf("%s: skipped robots", c.name)
 		}
@@ -652,8 +577,8 @@ func TestVerdictCounter(t *testing.T) {
 	f := newFixture()
 	var got []string
 	f.srv.Count = func(v string) { got = append(got, v) }
-	f.run(t, request(callerAddr))
-	f.run(t, request(callerAddr, ":method", "POST"))
+	f.run(t, request())
+	f.run(t, request(":method", "POST"))
 	if !slices.Equal(got, []string{"ok", "method"}) {
 		t.Errorf("counted %v", got)
 	}
@@ -679,9 +604,9 @@ func TestSkipRobotsTxt(t *testing.T) {
 	f := newFixture()
 	c := cfg
 	c.SkipRobotsTxt = true
-	f.srv = New(c, f.robots, f.robots, f.signer, f.whois)
+	f.srv = New(c, f.robots, f.robots, f.signer)
 	f.robots.outcome, f.robots.wait = robots.Disallowed, time.Minute
-	r := f.run(t, request(callerAddr))
+	r := f.run(t, request())
 	set, _ := mutation(t, r)
 	if len(f.robots.calls)+len(f.robots.paced) != 0 || set["signature"] == "" {
 		t.Errorf("robots %v, paced %v, set %v", f.robots.calls, f.robots.paced, set)
@@ -695,11 +620,11 @@ func TestAllowInternalTargets(t *testing.T) {
 	f := newFixture()
 	c := cfg
 	c.AllowInternalTargets = true
-	f.srv = New(c, f.robots, f.robots, f.signer, f.whois)
-	mutation(t, f.run(t, request(callerAddr, ":authority", "10.0.0.1")))
+	f.srv = New(c, f.robots, f.robots, f.signer)
+	mutation(t, f.run(t, request(":authority", "10.0.0.1")))
 
 	f = newFixture()
-	assertRefusal(t, f.run(t, request(callerAddr, ":authority", "10.0.0.1")), 403, "target")
+	assertRefusal(t, f.run(t, request(":authority", "10.0.0.1")), 403, "target")
 }
 
 // The origin's content-usage lines reach the access log, and decide nothing.
@@ -709,7 +634,7 @@ func TestContentSignals(t *testing.T) {
 		ContentSignal: []string{"search=yes, ai-train=no"},
 		ContentUsage:  []string{"train-ai=n"},
 	}
-	r := f.run(t, request(callerAddr))
+	r := f.run(t, request())
 	mutation(t, r)
 	m := meta(t, r)
 	if got := m["content_signal"].GetListValue().
@@ -722,7 +647,7 @@ func TestContentSignals(t *testing.T) {
 	}
 
 	f = newFixture()
-	m = meta(t, f.run(t, request(callerAddr)))
+	m = meta(t, f.run(t, request()))
 	if _, ok := m["content_signal"]; ok {
 		t.Error("content_signal without one")
 	}

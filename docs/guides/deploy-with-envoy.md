@@ -153,10 +153,10 @@ whoever can reach it, under your bot's name. Pick one way to let only your crawl
             - remote_ip: { address_prefix: 10.20.0.0, prefix_len: 16 }
   ```
 
-- **A tailnet.** Keep the loopback listener, publish it with `tailscale serve --proxy-protocol=2`, add Envoy's
-  `proxy_protocol` listener filter so the caller's tailnet address is the downstream address, and turn on
-  [`tailscale_whois`](../reference/config.md#tailscale_whois) to record each caller's node and tags. Restrict who
-  can reach the service in the tailnet policy.
+- **A tailnet.** Keep the loopback listener, publish it with `tailscale serve --proxy-protocol=2`, and add Envoy's
+  `proxy_protocol` listener filter, so the caller's tailnet address is the downstream address the access log records
+  as `caller_address`; `tailscale whois <address>` names the node. Restrict who can reach the service in the tailnet
+  policy.
 - **Client certificates.** Terminate TLS on the listener and require certificates from your own CA.
 
 ## 5. Check it works

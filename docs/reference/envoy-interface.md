@@ -11,7 +11,7 @@ is a configuration that meets every requirement; the end-to-end test runs it unc
 | `processing_mode.request_header_mode` | `SEND` | The verdict is made on the request headers |
 | `processing_mode.response_header_mode` | `SEND` | crawl-signer reads an origin's `Retry-After` on a `429` or `503` |
 | other `processing_mode` fields | `SKIP` or `NONE` | crawl-signer answers other phases with "continue", so sending them only costs time |
-| `request_attributes` | `source.address`, `xds.listener_metadata.filter_metadata["crawl"]["internal"]` | The caller's address, for [`tailscale_whois`](config.md#tailscale_whois), and the [internal listener's](#the-internal-listener) mark as a bool |
+| `request_attributes` | `xds.listener_metadata.filter_metadata["crawl"]["internal"]` | The [internal listener's](#the-internal-listener) mark as a bool |
 | `failure_mode_allow` | `false` | Without it, a request crawl-signer doesn't answer leaves unchecked and unsigned |
 | `metadata_options.receiving_namespaces.untyped` | `[crawl]` | Lets the [dynamic metadata](#dynamic-metadata) reach the access log |
 | `message_timeout` | at least `13s` | crawl-signer can wait 10 seconds for robots.txt and 2 for a signature |
@@ -88,8 +88,6 @@ Every answer carries dynamic metadata in the namespace `crawl`, for the access l
 | `content_signal` | the `Content-Signal` lines of the robots.txt group that applies, as a list; only when it has any |
 | `content_usage` | the `Content-Usage` lines (IETF AI preferences draft) of that group, as a list; only when it has any |
 | `robots_rule` | the path pattern of the robots.txt rule that disallowed the request, percent-encoded as crawl-signer matches it (`/ü` is `/%C3%BC`); only with `disallowed` |
-| `caller` | `internal` for crawl-signer's own fetches; with [`tailscale_whois`](config.md#tailscale_whois), the node's name; otherwise `unknown` |
-| `caller_tags` | the node's Tailscale tags, or an empty list |
 | `keyid` | the signing key's `keyid` |
 
 ## The internal listener

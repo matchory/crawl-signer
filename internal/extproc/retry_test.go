@@ -59,9 +59,9 @@ func TestRetryAfterHolds(t *testing.T) {
 	} {
 		f := newFixture()
 		f.srv.now = func() time.Time { return now }
-		req := request(callerAddr)
+		req := request()
 		if c.internal {
-			req = internalListener(request("-"))
+			req = internalListener(request())
 		}
 		f.exchange(t, req, response(c.headers...))
 		if !slices.Equal(f.robots.holds, c.want) {
@@ -72,7 +72,7 @@ func TestRetryAfterHolds(t *testing.T) {
 	// Only a request that went out can hold its origin.
 	f := newFixture()
 	f.robots.outcome = robots.Disallowed
-	f.exchange(t, request(callerAddr), response(":status", "429", "retry-after", "120"))
+	f.exchange(t, request(), response(":status", "429", "retry-after", "120"))
 	f.exchange(t, response(":status", "429", "retry-after", "120"))
 	if len(f.robots.holds) != 0 {
 		t.Errorf("holds %v without a request let through", f.robots.holds)
@@ -82,7 +82,7 @@ func TestRetryAfterHolds(t *testing.T) {
 func TestRetryAfterRefusal(t *testing.T) {
 	f := newFixture()
 	f.robots.held = 90*time.Second + time.Millisecond
-	r := f.run(t, request(callerAddr))
+	r := f.run(t, request())
 	assertRefusal(t, r, 429, "retry-after")
 	var got string
 	for _, h := range r.GetImmediateResponse().GetHeaders().GetSetHeaders() {
@@ -98,12 +98,12 @@ func TestRetryAfterRefusal(t *testing.T) {
 	f = newFixture()
 	c := cfg
 	c.SkipRobotsTxt = true
-	f.srv = New(c, f.robots, f.robots, f.signer, f.whois)
+	f.srv = New(c, f.robots, f.robots, f.signer)
 	f.robots.held = time.Minute
-	assertRefusal(t, f.run(t, request(callerAddr)), 429, "retry-after")
+	assertRefusal(t, f.run(t, request()), 429, "retry-after")
 
 	// crawl-signer's own fetches aren't held.
 	f = newFixture()
 	f.robots.held = time.Minute
-	mutation(t, f.run(t, internalListener(request("-", ":path", "/robots.txt"))))
+	mutation(t, f.run(t, internalListener(request(":path", "/robots.txt"))))
 }

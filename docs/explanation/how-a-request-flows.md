@@ -14,7 +14,7 @@ sequenceDiagram
 
     C->>E: GET http://example.com/page
     E->>S: request headers (ext_proc)
-    Note over S: 1. caller<br/>2. scheme<br/>3. rules
+    Note over S: 1. scheme<br/>2. rules
     opt no current robots.txt copy
         S->>E: GET http://example.com/robots.txt (internal listener)
         E->>S: request headers, marked internal
@@ -23,7 +23,7 @@ sequenceDiagram
         O-->>E: 200
         E-->>S: robots.txt
     end
-    Note over S: 4. robots.txt
+    Note over S: 3. robots.txt
     opt no current signature for example.com
         S->>K: sign
         K-->>S: signature
@@ -34,25 +34,22 @@ sequenceDiagram
     E-->>C: 200
 ```
 
-1. **Caller.** crawl-signer notes who is asking: `internal` for a request on Envoy's
-   [internal listener](../reference/envoy-interface.md#the-internal-listener), the Tailscale node with
-   [`tailscale_whois`](../reference/config.md#tailscale_whois), otherwise `unknown`. This is only recorded, never
-   decides anything.
-2. **Scheme.** https, unless the caller sends `X-Crawl-Scheme: http`
+1. **Scheme.** https, unless the caller sends `X-Crawl-Scheme: http`
    ([`scheme_header`](../reference/config.md#scheme_header)). Envoy has already chosen the route by the same header.
    Callers send `http://` URLs either way: an `https://` URL would make the client open a `CONNECT` tunnel, which
    hides the request from the gateway and is refused.
-3. **Rules.** The method, body, port and target, as the
+2. **Rules.** The method, body, port and target, as the
    [security model](../../SECURITY.md#g2-only-a-get-or-head-without-a-body-to-a-hostname-or-a-public-address-on-the-schemes-default-port)
    lists them. They need nothing outside the request, so they run first and refuse cheaply.
-4. **robots.txt.** From the cache, or fetched through Envoy: see [robots.txt](robots-txt.md). crawl-signer's own
-   fetches skip this step; the rest apply to them.
-5. **Signature.** From the cache, or from the signing key: see [Signatures](signatures.md).
-6. **Crawl-delay.** A request to an origin that asked for a pause with `Retry-After` on a `429` or `503`, or that
+3. **robots.txt.** From the cache, or fetched through Envoy: see [robots.txt](robots-txt.md). crawl-signer's own
+   fetches, which arrive on Envoy's [internal listener](../reference/envoy-interface.md#the-internal-listener), skip
+   this step; the rest apply to them.
+4. **Signature.** From the cache, or from the signing key: see [Signatures](signatures.md).
+5. **Crawl-delay.** A request to an origin that asked for a pause with `Retry-After` on a `429` or `503`, or that
    comes sooner than its `Crawl-delay` after the last one sent, is refused with `429`: see
    [robots.txt](robots-txt.md#crawl-delay). It's the last check, so only a request that goes out
    counts. crawl-signer's own fetches skip it.
-7. **Headers.** crawl-signer tells Envoy which identity headers to set, and leaves the others as the caller sent
+6. **Headers.** crawl-signer tells Envoy which identity headers to set, and leaves the others as the caller sent
    them. The route stays as Envoy chose it; the route config removes the scheme header, the caller's private headers
    and the headers Envoy added itself.
 

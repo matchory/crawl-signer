@@ -182,6 +182,31 @@ func TestWindowCache(t *testing.T) {
 	}
 }
 
+// Guards: I3
+// From 20 s before expiry the signature is renewed in the background while
+// the cached one, still valid for over 10 s, is served.
+func TestBackgroundRefresh(t *testing.T) {
+	fb, _ := newFake(t)
+	now := time.Unix(1795425007, 0)
+	s := NewSigner(fb, agent, "K", func() time.Time { return now })
+	ctx := context.Background()
+	s.Headers(ctx, "example.com")
+
+	now = time.Unix(1795425041, 0)
+	h, _ := s.Headers(ctx, "example.com")
+	if in := hmap(h)["Signature-Input"]; !strings.Contains(in, "created=1795425000;") {
+		t.Errorf("served %q, want the cached signature", in)
+	}
+	s.w.group.Do("example.com", func() (any, error) { return struct{}{}, nil })
+	if fb.calls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2", fb.calls.Load())
+	}
+	h, _ = s.Headers(ctx, "example.com")
+	if in := hmap(h)["Signature-Input"]; !strings.Contains(in, "created=1795425030;") {
+		t.Errorf("after the refresh: %q", in)
+	}
+}
+
 // Guards: I1
 func TestTransitDown(t *testing.T) {
 	fb, _ := newFake(t)
@@ -197,6 +222,11 @@ func TestTransitDown(t *testing.T) {
 	}
 	if _, err := s.Headers(ctx, "fresh.example"); err == nil {
 		t.Error("want error with no cache entry")
+	}
+	// The failure is remembered: no call to the backend for 5 seconds.
+	calls := fb.calls.Load()
+	if _, err := s.Headers(ctx, "fresh.example"); err == nil || fb.calls.Load() != calls {
+		t.Errorf("right after a failure: %v, %d calls", err, fb.calls.Load()-calls)
 	}
 	// Refresh window failing: the still-valid entry is served.
 	now = time.Unix(1795425055, 0)

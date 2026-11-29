@@ -151,8 +151,12 @@ func TestBackendDown(t *testing.T) {
 	if w := fetch(d); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no signature: status %d, want 503", w.Code)
 	}
-
+	// A failure keeps requests from calling the key for 5 seconds.
 	b.err = nil
+	if w := fetch(d); w.Code != http.StatusServiceUnavailable || b.calls != 1 {
+		t.Fatalf("right after a failure: status %d, %d calls; want 503, 1", w.Code, b.calls)
+	}
+	c.t = c.t.Add(5 * time.Second)
 	fetch(d)
 	b.err = errors.New("down")
 	c.t = c.t.Add(55 * time.Minute)

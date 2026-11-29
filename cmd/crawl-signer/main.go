@@ -9,7 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -61,9 +61,10 @@ func run(path string) error {
 		return err
 	}
 	cfg.SigningKey.KeyID = keyid
+	backend = logged(m.Backend(backend), "signing_key")
 
 	signer := sign.NewSigner(
-		m.Backend(backend),
+		backend,
 		sign.Agent{URL: cfg.SignatureAgent},
 		keyid,
 		time.Now,
@@ -112,7 +113,7 @@ func run(path string) error {
 		dirSrv, err = directoryServer(
 			context.Background(),
 			cfg,
-			directory.Key{Backend: m.Backend(backend), Public: pub},
+			directory.Key{Backend: backend, Public: pub},
 			m,
 		)
 		if err != nil {
@@ -133,7 +134,7 @@ func run(path string) error {
 		}
 		go func() { errc <- fmt.Errorf("metrics: %w", metricsSrv.ListenAndServe()) }()
 	}
-	log.Printf("crawl-signer %s listening on %s, signing with keyid %s", version, cfg.Listen, keyid)
+	slog.Info("crawl-signer started", "version", version, "listen", cfg.Listen, "keyid", keyid)
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
@@ -143,6 +144,7 @@ func run(path string) error {
 		return err
 	case <-sig:
 	}
+	slog.Info("crawl-signer stopping")
 	if metricsSrv != nil {
 		metricsSrv.Close()
 	}
@@ -208,7 +210,10 @@ func directoryKeys(
 		}
 
 		seen[keyid] = true
-		keys = append(keys, directory.Key{Backend: m.Backend(b), Public: pub})
+		keys = append(keys, directory.Key{
+			Backend: logged(m.Backend(b), fmt.Sprintf("published_keys[%d]", i)),
+			Public:  pub,
+		})
 	}
 
 	return keys, nil

@@ -45,9 +45,10 @@ would let a site send your bot, signed, to a page of its choosing. Such a redire
 A copy is used for its `Cache-Control: max-age`, held between 1 and 24 hours, or for 24 hours without one. RFC 9309
 asks crawlers not to use a copy for longer than 24 hours.
 
-A request whose origin has no current copy waits for the fetch. Concurrent requests for the same origin share it. A
-request waits at most 10 seconds; after that it is decided by the copy it would have replaced, or refused if there is
-none, while the fetch carries on, for up to 30 seconds, and fills the cache for the next request.
+When a copy expires, the next request starts a fetch and is still decided by that copy, if it came from a 2xx answer
+at most 30 days ago; the fetched copy applies from the request after. Only a request whose origin has no such copy
+waits for the fetch, at most 10 seconds, then is refused while the fetch carries on, for up to 30 seconds, and fills
+the cache for the next request. Concurrent requests for the same origin share one fetch.
 
 ## Crawl-delay
 

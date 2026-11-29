@@ -13,6 +13,7 @@ const (
 	step     = 30 // created is aligned to this many seconds
 	validity = 60 // seconds a signature stays valid
 	refresh  = 10 // re-sign this many seconds before expiry
+	early    = 10 // and in the background from this many seconds before that
 )
 
 // Backend signs a message with the Ed25519 key.
@@ -37,7 +38,7 @@ func NewSigner(b Backend, agent Agent, keyid string, now func() time.Time) *Sign
 		agent: agent,
 		keyid: keyid,
 		now:   now,
-		w:     NewWindow[[]rules.Header](refresh),
+		w:     NewWindow[[]rules.Header](refresh, early),
 	}
 }
 

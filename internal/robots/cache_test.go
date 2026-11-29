@@ -35,6 +35,13 @@ type fakeFetcher struct {
 	fn    func(Origin) (Result, error)
 }
 
+// settle waits for o's fetch in flight, if any, as a request that found a
+// good stale copy doesn't.
+func settle(c *Cache, o Origin) {
+	o, _ = canonical(o)
+	c.group.Do(o.key(), func() (any, error) { return struct{}{}, nil })
+}
+
 func newFake(fn func(Origin) (Result, error)) *fakeFetcher {
 	return &fakeFetcher{calls: map[Origin]int{}, fn: fn}
 }
@@ -150,6 +157,13 @@ func TestNotFoundIsNoStaleFallback(t *testing.T) {
 				clk.advance(25 * time.Hour)
 			}
 			f.set(func(Origin) (Result, error) { return Result{Status: 404}, nil })
+			if first == "200 then 404" {
+				// The good copy decides while the refetch runs.
+				if got, _ := c.Check(ctx, example, "/x"); got != Disallowed {
+					t.Fatalf("during the refetch: %v, want Disallowed", got)
+				}
+				settle(c, example)
+			}
 			if got, _ := c.Check(ctx, example, "/x"); got != Allowed {
 				t.Fatalf("after 404: %v, want Allowed", got)
 			}
@@ -216,8 +230,10 @@ func TestFailureBackoff(t *testing.T) {
 	f.set(func(Origin) (Result, error) { return Result{Status: 500}, nil })
 	clk.advance(25 * time.Hour)
 	c.Check(ctx, example, "/")
+	settle(c, example)
 	clk.advance(6 * time.Minute) // failures reset on success: back to 5 min
 	c.Check(ctx, example, "/")
+	settle(c, example)
 	if n := f.count(example); n != 5 {
 		t.Fatalf("fetches = %d, want 5", n)
 	}
@@ -374,5 +390,34 @@ func TestLookupHookAndStats(t *testing.T) {
 	entries, bytes := c.Stats()
 	if entries != 1 || bytes != entrySize(example.key(), Parse([]byte(robots), agent)) {
 		t.Errorf("stats: %d entries, %d bytes", entries, bytes)
+	}
+}
+
+// An expired good copy decides at once while its refetch runs; the refetched
+// rules apply from the next request.
+func TestStaleWhileRefetching(t *testing.T) {
+	clk := newClock()
+	f := newFake(body("User-agent: *\nDisallow: /x\n"))
+	c := NewCache(f, agent, 1<<20, clk.now)
+	ctx := context.Background()
+	c.Check(ctx, example, "/a")
+
+	release := make(chan struct{})
+	f.set(func(Origin) (Result, error) {
+		<-release
+		return Result{Status: 200, Body: []byte("User-agent: *\nDisallow: /y\n")}, nil
+	})
+	clk.advance(25 * time.Hour)
+	start := time.Now()
+	if got, _ := c.Check(ctx, example, "/x"); got != Disallowed {
+		t.Fatalf("during the refetch: %v, want the old rules' Disallowed", got)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("waited %v on the refetch", d)
+	}
+	close(release)
+	settle(c, example)
+	if got, _ := c.Check(ctx, example, "/y"); got != Disallowed {
+		t.Fatalf("after the refetch: %v, want the new rules' Disallowed", got)
 	}
 }

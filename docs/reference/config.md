@@ -18,7 +18,6 @@ and prints which. A change takes effect at the next start. Secrets are read once
   "user_agent": "Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)",
   "from": "bot@example.com",
   "signature_agent": "https://bot.example.com",
-  "signature_agent_form": "string",
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 67108864,
   "max_crawl_delay_seconds": 60,
@@ -91,22 +90,6 @@ without `From`.
 The `Signature-Agent`: the origin under which you publish your
 [key directory](../guides/become-a-verified-bot.md#publish-the-key-directory), such as `https://bot.example.com`. It
 may contain only printable ASCII other than `"` and `\`, since it is sent inside a quoted string.
-
-## `signature_agent_form`
-
-| Type | Default |
-| --- | --- |
-| `"string"` or `"dictionary"` | `"string"` |
-
-How `Signature-Agent` is sent and covered by the signature.
-
-| Form | `Signature-Agent` | Covered component |
-| --- | --- | --- |
-| `string` | `"https://bot.example.com"` | `"signature-agent"` |
-| `dictionary` | `sig1="https://bot.example.com"` | `"signature-agent";key="sig1"` |
-
-The two forms come from different revisions of the Web Bot Auth drafts. [Signatures](../explanation/signatures.md#the-signature-agent-form)
-explains which verifier accepts which.
 
 ## `robots_agent`
 

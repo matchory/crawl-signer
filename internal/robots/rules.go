@@ -38,32 +38,16 @@ type Rules struct {
 	// Delay is the group's Crawl-delay, zero without one. RFC 9309 doesn't
 	// define it; it is read as seconds between requests, as Bing and Yandex do.
 	Delay time.Duration
-	// Signals are the group's content-usage lines, as written: Content-Signal
-	// (search, ai-input, ai-train) and the IETF draft's Content-Usage. They
-	// are information for the caller; they decide nothing here.
-	Signals Signals
 }
-
-// Signals are the content-usage lines of a robots.txt group.
-type Signals struct {
-	ContentSignal, ContentUsage []string
-}
-
-const (
-	// maxSignals and maxSignalLen bound what one robots.txt can put into
-	// every answer's metadata.
-	maxSignals   = 8
-	maxSignalLen = 256
-)
 
 // Parse selects the group for agent (or * if no group names it) and compiles
 // its rules.
 func Parse(body []byte, agent string) Rules {
 	h := &collector{agent: agent}
 	grobotstxt.Parse(string(body), h)
-	rs, delay, signals := h.global, h.globalDelay, h.globalSignals
+	rs, delay := h.global, h.globalDelay
 	if h.everSpecific {
-		rs, delay, signals = h.specific, h.specificDelay, h.specificSignals
+		rs, delay = h.specific, h.specificDelay
 	}
 	sort.SliceStable(rs, func(i, j int) bool {
 		if len(rs[i].pattern) != len(rs[j].pattern) {
@@ -71,7 +55,7 @@ func Parse(body []byte, agent string) Rules {
 		}
 		return rs[i].allow && !rs[j].allow
 	})
-	return Rules{rules: rs, Delay: delay, Signals: signals}
+	return Rules{rules: rs, Delay: delay}
 }
 
 // Allowed reports whether path (with query) may be fetched, and the pattern
@@ -94,9 +78,6 @@ func (r Rules) Size() int {
 	for _, rl := range r.rules {
 		n += len(rl.pattern) + ruleOverhead
 	}
-	for _, v := range append(r.Signals.ContentSignal, r.Signals.ContentUsage...) {
-		n += len(v) + ruleOverhead
-	}
 	return n
 }
 
@@ -115,8 +96,6 @@ type collector struct {
 	everSpecific                  bool
 	global, specific              []rule
 	globalDelay, specificDelay    time.Duration
-	globalSignals                 Signals
-	specificSignals               Signals
 }
 
 func (c *collector) HandleRobotsStart() {}
@@ -140,18 +119,10 @@ func (c *collector) HandleDisallow(_ int, v string) { c.add(v, false) }
 
 func (c *collector) HandleSitemap(int, string) {}
 
-// HandleUnknownAction reads Crawl-delay and the content-usage lines, which
-// grobotstxt doesn't know. They don't end a group, as in Google's parser. The
-// largest Crawl-delay wins; content-usage lines are kept as written.
+// HandleUnknownAction reads Crawl-delay, which grobotstxt doesn't know. It
+// doesn't end a group, as in Google's parser, and the largest value wins.
 func (c *collector) HandleUnknownAction(_ int, action, value string) {
-	if !c.inGlobal && !c.inSpecific {
-		return
-	}
-	switch {
-	case strings.EqualFold(action, "content-signal"), strings.EqualFold(action, "content-usage"):
-		c.signal(strings.ToLower(action), value)
-		return
-	case !strings.EqualFold(action, "crawl-delay"):
+	if !strings.EqualFold(action, "crawl-delay") || (!c.inGlobal && !c.inSpecific) {
 		return
 	}
 	s, err := strconv.ParseFloat(value, 64)
@@ -166,28 +137,6 @@ func (c *collector) HandleUnknownAction(_ int, action, value string) {
 		c.specificDelay = max(c.specificDelay, d)
 	} else {
 		c.globalDelay = max(c.globalDelay, d)
-	}
-}
-
-// signal keeps a content-usage line for the group, if it is printable ASCII
-// and within the bounds.
-func (c *collector) signal(action, value string) {
-	value = strings.TrimSpace(value)
-	if value == "" || len(value) > maxSignalLen || strings.IndexFunc(value, func(r rune) bool {
-		return r < 0x20 || r > 0x7e
-	}) >= 0 {
-		return
-	}
-	sig := &c.globalSignals
-	if c.inSpecific {
-		sig = &c.specificSignals
-	}
-	list := &sig.ContentSignal
-	if action == "content-usage" {
-		list = &sig.ContentUsage
-	}
-	if len(*list) < maxSignals {
-		*list = append(*list, value)
 	}
 }
 

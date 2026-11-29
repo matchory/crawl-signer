@@ -19,14 +19,12 @@ type Config struct {
 	MetricsListen string `json:"metrics_listen"`
 	// DirectoryListen, if set, is the TCP address the key directory is
 	// served on.
-	DirectoryListen string `json:"directory_listen"`
-	UserAgent       string `json:"user_agent"`
-	From            string `json:"from"`
-	SignatureAgent  string `json:"signature_agent"`
-	// SignatureAgentForm is "string" (the default) or "dictionary".
-	SignatureAgentForm string `json:"signature_agent_form"`
-	RobotsAgent        string `json:"robots_agent"`
-	RobotsCacheBytes   int64  `json:"robots_cache_bytes"`
+	DirectoryListen  string `json:"directory_listen"`
+	UserAgent        string `json:"user_agent"`
+	From             string `json:"from"`
+	SignatureAgent   string `json:"signature_agent"`
+	RobotsAgent      string `json:"robots_agent"`
+	RobotsCacheBytes int64  `json:"robots_cache_bytes"`
 	// MaxCrawlDelaySeconds caps the Crawl-delay crawl-signer applies.
 	MaxCrawlDelaySeconds int `json:"max_crawl_delay_seconds"`
 	// MaxRetryAfterSeconds caps how long a Retry-After holds an origin.
@@ -81,12 +79,6 @@ type DataSource struct {
 	InlineString        string `json:"inline_string"`
 }
 
-// The forms of the Signature-Agent header.
-const (
-	FormString     = "string"
-	FormDictionary = "dictionary"
-)
-
 // DefaultMaxCrawlDelaySeconds is the Crawl-delay cap when none is configured.
 const DefaultMaxCrawlDelaySeconds = 60
 
@@ -116,10 +108,6 @@ func Load(path string) (Config, error) {
 
 	if err := dec.Decode(&c); err != nil {
 		return c, fmt.Errorf("parse %s: %w", path, err)
-	}
-
-	if c.SignatureAgentForm == "" {
-		c.SignatureAgentForm = FormString
 	}
 
 	if c.MaxCrawlDelaySeconds == 0 {
@@ -217,10 +205,6 @@ func (c Config) validate() error {
 
 	if err := c.validateHeaders(); err != nil {
 		return err
-	}
-
-	if c.SignatureAgentForm != FormString && c.SignatureAgentForm != FormDictionary {
-		return errors.New(`config: signature_agent_form must be "string" or "dictionary"`)
 	}
 
 	// Verifiers fetch the key directory from this URL.

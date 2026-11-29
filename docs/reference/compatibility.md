@@ -16,7 +16,7 @@ changelog says so.
 | [Dynamic metadata](envoy-interface.md#dynamic-metadata) | The namespace `crawl`, its keys and their values. A release may add a key |
 | Internal listener | crawl-signer skips robots.txt only for listener metadata `crawl.internal = true` |
 | [Metrics](metrics.md) | Names, types and labels. A release may add a metric or a label value |
-| Signatures | The covered components, parameters and their order, for each [`signature_agent_form`](config.md#signature_agent_form) |
+| Signatures | The covered components, parameters and their order |
 | Key directory | The path, body and signature that [`directory_listen`](config.md#directory_listen) serves |
 | Guarantees | The compliance guarantees C1 to C4 and the integrity guarantees I1 to I5 in [Guarantees](guarantees.md). A release may add one or strengthen one, never weaken or remove one |
 | Release files | The binary names, `SHA256SUMS`, the container image `ghcr.io/matchory/crawl-signer:<version>` and the build provenance attestations that [Verify a release](../guides/verify-a-release.md) checks |

@@ -28,9 +28,6 @@ func TestLoadValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr := c.SigningKey.Transit
-	if c.SignatureAgentForm != FormString {
-		t.Errorf("signature_agent_form defaults to %q", c.SignatureAgentForm)
-	}
 	if c.DirectoryListen != "" {
 		t.Errorf("directory_listen defaults to %q", c.DirectoryListen)
 	}
@@ -99,7 +96,6 @@ func TestLoadRefuses(t *testing.T) {
 		{"signature_agent not https", `"signature_agent":"https://bot.example.com"`, `"signature_agent":"http://bot.example.com"`},
 		{"signature_agent without host", `"signature_agent":"https://bot.example.com"`, `"signature_agent":"https://"`},
 		{"signature_agent with user", `"signature_agent":"https://bot.example.com"`, `"signature_agent":"https://u@bot.example.com"`},
-		{"signature_agent_form", `"robots_agent"`, `"signature_agent_form":"list","robots_agent"`},
 		{"robots_cache_bytes", `"robots_cache_bytes":1048576`, `"robots_cache_bytes":0`},
 		{"scheme_header not a name", `"robots_agent"`, `"scheme_header":"x scheme","robots_agent"`},
 		{"refusal_header not a name", `"robots_agent"`, `"refusal_header":"x:refusal","robots_agent"`},

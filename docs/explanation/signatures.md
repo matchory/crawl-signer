@@ -36,9 +36,8 @@ The Web Bot Auth drafts changed how `Signature-Agent` is written:
 
 Cloudflare's verifier
 [implements the first](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/) and fails
-a request in the dictionary form, or with any `key` parameter. crawl-signer sends the string form unless you set
-[`signature_agent_form`](../reference/config.md#signature_agent_form) to `dictionary`. If you register with several
-verifiers, check which form each accepts.
+a request in the dictionary form, or with any `key` parameter, so crawl-signer sends the string form. If you register
+with another verifier, check that it accepts it.
 
 ## Caching
 

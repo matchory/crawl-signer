@@ -88,32 +88,20 @@ func SignatureAuthority(scheme, authority string) string {
 	return a
 }
 
-// Agent is the Signature-Agent: the URL of the key directory, and the form
-// the header takes.
+// Agent is the Signature-Agent: the URL of the key directory. The header is
+// the structured string "<URL>" of
+// draft-meunier-http-message-signatures-directory-03, which is what
+// Cloudflare verifies; it fails the dictionary form of later drafts.
 type Agent struct {
 	URL string
-	// Dictionary sends the dictionary form of later Web Bot Auth drafts,
-	// sig1="<URL>", covered as "signature-agent";key="sig1". Without it,
-	// the header is the structured string "<URL>" of
-	// draft-meunier-http-message-signatures-directory-03, which is what
-	// Cloudflare verifies.
-	Dictionary bool
 }
 
 // Header returns the Signature-Agent header value.
 func (a Agent) Header() string {
-	if a.Dictionary {
-		return `sig1="` + a.URL + `"`
-	}
-
 	return `"` + a.URL + `"`
 }
 
 func (a Agent) component() string {
-	if a.Dictionary {
-		return `"signature-agent";key="sig1"`
-	}
-
 	return `"signature-agent"`
 }
 

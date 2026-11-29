@@ -60,8 +60,8 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
   matches no route without `x-forwarded-proto`. The end-to-end test catches this; unit tests don't.
 - Two authority forms (`internal/sign/base.go`): `CanonicalAuthority` keys the caches; `SignatureAuthority` is
   `@authority` and keeps a trailing dot, because Envoy forwards it as received.
-- `Signature-Agent` defaults to the structured-string form (`"https://…"`, no `key` parameter): Cloudflare fails the
-  dictionary form. `signature_agent_form: dictionary` is the later-draft form.
+- `Signature-Agent` is the structured-string form (`"https://…"`, no `key` parameter): Cloudflare fails the
+  dictionary form of later drafts.
 - A local key's keyid is its RFC 7638 thumbprint; a configured keyid that differs stops startup.
 - robots.txt fetches run on their own contexts and timeouts, so a caller giving up never poisons a cache. Time is
   injected (`now func() time.Time`); timeouts tests shorten are package variables.

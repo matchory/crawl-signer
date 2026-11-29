@@ -200,21 +200,6 @@ func (c *Cache) Delay(o Origin) time.Duration {
 	return 0
 }
 
-// Signals returns the content-usage lines of o's cached rules, none without
-// a cached copy.
-func (c *Cache) Signals(o Origin) Signals {
-	o, ok := canonical(o)
-	if !ok {
-		return Signals{}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e, ok := c.entries[o.key()]; ok {
-		return e.rules.Signals
-	}
-	return Signals{}
-}
-
 // canonical returns o with a lowercase scheme and canonical authority; false
 // if o can't have a robots.txt.
 func canonical(o Origin) (Origin, bool) {

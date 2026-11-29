@@ -23,5 +23,5 @@ Fixes go into the latest release. Older releases are not patched.
 
 [Guarantees](docs/reference/guarantees.md) lists what crawl-signer promises
 about every request, the environment it relies on, and what it leaves to
-others. A broken guarantee is a bug: report it as an issue, or privately as
-above if it lets someone sign as your bot.
+others. Report any way past a guarantee privately, as above; open a public
+issue only for a mistake in that page itself.

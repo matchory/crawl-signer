@@ -65,8 +65,8 @@ The bot crawls the public web, so crawl-signer refuses:
 - a port other than 443 for https or 80 for http (`403 port`);
 - a scheme header ([`scheme_header`](config.md#scheme_header), `X-Crawl-Scheme` by default) other than one `http` or
   `https` (`403 scheme`);
-- an authority with user information, an IPv6 zone, a character outside letters, digits, `-`, `.` and `_`, or a
-  hostname DNS can't hold (`403 target`);
+- an authority with user information, an IPv6 zone, a character outside letters, digits, `-` and `.`, or a hostname
+  DNS can't hold: an empty label, a label over 63 bytes or more than 253 in all (`403 target`);
 - `localhost` and its subdomains, and a literal address in a private, loopback, link-local, shared, benchmarking,
   multicast or reserved range, including IPv4 written as one number, in hex or octal, or embedded in IPv6
   (IPv4-mapped, IPv4-compatible, NAT64, 6to4 and Teredo) (`403 target`).

@@ -14,8 +14,9 @@ import (
 // CanonicalAuthority lowercases the authority, converts the host to its
 // A-label form (a bracketed IPv6 literal to its RFC 5952 form), drops trailing dots and the scheme's default port, so one site
 // maps to one signature regardless of spelling. It returns "" if there is no
-// host, or it is not valid IDNA or longer than DNS allows; callers must
-// refuse the request.
+// host, or it is not valid IDNA, or it doesn't fit DNS (an empty label, a
+// label over 63 bytes, more than 253 in all); callers must refuse the
+// request.
 func CanonicalAuthority(scheme, authority string) string {
 	host, port := authority, ""
 	if i := strings.LastIndex(authority, ":"); i >= 0 && !strings.HasSuffix(authority, "]") {

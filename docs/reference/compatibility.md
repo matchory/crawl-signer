@@ -16,9 +16,9 @@ changelog says so.
 | [Dynamic metadata](envoy-interface.md#dynamic-metadata) | The namespace `crawl`, its keys and their values. A release may add a key |
 | Internal listener | crawl-signer skips robots.txt only for listener metadata `crawl.internal = true` |
 | [Metrics](metrics.md) | Names, types and labels. A release may add a metric or a label value |
-| Signatures | The covered components, parameters and their order, [while verifiers accept them](#what-can-change-in-any-release) |
+| Signatures | The covered components, parameters and their order |
 | Key directory | The path, body and signature that [`directory_listen`](config.md#directory_listen) serves |
-| Guarantees | The compliance guarantees C1 to C4 and the integrity guarantees I1 to I5 in [Guarantees](guarantees.md). A release may add one or strengthen one, never weaken or remove one. [Their durations and limits](#what-can-change-in-any-release) aren't part of this |
+| Guarantees | The compliance guarantees C1 to C4 and the integrity guarantees I1 to I5 in [Guarantees](guarantees.md). A release may add one or strengthen one, never weaken or remove one |
 | Release files | The binary names, `SHA256SUMS`, the container image `ghcr.io/matchory/crawl-signer:<version>` and the build provenance attestations that [Verify a release](../guides/verify-a-release.md) checks |
 
 ## What can change in any release
@@ -27,15 +27,6 @@ changelog says so.
   those requests at once and lists the change under "Security" in the changelog. crawl-signer fails closed, and
   waiting for a major version would leave the gap open.
 - **A request that used to be refused can go through,** when a release fixes a refusal the guarantees didn't call for.
-- **The signature format, when verifiers require another.** Web Bot Auth is an IETF draft, and crawl-signer signs
-  what verifiers accept today: [Signatures](../explanation/signatures.md#the-signature-agent-form) says which form.
-  When a verifier stops accepting it, a minor release changes the `Signature-Agent` form, the covered components or
-  the parameters, and lists the change under "Changed". A signature no origin verifies would keep the promise and
-  lose its purpose.
-- **A duration or limit the guarantees name,** such as how long crawl-signer waits for a robots.txt fetch, how often
-  it retries one, or how many run at once. They say how this release keeps a guarantee. A release can change one
-  where the guarantee still holds, and lists it under "Changed". The lifetimes RFC 9309 sets, and the validity of a
-  signature, change only as the row above says.
 - **Log messages.** Read them, but don't match on their exact text.
 - **The Go packages.** Everything under `internal/` is crawl-signer's own code, not a library.
 - **The Go toolchain and dependencies** a release is built with. Each release's checksums are its own.

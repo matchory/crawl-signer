@@ -77,7 +77,7 @@ Then start crawl-signer in a second terminal:
 It prints the `keyid` it signs with:
 
 ```text
-2026/01/01 12:00:00 INFO crawl-signer started version=v1.0.0 listen=/run/crawl-signer/grpc.sock keyid=qxN8…
+<time> INFO crawl-signer started version=v1.0.0 listen=/run/crawl-signer/grpc.sock keyid=qxN8…
 ```
 
 ## 5. Send a request

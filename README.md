@@ -79,6 +79,13 @@ Envoy's configuration is part of what crawl-signer guarantees: it can only refus
 from [`examples/envoy.yaml`](examples/envoy.yaml), and read [Deploy with Envoy](docs/guides/deploy-with-envoy.md)
 and the [guarantees](docs/reference/guarantees.md) before callers on other hosts use the gateway.
 
+> [!WARNING]
+> crawl-signer refuses internal addresses written in a URL, but not a public name that resolves to one, such as a
+> name a crawled page links to that points at `169.254.169.254`. Only the host's firewall stops Envoy from connecting
+> there, and neither the quick start nor `examples/compose.yaml` sets one up:
+> [restrict what Envoy can reach](docs/guides/deploy-with-envoy.md#3-restrict-what-envoy-can-reach) before the
+> gateway fetches URLs you didn't choose.
+
 crawl-signer refuses a request that comes sooner than the origin's `Crawl-delay` allows, with `429` and
 `Retry-After`, but doesn't otherwise limit request rates; that's for your crawlers' scheduler.
 [Limitations](docs/explanation/limitations.md) lists the rest.

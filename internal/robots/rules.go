@@ -199,8 +199,9 @@ func (c *collector) HandleUnknownAction(_ int, action, value string) {
 	}
 }
 
-// token cuts a User-agent value at the first character outside an RFC 9110
-// token, so "ExampleBot/1.0" names ExampleBot.
+// token cuts a User-agent value at the first character outside an RFC 9309
+// product token, as Google's parser does, so "ExampleBot/1.0" and
+// "ExampleBot2" name ExampleBot.
 func token(ua string) string {
 	for i := range len(ua) {
 		if c := ua[i]; !tokenChar(c) {
@@ -230,8 +231,7 @@ func (c *collector) add(pattern string, allow bool) {
 }
 
 func tokenChar(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
-		strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c == '_' || c == '-'
 }
 
 func isSpace(b byte) bool { return b == ' ' || b == '\t' }

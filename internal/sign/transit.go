@@ -38,8 +38,11 @@ type Transit struct {
 	TokenSource func() (string, error)
 }
 
-// maxIdleConns is how many idle connections to Transit are kept for reuse.
-const maxIdleConns = 64
+// maxConns is how many connections to Transit there are at most, in use or
+// kept for reuse. A crawl of many hosts signs once per host: when Transit
+// slows down, the calls past this many wait for a connection, within their
+// timeout, instead of each opening one more to a server already behind.
+const maxConns = 64
 
 // NewTransit returns a Transit client. address is unix:///path or an http(s)
 // URL; token may be empty when a proxy in front of the server adds it.
@@ -54,7 +57,11 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 	// Every call goes to one host, and Go keeps only 2 idle connections per
 	// host by default, so a burst of signatures would open and close many.
 	t := &Transit{version: version, hc: &http.Client{
-		Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: maxIdleConns},
+		Transport: &http.Transport{
+			Proxy:               nil,
+			MaxIdleConnsPerHost: maxConns,
+			MaxConnsPerHost:     maxConns,
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -67,7 +74,8 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 			},
-			MaxIdleConnsPerHost: maxIdleConns,
+			MaxIdleConnsPerHost: maxConns,
+			MaxConnsPerHost:     maxConns,
 		}
 		base = "http://transit"
 	}

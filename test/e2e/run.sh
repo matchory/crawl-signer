@@ -300,7 +300,7 @@ run_checks() {
   fetch http://norobots.test/private
   check "a 404 robots.txt allows everything" is "${status}" 200
   fetch http://broken.test/page
-  check "a 5xx robots.txt refuses everything" refused 403 robots-unavailable
+  check "a 5xx robots.txt refuses everything" refused 503 robots-unavailable
   fetch http://moved.test/private
   check "a redirected robots.txt is followed" refused 403 robots
 

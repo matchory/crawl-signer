@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -535,5 +536,43 @@ func TestTransitRereadsToken(t *testing.T) {
 	tr.TokenSource = func() (string, error) { return "stale\n", nil }
 	if _, err := tr.Sign(context.Background(), []byte("m")); err == nil || len(seen) != 1 {
 		t.Errorf("unchanged token: %v, %d requests", err, len(seen))
+	}
+}
+
+// A slow Transit gets at most maxConns calls at once: the rest wait for a
+// connection instead of opening more.
+func TestTransitBoundsConnections(t *testing.T) {
+	var now, most atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := now.Add(1)
+		defer now.Add(-1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		w.Write([]byte(`{"data":{"signature":"vault:v1:AAAA"}}`))
+	}))
+	defer srv.Close()
+
+	tr, err := NewTransit(srv.URL, "transit", "k", 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range 4 * maxConns {
+		wg.Go(func() {
+			if _, err := tr.Sign(context.Background(), []byte("x")); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+
+	if m := most.Load(); m > maxConns {
+		t.Errorf("%d calls at once, want at most %d", m, maxConns)
 	}
 }

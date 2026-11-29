@@ -243,8 +243,17 @@ func (s *Server) decide(
 	}
 
 	origin := robots.Origin{Scheme: scheme, Authority: canon}
-	if reason := s.robotsVerdict(ctx, md, internal, origin, r.path); reason != "" {
-		return s.refuse(md, http.StatusForbidden, reason), nil
+
+	// Before robots.txt: an origin that asked for a pause gets no request
+	// for a caller, not even the fetch of an expired robots.txt.
+	if !internal {
+		if wait := s.pacer.Held(origin); wait > 0 {
+			return s.refuse(md, http.StatusTooManyRequests, "retry-after", retryAfter(wait)), nil
+		}
+	}
+
+	if status, reason := s.robotsVerdict(ctx, md, internal, origin, r.path); reason != "" {
+		return s.refuse(md, status, reason), nil
 	}
 
 	sigAuthority := authority.Signature(scheme, r.authority)
@@ -278,24 +287,16 @@ func (s *Server) decide(
 	}, &origin
 }
 
-// pace refuses a request to an origin that asked for a pause, or that
-// Crawl-delay spaces it from the last one. Last, so only a request that goes
-// out takes the origin's slot. Refused, not held: waiting here would queue
-// requests in crawl-signer. crawl-signer's own fetches are neither.
+// pace refuses a request that Crawl-delay spaces from the last one to its
+// origin. Last, so only a request that goes out takes the origin's slot.
+// Refused, not held: waiting here would queue requests in crawl-signer.
+// crawl-signer's own fetches aren't paced.
 func (s *Server) pace(
 	md map[string]any,
 	internal bool,
 	o robots.Origin,
 ) *extprocv3.ProcessingResponse {
-	if internal {
-		return nil
-	}
-
-	if wait := s.pacer.Held(o); wait > 0 {
-		return s.refuse(md, http.StatusTooManyRequests, "retry-after", retryAfter(wait))
-	}
-
-	if s.opts.SkipRobotsTxt {
+	if internal || s.opts.SkipRobotsTxt {
 		return nil
 	}
 
@@ -374,27 +375,28 @@ func pause(h *extprocv3.HttpHeaders, now time.Time) (time.Duration, bool) {
 }
 
 // robotsVerdict records robots.txt's outcome in md, and the rule that
-// disallows the path, and returns the refusal reason, or "" if the request
-// may go ahead.
+// disallows the path, and returns the refusal's status and reason, or "" if
+// the request may go ahead. A disallowed path stays refused, so it is a 403;
+// a robots.txt that can't be read may be readable later, so it is a 503.
 func (s *Server) robotsVerdict(
 	ctx context.Context,
 	md map[string]any,
 	internal bool,
 	o robots.Origin,
 	path string,
-) string {
+) (int, string) {
 	if internal {
 		// crawl-signer's own robots.txt fetches, redirects included: checking
 		// robots.txt here would wait on the very fetch that is in flight.
 		md["robots"] = "skipped"
 
-		return ""
+		return 0, ""
 	}
 
 	if s.opts.SkipRobotsTxt {
 		md["robots"] = "off"
 
-		return ""
+		return 0, ""
 	}
 
 	outcome, rule := s.robots.Check(ctx, o, path)
@@ -402,13 +404,13 @@ func (s *Server) robotsVerdict(
 
 	switch outcome {
 	case robots.Allowed:
-		return ""
+		return 0, ""
 	case robots.Disallowed:
 		md["robots_rule"] = rule
 
-		return "robots"
+		return http.StatusForbidden, "robots"
 	default:
-		return "robots-unavailable"
+		return http.StatusServiceUnavailable, "robots-unavailable"
 	}
 }
 

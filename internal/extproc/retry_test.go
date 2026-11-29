@@ -98,6 +98,11 @@ func TestRetryAfterRefusal(t *testing.T) {
 	if got != "91" || len(f.robots.paced) != 0 {
 		t.Errorf("retry-after %q, paced %v", got, f.robots.paced)
 	}
+	// Refused before robots.txt and the key: neither a fetch of an expired
+	// robots.txt nor a signature is spent on an origin that asked for a pause.
+	if len(f.robots.calls)+len(f.signer.calls) != 0 {
+		t.Errorf("a held request reached robots.txt or the signer")
+	}
 
 	// With robots.txt off, the pause still holds.
 	f = newFixture()

@@ -31,12 +31,14 @@ go test -run='^$' -fuzz='^FuzzParse$' -fuzztime=30s ./internal/robots/
 go test -run='^$' -fuzz='^FuzzMatches$' -fuzztime=30s ./internal/robots/
 go test -run='^$' -fuzz='^FuzzDisallowAll$' -fuzztime=30s ./internal/robots/
 go test -run='^$' -fuzz='^FuzzMaxAge$' -fuzztime=30s ./internal/robots/
+go test -run='^$' -fuzz='^FuzzGroups$' -fuzztime=30s ./internal/robots/
 go test -run='^$' -fuzz='^FuzzHeaders$' -fuzztime=30s ./internal/extproc/
 ```
 
-Each target checks a property against something other than the code under test: `FuzzCheck` against `net/netip`'s
-own classification of addresses, `FuzzSignatureAuthority` that the signature base keeps exactly three lines,
-`FuzzHeaders` that the identity headers are always the gateway's and nothing else is removed.
+Each target checks a property against something other than the code under test: `FuzzCheck` against `net/netip`'s own
+classification of addresses, `FuzzGroups` against grobotstxt's own matcher, `FuzzSignatureAuthority` that the signature
+base keeps exactly three lines, `FuzzHeaders` that the identity headers are always the gateway's and nothing else is
+removed.
 
 A failing input is saved under the package's `testdata/fuzz/`; commit it with the fix, and it becomes a regression
 test. The weekly run keeps its corpus in the Actions cache from one run to the next, and opens an issue when it finds a
@@ -98,6 +100,12 @@ Envoy's two latest minors.
 
 - Cloudflare's service itself. The test runs Cloudflare's published verifier and validator, but not the checks
   Cloudflare's network adds, such as which `Signature-Agent` form it accepts.
-- Throughput and latency: no test measures them.
+- Throughput and latency through Envoy. `BenchmarkDecide` measures crawl-signer's own part, one decision with a
+  local key and a robots.txt that answers at once; the gRPC stream, Envoy, a Transit round trip and the origin
+  aren't in it:
+
+  ```bash
+  go test -run='^$' -bench=BenchmarkDecide ./internal/extproc/
+  ```
 - The host firewall and systemd units in [Deploy with Envoy](guides/deploy-with-envoy.md). The nftables table is
   syntax-checked by hand, not in CI.

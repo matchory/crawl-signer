@@ -66,9 +66,23 @@ is no way to flush the cache other than restarting crawl-signer.
 
 ## Configuration and keys
 
-crawl-signer reads its configuration and its key once, at startup. To rotate a key or change a setting, restart it;
-Envoy refuses requests during the restart, which takes well under a second. Two instances behind one Envoy cluster
-would avoid that, but each would pace the same origins on its own, which breaks Crawl-delay (E6).
+crawl-signer reads its configuration and its key once, at startup. To rotate a key or change a setting, restart it.
+Two instances behind one Envoy cluster would avoid that, but each would pace the same origins on its own, which
+breaks Crawl-delay (E6).
+
+## Restarts
+
+Everything crawl-signer knows is in memory, so a restart costs more than the moment it takes:
+
+- Envoy refuses requests with `500` while crawl-signer is down, well under a second.
+- A request whose origin hasn't answered 10 seconds after crawl-signer was told to stop gets a `500`, though the
+  origin received it.
+- Each origin's last request and its `Retry-After` hold are forgotten. The first request to an origin after the
+  restart goes through, whatever its `Crawl-delay` or the pause it asked for.
+- Every robots.txt is fetched again, at most 256 at a time. While a crawl of many origins waits for them, requests
+  are refused as `503 robots-unavailable`; `crawl_signer_robots_fetches_in_flight` shows when that is over.
+
+Restart when your crawlers are quiet, and have them retry `500` and `503`.
 
 ## The key directory
 

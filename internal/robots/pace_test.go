@@ -2,6 +2,7 @@ package robots
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 )
@@ -200,4 +201,25 @@ func TestHold(t *testing.T) {
 	if kept {
 		t.Error("an ended hold was kept without Pace")
 	}
+}
+
+// Guards: C2
+// Concurrent requests to an origin without a Crawl-delay all go through:
+// none is refused for reading the time before another that got the lock first.
+func TestPaceConcurrentWithoutDelay(t *testing.T) {
+	p := NewPacer(func(Origin) time.Duration { return 0 }, time.Minute, time.Hour, time.Now)
+	o := Origin{Scheme: "https", Authority: "example.com"}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20000 {
+				if wait := p.Pace(o); wait != 0 {
+					t.Errorf("refused for %v without a Crawl-delay", wait)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

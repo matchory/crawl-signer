@@ -115,15 +115,15 @@ func run(path string) error {
 
 	var dirSrv *http.Server
 	if cfg.DirectoryListen != "" {
-		d, err := directory.New(m.Backend(backend), pub, cfg.SignatureAgent, time.Now)
+		dirSrv, err = directoryServer(
+			context.Background(),
+			cfg,
+			directory.Key{Backend: m.Backend(backend), Public: pub},
+			m,
+		)
 		if err != nil {
 			g.Stop()
 			return err
-		}
-		dirSrv = &http.Server{
-			Addr:              cfg.DirectoryListen,
-			Handler:           d,
-			ReadHeaderTimeout: 10 * time.Second,
 		}
 		go func() { errc <- fmt.Errorf("directory: %w", dirSrv.ListenAndServe()) }()
 	}
@@ -164,6 +164,60 @@ func run(path string) error {
 	defer t.Stop()
 	g.GracefulStop()
 	return nil
+}
+
+// directoryServer returns the key directory's server on directory_listen,
+// listing the signing key and the published keys.
+func directoryServer(
+	ctx context.Context,
+	cfg config.Config,
+	signing directory.Key,
+	m *metrics.Metrics,
+) (*http.Server, error) {
+	keys, err := directoryKeys(ctx, signing, cfg.PublishedKeys, m)
+	if err != nil {
+		return nil, err
+	}
+
+	d, err := directory.New(keys, cfg.SignatureAgent, time.Now)
+	if err != nil {
+		return nil, err
+	}
+
+	return &http.Server{
+		Addr:              cfg.DirectoryListen,
+		Handler:           d,
+		ReadHeaderTimeout: 10 * time.Second,
+	}, nil
+}
+
+// directoryKeys returns the signing key and the published keys, opened, in
+// the order the directory lists them. A published key may not be the
+// signing key or another published key: the directory would list it twice.
+func directoryKeys(
+	ctx context.Context,
+	signing directory.Key,
+	published []config.SigningKey,
+	m *metrics.Metrics,
+) ([]directory.Key, error) {
+	keys := []directory.Key{signing}
+	seen := map[string]bool{sign.Thumbprint(signing.Public): true}
+
+	for i, k := range published {
+		b, pub, keyid, err := signingBackend(ctx, k)
+		if err != nil {
+			return nil, fmt.Errorf("published_keys[%d]: %w", i, err)
+		}
+
+		if seen[keyid] {
+			return nil, fmt.Errorf("published_keys[%d]: keyid %s is listed already", i, keyid)
+		}
+
+		seen[keyid] = true
+		keys = append(keys, directory.Key{Backend: m.Backend(b), Public: pub})
+	}
+
+	return keys, nil
 }
 
 // signingBackend opens the configured key and returns it with its public

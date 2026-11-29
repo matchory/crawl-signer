@@ -57,8 +57,9 @@ It reports each key and whether its proof verifies.
 
 ### Serve it yourself
 
-To list more than one key, as during a [rotation](choose-a-signing-key.md#rotate-the-key), serve the directory from
-your site. The body is:
+crawl-signer's directory lists [`published_keys`](../reference/config.md#published_keys) beside the signing key, which
+is enough for a [rotation](choose-a-signing-key.md#rotate-the-key). To list keys crawl-signer can't sign with, serve
+the directory from your site. The body is:
 
 ```json
 {

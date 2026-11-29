@@ -96,11 +96,14 @@ A new key must be in your key directory before crawl-signer signs with it, becau
 signature's `keyid` there:
 
 1. Create the new key: a new file, or `bao write -f transit/keys/web-bot-auth/rotate`.
-2. Add its public key to your directory, next to the old one, and wait until verifiers have it. Cloudflare asks you
-   to contact them for a key rotation. The directory crawl-signer serves lists only the key it signs with, so serve
-   the directory from your site for the overlap.
-3. Point crawl-signer at the new key: the new file, or `version` and `keyid` for Transit. Restart it.
-4. Once no signature with the old `keyid` is valid, 60 seconds later, remove the old key from the directory.
+2. List it in [`published_keys`](../reference/config.md#published_keys) and restart crawl-signer. The directory now
+   lists both keys, each signing it, and requests are still signed with the old one. Wait until verifiers have the new
+   key; Cloudflare asks you to contact them for a key rotation.
+3. Swap them: the new key becomes `signing_key`, the old one moves to `published_keys`. Restart crawl-signer.
+4. Once no signature with the old `keyid` is valid, 60 seconds later, remove it from `published_keys` and restart.
+
+crawl-signer needs each published key's private part, or its Transit version, because every key in the directory
+signs it, as the directory draft asks.
 
 ## Check it works
 

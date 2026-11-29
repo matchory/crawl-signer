@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `published_keys` lists more keys in the key directory, for a rotation: each
+  signs the directory, as the directory draft asks, and none signs requests.
 - An origin's `Retry-After` on a `429` or `503` holds requests to it, at most
   `max_retry_after_seconds` (an hour by default): they are refused as
   `429 retry-after` until it has passed. `ext_proc` must send response

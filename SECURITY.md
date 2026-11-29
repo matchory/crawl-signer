@@ -198,8 +198,10 @@ from the public key; nothing in the request goes into it. The tag
 signature, which carries `web-bot-auth`. A copy of the directory under
 another authority doesn't verify.
 
-crawl-signer signs the directory at most once per 50 minutes, so requests to
-the listener can't make it call the signing key more often. A signature is
+The directory lists the signing key and the `published_keys`, and carries one
+signature per key, each with its own `keyid`; requests are signed only with
+the signing key. crawl-signer signs the directory at most once per 50
+minutes, so requests to the listener can't make it call a key more often. A signature is
 valid for an hour; without one, the listener answers `503`.
 
 ### Environment properties

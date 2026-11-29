@@ -97,6 +97,15 @@ cloudflare_validates_directory() {
   compose exec -T cloudflare http-signature-directory https://bot.example.com >/dev/null
 }
 body_is() { jq -e "$1" <<<"${body}" >/dev/null 2>&1; }
+# directory_lists N: the key directory lists N keys and carries N signatures.
+directory_lists() {
+  local headers
+  headers=$(compose exec -T client curl -sS -D - -o /dev/null \
+    http://signer:9200/.well-known/http-message-signatures-directory)
+  compose exec -T client curl -sS http://signer:9200/.well-known/http-message-signatures-directory |
+    jq -e ".keys | length == $1" >/dev/null &&
+    [[ $(grep -i '^signature:' <<<"${headers}" | grep -o 'sig[0-9]*=:' | wc -l | tr -d ' ') == "$1" ]]
+}
 refused() { is "${status}" "$1" && is "${refusal}" "$2"; }
 # logged FILTER: Envoy's access log has a line FILTER selects. Envoy writes
 # the log every 10 seconds, so this waits up to 15.
@@ -136,8 +145,14 @@ certificates() {
   chmod 644 "${WORK}"/*.crt "${WORK}"/*.key
 }
 
-# signer_config SIGNING_KEY_JSON FORM: writes crawl-signer's configuration.
+# signer_config SIGNING_KEY_JSON FORM [PUBLISHED_KEYS_JSON]: writes
+# crawl-signer's configuration.
 signer_config() {
+  local published=""
+  if [[ -n ${3:-} ]]; then
+    published=",
+  \"published_keys\": $3"
+  fi
   cat >"${WORK}/signer.json" <<EOF
 {
   "listen": "/run/crawl-signer/grpc.sock",
@@ -150,7 +165,7 @@ signer_config() {
   "signature_agent_form": "$2",
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 1048576,
-  "signing_key": $1
+  "signing_key": $1${published}
 }
 EOF
 }
@@ -160,7 +175,12 @@ EOF
 # The key comes from Go: macOS's LibreSSL can't make an Ed25519 key.
 setup_file() {
   (cd "${root}" && go run ./test/e2e/origin -genkey "${WORK}")
-  signer_config '{"private_key": {"filename": "/e2e/signing.pem"}}' string
+  # The next key, published before it signs requests.
+  mkdir -p "${WORK}/next"
+  (cd "${root}" && go run ./test/e2e/origin -genkey "${WORK}/next")
+  signer_config '{"private_key": {"filename": "/e2e/signing.pem"}}' string \
+    '[{"private_key": {"filename": "/e2e/next/signing.pem"}}]'
+  directory_keys=2
 }
 
 # transit SERVICE CLI FORM: a Transit key in OpenBao or Vault; crawl-signer
@@ -182,10 +202,16 @@ transit() {
 }
 
 # setup_transit: OpenBao, and the dictionary form of later Web Bot Auth drafts.
-setup_transit() { transit openbao bao dictionary; }
+setup_transit() {
+  transit openbao bao dictionary
+  directory_keys=1
+}
 
 # setup_vault: Vault, and the form Cloudflare verifies.
-setup_vault() { transit vault vault string; }
+setup_vault() {
+  transit vault vault string
+  directory_keys=1
+}
 
 start() {
   compose up --detach origin signer envoy client cloudflare >/dev/null
@@ -219,6 +245,7 @@ run_checks() {
 
   # Guards: G9
   check "Cloudflare's validator accepts the key directory" cloudflare_validates_directory
+  check "the directory lists ${directory_keys} key(s), each signing it" directory_lists "${directory_keys}"
 
   # Guards: G4
   fetch http://origin.test/page -H 'User-Agent: spoof' -H 'From: me@example.org' -H 'Signature: sig1=:AAAA:' \

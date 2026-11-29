@@ -251,3 +251,30 @@ func TestLoadSkipRobotsTxt(t *testing.T) {
 		t.Error("loaded without robots_agent, envoy_socket and robots_cache_bytes")
 	}
 }
+
+func TestLoadPublishedKeys(t *testing.T) {
+	published := `"published_keys":[{"keyid":"old","transit":{"address":"unix:///run/bao.sock","key":"web-bot-auth","version":1}}],`
+	c, err := Load(write(t, strings.Replace(valid, `"robots_agent"`,
+		`"directory_listen":"127.0.0.1:9200",`+published+`"robots_agent"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.PublishedKeys) != 1 || c.PublishedKeys[0].Transit.Mount != DefaultTransitMount {
+		t.Errorf("published_keys %+v", c.PublishedKeys)
+	}
+
+	// Without the directory, nobody would see them.
+	if _, err := Load(
+		write(t, strings.Replace(valid, `"robots_agent"`, published+`"robots_agent"`, 1)),
+	); err == nil {
+		t.Error("published_keys without directory_listen")
+	}
+
+	bad := `"directory_listen":"127.0.0.1:9200","published_keys":[{"private_key":{}}],`
+	if _, err := Load(
+		write(t, strings.Replace(valid, `"robots_agent"`, bad+`"robots_agent"`, 1)),
+	); err == nil ||
+		!strings.Contains(err.Error(), "published_keys[0]") {
+		t.Errorf("an invalid published key: %v", err)
+	}
+}

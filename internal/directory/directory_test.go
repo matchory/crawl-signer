@@ -42,7 +42,7 @@ func newDirectory(t *testing.T) (*Directory, *backend, *clock, ed25519.PublicKey
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	b := &backend{key: priv}
 	c := &clock{t: time.Unix(1795425007, 0)}
-	d, err := New(b, pub, "https://Bot.Example.com:443/", c.now)
+	d, err := New([]Key{{b, pub}}, "https://Bot.Example.com:443/", c.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,8 +169,73 @@ func TestBackendDown(t *testing.T) {
 func TestNewRefuses(t *testing.T) {
 	pub, _, _ := ed25519.GenerateKey(nil)
 	for _, u := range []string{"http://bot.example.com", "https://", "https://a b.example", "::"} {
-		if _, err := New(&backend{}, pub, u, time.Now); err == nil {
+		if _, err := New([]Key{{&backend{}, pub}}, u, time.Now); err == nil {
 			t.Errorf("%q: want error", u)
 		}
+	}
+}
+
+// Guards: G9
+//
+// A key published beside the signing key is listed after it, and signs the
+// directory too, each signature with its own keyid.
+func TestPublishedKeys(t *testing.T) {
+	pub1, priv1, _ := ed25519.GenerateKey(nil)
+	pub2, priv2, _ := ed25519.GenerateKey(nil)
+	b1, b2 := &backend{key: priv1}, &backend{key: priv2}
+	d, err := New(
+		[]Key{{b1, pub1}, {b2, pub2}},
+		"https://bot.example.com",
+		(&clock{t: time.Unix(1795425007, 0)}).now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := fetch(d)
+	body := w.Body.String()
+	want := `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(
+		pub1,
+	) +
+		`"},{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(
+		pub2,
+	) + `"}]}`
+	if body != want {
+		t.Errorf("body %s", body)
+	}
+
+	h := w.Result().Header
+	inputs := strings.Split(h.Get("Signature-Input"), ", ")
+	sigs := strings.Split(h.Get("Signature"), ", ")
+	if len(inputs) != 2 || len(sigs) != 2 {
+		t.Fatalf("Signature-Input %q, Signature %q", h.Get("Signature-Input"), h.Get("Signature"))
+	}
+	for i, pub := range []ed25519.PublicKey{pub1, pub2} {
+		label := "sig" + string(rune('1'+i))
+		params := strings.TrimPrefix(inputs[i], label+"=")
+		if !strings.Contains(params, `keyid="`+sign.Thumbprint(pub)+`"`) {
+			t.Errorf("%s: params %q", label, params)
+		}
+		base := "\"@authority\";req: bot.example.com\n\"content-digest\": " + h.Get(
+			"Content-Digest",
+		) +
+			"\n\"@signature-params\": " + params
+		raw, err := base64.StdEncoding.DecodeString(
+			strings.TrimSuffix(strings.TrimPrefix(sigs[i], label+"=:"), ":"),
+		)
+		if err != nil || !ed25519.Verify(pub, []byte(base), raw) {
+			t.Errorf("%s doesn't verify with key %d", label, i+1)
+		}
+	}
+
+	// A listed key that can't sign leaves no signed directory.
+	b2.err = errors.New("down")
+	d, _ = New([]Key{{b1, pub1}, {b2, pub2}}, "https://bot.example.com", time.Now)
+	if w := fetch(d); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("status %d with a key down", w.Code)
+	}
+
+	if _, err := New(nil, "https://bot.example.com", time.Now); err == nil {
+		t.Error("New without a key")
 	}
 }

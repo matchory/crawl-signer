@@ -151,6 +151,10 @@ scheme the route chose. crawl-signer sends it with its own robots.txt fetches of
 from the requests it lets through, so it can't be a header crawl-signer keeps or sets: an allowlisted header, `Host`,
 `X-Forwarded-Proto`, `User-Agent`, `From`, the signature headers, or `refusal_header`.
 
+Change the route's header when you change this one. If the route still chooses by `X-Crawl-Scheme: http`, a request
+that sends it goes out over plain http, while crawl-signer, seeing no `scheme_header`, checks the https origin's
+robots.txt and signs for https.
+
 ## `refusal_header`
 
 | Type | Default |

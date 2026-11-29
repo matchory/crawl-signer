@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-29
+
 ### Added
 
 - `scheme_header` and `refusal_header` name the scheme and refusal headers;
@@ -110,6 +112,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The caller's Tailscale node in Envoy's dynamic metadata, and Prometheus
   metrics.
 
-[Unreleased]: https://github.com/matchory/crawl-signer/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/matchory/crawl-signer/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/matchory/crawl-signer/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/matchory/crawl-signer/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/matchory/crawl-signer/releases/tag/v0.1.0

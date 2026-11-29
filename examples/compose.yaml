@@ -2,7 +2,7 @@
 # envoy.yaml beside this file, and crawl-signer, sharing their sockets.
 # docs/getting-started.md walks through it:
 #
-#   openssl genpkey -algorithm ed25519 -out key.pem
+#   openssl genpkey -algorithm ed25519 -out key.pem && chmod 0644 key.pem
 #   docker compose up -d
 #   curl --proxy http://127.0.0.1:3128 http://example.com/
 name: crawl-gateway

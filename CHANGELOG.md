@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] - 2026-11-29
 
+### Documentation
+
+- What works with which clients, and why `CONNECT` tunnels and headless
+  browsers stay unsupported; how to run several instances so that each
+  origin's pacing holds.
+
 ### Added
 
 - The dynamic metadata has `content_signal` and `content_usage`: the

@@ -189,4 +189,15 @@ func TestHold(t *testing.T) {
 	if kept {
 		t.Error("an ended hold was kept")
 	}
+
+	// Hold sweeps as well, for a server that never calls Pace.
+	p.Hold(other, time.Second)
+	clk.advance(time.Hour)
+	p.Hold(example, time.Minute)
+	p.mu.Lock()
+	_, kept = p.until[other.key()]
+	p.mu.Unlock()
+	if kept {
+		t.Error("an ended hold was kept without Pace")
+	}
 }

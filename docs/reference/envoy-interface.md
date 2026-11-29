@@ -48,7 +48,7 @@ itself, and the caller's private headers, such as `Cookie`, `Authorization`, for
 
 An immediate response with an empty body, the status below, the header [`refusal_header`](config.md#refusal_header)
 (`X-Crawl-Gateway-Refusal` by default) set to the reason, and the response code details `crawl_gateway_<reason>`.
-A `crawl-delay` refusal also has `Retry-After`.
+A `crawl-delay` or `retry-after` refusal also has `Retry-After`.
 
 | Reason | Status | When |
 | --- | --- | --- |
@@ -73,7 +73,8 @@ crawl-signer answers every response with "continue" and never changes one. For a
 `503` with `Retry-After`, in seconds or as an HTTP date, holds the origin for that long, at most
 [`max_retry_after_seconds`](config.md#max_retry_after_seconds): requests to it are refused as `retry-after` until
 then. `failure_mode_allow: false` applies to responses as well, so a crawl-signer that doesn't answer at all turns a
-response into a `500`.
+response into a `500`. When crawl-signer stops, it waits 10 seconds for the responses still due: a request whose
+origin answers later gets a `500`, though the origin received it.
 
 ## Dynamic metadata
 

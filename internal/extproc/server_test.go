@@ -58,6 +58,13 @@ type fakeRobots struct {
 	calls   []robotsCall
 	wait    time.Duration
 	paced   []robots.Origin
+	held    time.Duration
+	holds   []hold
+}
+
+type hold struct {
+	origin robots.Origin
+	d      time.Duration
 }
 
 func (f *fakeRobots) Check(
@@ -69,6 +76,18 @@ func (f *fakeRobots) Check(
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, robotsCall{o, path})
 	return f.outcome, f.rule
+}
+
+func (f *fakeRobots) Hold(o robots.Origin, d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holds = append(f.holds, hold{o, d})
+}
+
+func (f *fakeRobots) Held(robots.Origin) time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.held
 }
 
 func (f *fakeRobots) Pace(o robots.Origin) time.Duration {

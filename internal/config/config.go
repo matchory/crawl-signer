@@ -29,6 +29,8 @@ type Config struct {
 	RobotsCacheBytes   int64  `json:"robots_cache_bytes"`
 	// MaxCrawlDelaySeconds caps the Crawl-delay crawl-signer applies.
 	MaxCrawlDelaySeconds int `json:"max_crawl_delay_seconds"`
+	// MaxRetryAfterSeconds caps how long a Retry-After holds an origin.
+	MaxRetryAfterSeconds int `json:"max_retry_after_seconds"`
 	// SchemeHeader is the request header Envoy routes by and crawl-signer
 	// reads the upstream scheme from: http or https, https when absent.
 	SchemeHeader string `json:"scheme_header"`
@@ -85,6 +87,9 @@ const (
 // DefaultMaxCrawlDelaySeconds is the Crawl-delay cap when none is configured.
 const DefaultMaxCrawlDelaySeconds = 60
 
+// DefaultMaxRetryAfterSeconds is the Retry-After cap when none is configured.
+const DefaultMaxRetryAfterSeconds = 3600
+
 // The headers' names when none are configured.
 const (
 	DefaultSchemeHeader  = "x-crawl-scheme"
@@ -116,6 +121,10 @@ func Load(path string) (Config, error) {
 
 	if c.MaxCrawlDelaySeconds == 0 {
 		c.MaxCrawlDelaySeconds = DefaultMaxCrawlDelaySeconds
+	}
+
+	if c.MaxRetryAfterSeconds == 0 {
+		c.MaxRetryAfterSeconds = DefaultMaxRetryAfterSeconds
 	}
 
 	if c.SchemeHeader == "" {
@@ -213,6 +222,10 @@ func (c Config) validate() error {
 	if u, err := url.Parse(c.SignatureAgent); err != nil || u.Scheme != "https" || u.Host == "" ||
 		u.User != nil {
 		return errors.New("config: signature_agent must be an https:// URL with a host")
+	}
+
+	if c.MaxRetryAfterSeconds < 0 {
+		return errors.New("config: max_retry_after_seconds must not be negative")
 	}
 
 	return c.SigningKey.validate()

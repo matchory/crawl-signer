@@ -276,6 +276,13 @@ run_checks() {
   check "the next one within the delay is refused" refused 429 crawl-delay
   check "the refusal says when to retry" bash -c "[[ ${retry_after} =~ ^[0-9]+$ && ${retry_after} -ge 1 && ${retry_after} -le 30 ]]"
 
+  # Guards: G8
+  fetch 'http://busy.test/page?busy' -H 'X-Crawl-Scheme: http'
+  check "an origin's 429 reaches the caller" bash -c "[[ ${status} == 429 && -z '${refusal}' ]]"
+  fetch http://busy.test/page -H 'X-Crawl-Scheme: http'
+  check "its Retry-After holds the next request" refused 429 retry-after
+  check "the refusal says when to retry" bash -c "[[ ${retry_after} =~ ^[0-9]+$ && ${retry_after} -ge 1 && ${retry_after} -le 30 ]]"
+
   # Guards: G2
   fetch http://origin.test/page -X POST
   check "POST is refused" refused 405 method

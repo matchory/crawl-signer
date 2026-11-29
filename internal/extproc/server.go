@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -38,10 +39,12 @@ type Robots interface {
 	Check(ctx context.Context, o robots.Origin, path string) (robots.Outcome, string)
 }
 
-// Pacer spaces requests to an origin by its Crawl-delay; *robots.Pacer
-// implements it.
+// Pacer spaces requests to an origin by its Crawl-delay, and holds them back
+// while it asked for a pause; *robots.Pacer implements it.
 type Pacer interface {
 	Pace(o robots.Origin) time.Duration
+	Hold(o robots.Origin, d time.Duration)
+	Held(o robots.Origin) time.Duration
 }
 
 // Signer returns the signature headers for an authority; *sign.Signer
@@ -64,6 +67,7 @@ type Server struct {
 	pacer  Pacer
 	signer Signer
 	whois  Whois
+	now    func() time.Time
 
 	// Count, if set, is called once per request with its verdict.
 	Count func(verdict string)
@@ -72,12 +76,16 @@ type Server struct {
 // New returns a Server. cfg.SigningKey.KeyID must be the key's resolved
 // keyid. w may be nil, which leaves every caller "unknown".
 func New(cfg config.Config, r Robots, p Pacer, s Signer, w Whois) *Server {
-	return &Server{cfg: cfg, robots: r, pacer: p, signer: s, whois: w}
+	return &Server{cfg: cfg, robots: r, pacer: p, signer: s, whois: w, now: time.Now}
 }
 
 // Process answers the messages of one ext_proc stream, which carries one
 // HTTP request.
 func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error {
+	// The origin of the request once it is let through: its response can
+	// hold it back.
+	var origin *robots.Origin
+
 	for {
 		req, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -89,13 +97,9 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		var resp *extprocv3.ProcessingResponse
 		switch r := req.Request.(type) {
 		case *extprocv3.ProcessingRequest_RequestHeaders:
-			resp = s.requestHeaders(stream.Context(), req, r.RequestHeaders)
+			resp, origin = s.requestHeaders(stream.Context(), req, r.RequestHeaders)
 		case *extprocv3.ProcessingRequest_ResponseHeaders:
-			resp = &extprocv3.ProcessingResponse{
-				Response: &extprocv3.ProcessingResponse_ResponseHeaders{
-					ResponseHeaders: &extprocv3.HeadersResponse{},
-				},
-			}
+			resp = s.responseHeaders(origin, r.ResponseHeaders)
 		case *extprocv3.ProcessingRequest_RequestBody:
 			resp = &extprocv3.ProcessingResponse{
 				Response: &extprocv3.ProcessingResponse_RequestBody{
@@ -187,7 +191,7 @@ func (s *Server) requestHeaders(
 	ctx context.Context,
 	req *extprocv3.ProcessingRequest,
 	h *extprocv3.HttpHeaders,
-) *extprocv3.ProcessingResponse {
+) (*extprocv3.ProcessingResponse, *robots.Origin) {
 	md := map[string]any{"keyid": s.cfg.SigningKey.KeyID}
 
 	internal, addr := source(req.GetAttributes())
@@ -197,7 +201,7 @@ func (s *Server) requestHeaders(
 
 	scheme, ok := upstreamScheme(r.schemes)
 	if !ok {
-		return s.refuse(md, http.StatusForbidden, "scheme")
+		return s.refuse(md, http.StatusForbidden, "scheme"), nil
 	}
 
 	v := rules.Check(rules.Request{
@@ -209,37 +213,31 @@ func (s *Server) requestHeaders(
 		AllowInternal: s.cfg.AllowInternalTargets,
 	})
 	if !v.OK {
-		return s.refuse(md, v.Status, v.Reason)
+		return s.refuse(md, v.Status, v.Reason), nil
 	}
 
 	canon := sign.CanonicalAuthority(scheme, r.authority)
 	if canon == "" {
-		return s.refuse(md, http.StatusForbidden, "target")
+		return s.refuse(md, http.StatusForbidden, "target"), nil
 	}
 
 	origin := robots.Origin{Scheme: scheme, Authority: canon}
 	if reason := s.robotsVerdict(ctx, md, internal, origin, r.path); reason != "" {
-		return s.refuse(md, http.StatusForbidden, reason)
+		return s.refuse(md, http.StatusForbidden, reason), nil
 	}
 
 	sigAuthority := sign.SignatureAuthority(scheme, r.authority)
 	if sigAuthority == "" {
-		return s.refuse(md, http.StatusForbidden, "target")
+		return s.refuse(md, http.StatusForbidden, "target"), nil
 	}
 
 	sig, err := s.signer.Headers(ctx, sigAuthority)
 	if err != nil || len(sig) == 0 {
-		return s.refuse(md, http.StatusServiceUnavailable, "signing")
+		return s.refuse(md, http.StatusServiceUnavailable, "signing"), nil
 	}
 
-	// Last, so only a request that goes out takes the origin's slot. Refused,
-	// not held: waiting here would queue requests in crawl-signer.
-	if !internal && !s.cfg.SkipRobotsTxt {
-		if wait := s.pacer.Pace(origin); wait > 0 {
-			secs := int64((wait + time.Second - 1) / time.Second)
-			return s.refuse(md, http.StatusTooManyRequests, "crawl-delay",
-				header("retry-after", strconv.FormatInt(secs, 10)))
-		}
+	if refusal := s.pace(md, internal, origin); refusal != nil {
+		return refusal, nil
 	}
 
 	md["verdict"] = "ok"
@@ -258,7 +256,96 @@ func (s *Server) requestHeaders(
 			},
 		},
 		DynamicMetadata: metadata(md),
+	}, &origin
+}
+
+// pace refuses a request to an origin that asked for a pause, or that
+// Crawl-delay spaces it from the last one. Last, so only a request that goes
+// out takes the origin's slot. Refused, not held: waiting here would queue
+// requests in crawl-signer. crawl-signer's own fetches are neither.
+func (s *Server) pace(
+	md map[string]any,
+	internal bool,
+	o robots.Origin,
+) *extprocv3.ProcessingResponse {
+	if internal {
+		return nil
 	}
+
+	if wait := s.pacer.Held(o); wait > 0 {
+		return s.refuse(md, http.StatusTooManyRequests, "retry-after", retryAfter(wait))
+	}
+
+	if s.cfg.SkipRobotsTxt {
+		return nil
+	}
+
+	if wait := s.pacer.Pace(o); wait > 0 {
+		return s.refuse(md, http.StatusTooManyRequests, "crawl-delay", retryAfter(wait))
+	}
+
+	return nil
+}
+
+// retryAfter is the Retry-After header for wait, in seconds rounded up.
+func retryAfter(wait time.Duration) *corev3.HeaderValueOption {
+	secs := int64((wait + time.Second - 1) / time.Second)
+
+	return header("retry-after", strconv.FormatInt(secs, 10))
+}
+
+// responseHeaders holds the origin back when it answers 429 or 503 with
+// Retry-After. It never changes or refuses the response: the origin has
+// answered.
+func (s *Server) responseHeaders(
+	o *robots.Origin,
+	h *extprocv3.HttpHeaders,
+) *extprocv3.ProcessingResponse {
+	if o != nil {
+		if d, ok := pause(h, s.now()); ok {
+			s.pacer.Hold(*o, d)
+		}
+	}
+
+	return &extprocv3.ProcessingResponse{
+		Response: &extprocv3.ProcessingResponse_ResponseHeaders{
+			ResponseHeaders: &extprocv3.HeadersResponse{},
+		},
+	}
+}
+
+// pause reads the pause a 429 or 503 asks for: Retry-After in seconds, or as
+// an HTTP date.
+func pause(h *extprocv3.HttpHeaders, now time.Time) (time.Duration, bool) {
+	var status, after string
+
+	for _, hv := range h.GetHeaders().GetHeaders() {
+		value := hv.GetValue()
+		if hv.GetRawValue() != nil {
+			value = string(hv.GetRawValue())
+		}
+
+		switch strings.ToLower(hv.GetKey()) {
+		case ":status":
+			status = value
+		case "retry-after":
+			after = strings.TrimSpace(value)
+		}
+	}
+
+	if status != "429" && status != "503" || after == "" {
+		return 0, false
+	}
+
+	if secs, err := strconv.ParseInt(after, 10, 64); err == nil {
+		return time.Duration(min(secs, int64(math.MaxInt64/time.Second))) * time.Second, secs > 0
+	}
+
+	if t, err := http.ParseTime(after); err == nil && t.After(now) {
+		return t.Sub(now), true
+	}
+
+	return 0, false
 }
 
 // caller names the caller in md: "internal" for crawl-signer's own fetches,

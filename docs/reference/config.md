@@ -139,6 +139,15 @@ The longest `Crawl-delay` crawl-signer applies. A robots.txt asking for more get
 with `Crawl-delay: 86400` would otherwise allow one request a day.
 [robots.txt](../explanation/robots-txt.md#crawl-delay) explains the pacing.
 
+## `max_retry_after_seconds`
+
+| Type | Default |
+| --- | --- |
+| integer, seconds | `3600` |
+
+The longest an origin's `Retry-After` on a `429` or `503` holds requests to it; `0` means the default. A site that
+asks for a day still gets requests after an hour, and can ask again.
+
 ## `scheme_header`
 
 | Type | Default |

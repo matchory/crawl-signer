@@ -64,6 +64,10 @@ request counts before the delay is known, and an origin dropped from the cache k
 longer than the cap are forgotten. The time is in memory, and each instance keeps its own: the
 [limitations](limitations.md#rates-and-crawl-delay) say what follows.
 
+A site can also ask for a pause in the moment: a `429` or `503` with `Retry-After`. crawl-signer holds the origin for
+that long, at most [`max_retry_after_seconds`](../reference/config.md#max_retry_after_seconds), and refuses requests
+to it the same way, as `429 retry-after`. One caller's `429` pauses every caller, since the site sees one bot.
+
 ## How the fetch leaves
 
 crawl-signer doesn't fetch robots.txt itself. It sends the request to Envoy's

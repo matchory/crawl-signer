@@ -82,6 +82,7 @@ func run(path string) error {
 	pacer := robots.NewPacer(
 		cache.Delay,
 		time.Duration(cfg.MaxCrawlDelaySeconds)*time.Second,
+		time.Duration(cfg.MaxRetryAfterSeconds)*time.Second,
 		time.Now,
 	)
 	m.Cache(cache)

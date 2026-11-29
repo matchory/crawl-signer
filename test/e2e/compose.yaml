@@ -39,6 +39,7 @@ services:
           - moved.test
           - slow.test
           - plain.test
+          - busy.test
           - bot.example.com
 
   signer:

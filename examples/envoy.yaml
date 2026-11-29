@@ -126,9 +126,11 @@ static_resources:
               # When crawl-signer can't answer, Envoy refuses the request
               # instead of sending it unchecked and unsigned.
               failure_mode_allow: false
+              # The response headers, for an origin's Retry-After on a 429 or
+              # 503. crawl-signer never changes or refuses a response.
               processing_mode:
                 request_header_mode: SEND
-                response_header_mode: SKIP
+                response_header_mode: SEND
                 request_body_mode: NONE
                 response_body_mode: NONE
                 request_trailer_mode: SKIP

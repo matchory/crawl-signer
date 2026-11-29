@@ -6,9 +6,18 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
+	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/matchory/crawl-signer/internal/config"
 	"github.com/matchory/crawl-signer/internal/directory"
@@ -147,4 +156,138 @@ func TestDirectoryKeys(t *testing.T) {
 		[]config.SigningKey{published, published}, m); err == nil {
 		t.Error("a key published twice")
 	}
+}
+
+// run wires the parts together: a request through its socket comes back
+// with a signature that verifies against the key the keyid names, and the
+// health service answers.
+func TestRunServes(t *testing.T) {
+	// os.MkdirTemp, not t.TempDir: macOS limits a socket path to 104 bytes.
+	dir, err := os.MkdirTemp("", "run") //nolint:usetesting // see above
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	path := filepath.Join(dir, "config.json")
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	if err := os.WriteFile(path, []byte(`{
+  "listen": "`+sock+`",
+  "envoy_socket": "/nonexistent",
+  "user_agent": "ExampleBot/1.0",
+  "signature_agent": "https://bot.example.com",
+  "robots_agent": "ExampleBot",
+  "skip_robots_txt": true,
+  "signing_key": {"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, path) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run: %v", err)
+		}
+	})
+
+	var conn *grpc.ClientConn
+	for range 100 {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	conn, err = grpc.NewClient(
+		"unix://"+sock,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	if err := healthcheck(path); err != nil {
+		t.Errorf("healthcheck: %v", err)
+	}
+
+	stream, err := extprocv3.NewExternalProcessorClient(conn).Process(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := []*corev3.HeaderValue{
+		{Key: ":method", RawValue: []byte("GET")},
+		{Key: ":scheme", RawValue: []byte("http")},
+		{Key: ":authority", RawValue: []byte("example.com")},
+		{Key: ":path", RawValue: []byte("/")},
+	}
+	if err := stream.Send(&extprocv3.ProcessingRequest{
+		Request: &extprocv3.ProcessingRequest_RequestHeaders{RequestHeaders: &extprocv3.HttpHeaders{
+			Headers: &corev3.HeaderMap{Headers: hs}, EndOfStream: true,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := stream.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := map[string]string{}
+	for _, h := range resp.GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders() {
+		set[h.GetHeader().GetKey()] = string(h.GetHeader().GetRawValue())
+	}
+	if set["user-agent"] != "ExampleBot/1.0" || set["signature"] == "" {
+		t.Fatalf("set %v (response %v)", set, resp)
+	}
+	md := resp.GetDynamicMetadata().GetFields()["crawl"].GetStructValue().GetFields()
+	if got := md["keyid"].GetStringValue(); got != testKeyID {
+		t.Errorf("keyid %q, want %q", got, testKeyID)
+	}
+
+	input := strings.TrimPrefix(set["signature-input"], "sig1=")
+	created, expires := params(t, input)
+	base, _ := sign.Base(
+		"example.com",
+		sign.Agent{URL: "https://bot.example.com"},
+		testKeyID,
+		created,
+		expires,
+	)
+	sig, err := base64.StdEncoding.DecodeString(
+		strings.Trim(strings.TrimPrefix(set["signature"], "sig1="), ":"),
+	)
+	if err != nil || !ed25519.Verify(testPublic(t), []byte(base), sig) {
+		t.Errorf("signature %q doesn't verify (%v)", set["signature"], err)
+	}
+}
+
+// params reads created and expires from a Signature-Input value.
+func params(t *testing.T, input string) (int64, int64) {
+	t.Helper()
+	var created, expires int64
+	for p := range strings.SplitSeq(input, ";") {
+		k, v, _ := strings.Cut(p, "=")
+		n, _ := strconv.ParseInt(v, 10, 64)
+		switch k {
+		case "created":
+			created = n
+		case "expires":
+			expires = n
+		}
+	}
+	if created == 0 || expires == 0 {
+		t.Fatalf("Signature-Input %q", input)
+	}
+	return created, expires
+}
+
+func testPublic(t *testing.T) ed25519.PublicKey {
+	t.Helper()
+	k, err := sign.NewLocalKey([]byte(testKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k.Public()
 }

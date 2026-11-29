@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"math"
 	"net/http"
 	"slices"
 	"testing"
@@ -56,6 +57,10 @@ func TestRetryAfterHolds(t *testing.T) {
 		{"zero", false, []string{":status", "429", "retry-after", "0"}, nil},
 		{"past date", false, []string{":status", "503", "retry-after", now.Add(-time.Hour).Format(http.TimeFormat)}, nil},
 		{"garbage", false, []string{":status", "503", "retry-after", "soon"}, nil},
+		// RFC 9110: digits only; a value too large to parse is the longest.
+		{"signed", false, []string{":status", "429", "retry-after", "+30"}, nil},
+		{"negative", false, []string{":status", "429", "retry-after", "-30"}, nil},
+		{"huge", false, []string{":status", "429", "retry-after", "99999999999999999999"}, []hold{{example, time.Duration(math.MaxInt64/int64(time.Second)) * time.Second}}},
 	} {
 		f := newFixture()
 		f.srv.now = func() time.Time { return now }

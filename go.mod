@@ -10,7 +10,7 @@ require (
 	golang.org/x/sync v0.25.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
-	tailscale.com v1.106.0
+	tailscale.com v1.106.1
 )
 
 require (

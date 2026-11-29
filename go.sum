@@ -294,5 +294,5 @@ gotest.tools/v3 v3.5.2 h1:7koQfIKdy+I8UTetycgUqXWSDwpgv193Ka+qRsmBY8Q=
 gotest.tools/v3 v3.5.2/go.mod h1:LtdLGcnqToBH83WByAAi/wiwSFCArdFIUV/xxN4pcjA=
 gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e h1:C8oki8tmVQV5lF7v9bLrdxu4q5Q1tpybmOtQNUmRiHQ=
 gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e/go.mod h1:AGCFHJ8yer01MsPbOE1JJtEOoLx79kr4ranU2wAm67k=
-tailscale.com v1.106.0 h1:I84MMIsyAufdibuP8hLYU0ZuZI6Zu5ujg6ANR54hDP0=
-tailscale.com v1.106.0/go.mod h1:eVHgu17wdbpt5GNukZWlvV1YKlBt3rn0lguCyab6+t8=
+tailscale.com v1.106.1 h1:MEOYydLTNoxRsrI3X7v6fdtFZO+ZZjBkZc23cYPjvhc=
+tailscale.com v1.106.1/go.mod h1:eVHgu17wdbpt5GNukZWlvV1YKlBt3rn0lguCyab6+t8=

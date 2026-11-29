@@ -62,11 +62,12 @@ func run(path string) error {
 	}
 	cfg.SigningKey.KeyID = keyid
 
-	agent := sign.Agent{
-		URL:        cfg.SignatureAgent,
-		Dictionary: cfg.SignatureAgentForm == config.FormDictionary,
-	}
-	signer := sign.NewSigner(m.Backend(backend), agent, keyid, time.Now)
+	signer := sign.NewSigner(
+		m.Backend(backend),
+		sign.Agent{URL: cfg.SignatureAgent},
+		keyid,
+		time.Now,
+	)
 	cache := robots.NewCache(
 		m.Fetcher(&robots.HTTPFetcher{
 			Socket:        cfg.EnvoySocket,

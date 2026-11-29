@@ -35,7 +35,6 @@ const (
 // the rule that disallows it; *robots.Cache implements it.
 type Robots interface {
 	Check(ctx context.Context, o robots.Origin, path string) (robots.Outcome, string)
-	Signals(o robots.Origin) robots.Signals
 }
 
 // Pacer spaces requests to an origin by its Crawl-delay, and holds them back
@@ -366,7 +365,6 @@ func (s *Server) robotsVerdict(
 
 	outcome, rule := s.robots.Check(ctx, o, path)
 	md["robots"] = outcome.String()
-	recordSignals(md, s.robots.Signals(o))
 
 	switch outcome {
 	case robots.Allowed:
@@ -377,26 +375,6 @@ func (s *Server) robotsVerdict(
 		return "robots"
 	default:
 		return "robots-unavailable"
-	}
-}
-
-// recordSignals puts the origin's content-usage lines in md, for the access
-// log: information for the caller, which crawl-signer doesn't act on.
-func recordSignals(md map[string]any, sig robots.Signals) {
-	for key, lines := range map[string][]string{
-		"content_signal": sig.ContentSignal,
-		"content_usage":  sig.ContentUsage,
-	} {
-		if len(lines) == 0 {
-			continue
-		}
-
-		list := make([]any, len(lines))
-		for i, l := range lines {
-			list[i] = l
-		}
-
-		md[key] = list
 	}
 }
 

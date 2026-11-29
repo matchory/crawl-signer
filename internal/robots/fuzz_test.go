@@ -15,7 +15,6 @@ func FuzzParse(f *testing.F) {
 	f.Add("User-agent: ExampleBot\nAllow: /a$\nDisallow: /*\n", "/a")
 	f.Add("\xEF\xBB\xBFuser-agent: examplebot/2\ndisallow: /\n", "/")
 	f.Add("User-agent: *\nAllow: /\n", "/%7E")
-	f.Add("User-agent: *\nContent-Signal: search=yes, ai-train=no\n", "/")
 
 	f.Fuzz(func(t *testing.T, body, path string) {
 		r := Parse([]byte(body), agent)
@@ -27,13 +26,6 @@ func FuzzParse(f *testing.F) {
 
 		if !allowed && pattern == "" {
 			t.Fatalf("%q is refused by no pattern", path)
-		}
-
-		// Signals go into Envoy's metadata, which takes valid UTF-8 only.
-		for _, v := range append(r.Signals.ContentSignal, r.Signals.ContentUsage...) {
-			if strings.IndexFunc(v, func(c rune) bool { return c < 0x20 || c > 0x7e }) >= 0 {
-				t.Fatalf("signal %q isn't printable ASCII", v)
-			}
 		}
 
 		if r.Size() < rulesOverhead {

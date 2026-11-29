@@ -77,8 +77,8 @@ origin for Docker's architecture, then starts, from `test/e2e/compose.yaml`:
 | `cloudflare` | Cloudflare's verifiers, built from crates.io in `test/e2e/cloudflare`: `wba-verify` checks a request's signature with the `web-bot-auth` crate, and `http-signature-directory` checks the key directory |
 | `client` | `curl`, in Envoy's network namespace, as a caller on the gateway host |
 
-It runs three times: with a private key file and the `string` Signature-Agent form, with a Transit key in OpenBao, a
-token from the environment and the `dictionary` form, and with a Transit key in Vault and the `string` form. Each run
+It runs three times: with a private key file, with a Transit key in OpenBao and a token from the environment, and
+with a Transit key in Vault. Each run
 checks that an allowed request arrives over TLS with a signature that both the test origin and Cloudflare's verifier
 accept, the configured identity and the caller's other headers, without those the route removes; that Cloudflare's
 validator accepts the key directory; that a caller can't replace the signature, the `User-Agent` or the scheme; that

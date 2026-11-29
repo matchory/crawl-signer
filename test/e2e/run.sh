@@ -144,13 +144,13 @@ certificates() {
   chmod 644 "${WORK}"/*.crt "${WORK}"/*.key
 }
 
-# signer_config SIGNING_KEY_JSON FORM [PUBLISHED_KEYS_JSON]: writes
+# signer_config SIGNING_KEY_JSON [PUBLISHED_KEYS_JSON]: writes
 # crawl-signer's configuration.
 signer_config() {
   local published=""
-  if [[ -n ${3:-} ]]; then
+  if [[ -n ${2:-} ]]; then
     published=",
-  \"published_keys\": $3"
+  \"published_keys\": $2"
   fi
   cat >"${WORK}/signer.json" <<EOF
 {
@@ -161,7 +161,6 @@ signer_config() {
   "user_agent": "Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)",
   "from": "bot@example.com",
   "signature_agent": "https://bot.example.com",
-  "signature_agent_form": "$2",
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 1048576,
   "signing_key": $1${published}
@@ -177,15 +176,15 @@ setup_file() {
   # The next key, published before it signs requests.
   mkdir -p "${WORK}/next"
   (cd "${root}" && go run ./test/e2e/origin -genkey "${WORK}/next")
-  signer_config '{"private_key": {"filename": "/e2e/signing.pem"}}' string \
+  signer_config '{"private_key": {"filename": "/e2e/signing.pem"}}' \
     '[{"private_key": {"filename": "/e2e/next/signing.pem"}}]'
   directory_keys=2
 }
 
-# transit SERVICE CLI FORM: a Transit key in OpenBao or Vault; crawl-signer
+# transit SERVICE CLI: a Transit key in OpenBao or Vault; crawl-signer
 # reads the token from its environment.
 transit() {
-  local service=$1 cli=$2 form=$3 keyid
+  local service=$1 cli=$2 keyid
   compose up --detach --wait "${service}" >/dev/null
   for _ in $(seq 50); do
     compose exec -T "${service}" "${cli}" status >/dev/null 2>&1 && break
@@ -197,18 +196,18 @@ transit() {
     jq -r '.data.keys["1"].public_key' >"${WORK}/public-key"
   keyid=$(cd "${root}" && go run ./test/e2e/origin -thumbprint "$(cat "${WORK}/public-key")")
   signer_config "{\"keyid\": \"${keyid}\", \"transit\": {\"address\": \"http://${service}:8200\",
-    \"key\": \"web-bot-auth\", \"version\": 1, \"token\": {\"environment_variable\": \"BAO_TOKEN\"}}}" "${form}"
+    \"key\": \"web-bot-auth\", \"version\": 1, \"token\": {\"environment_variable\": \"BAO_TOKEN\"}}}"
 }
 
-# setup_transit: OpenBao, and the dictionary form of later Web Bot Auth drafts.
+# setup_transit: a Transit key in OpenBao.
 setup_transit() {
-  transit openbao bao dictionary
+  transit openbao bao
   directory_keys=1
 }
 
-# setup_vault: Vault, and the form Cloudflare verifies.
+# setup_vault: a Transit key in Vault.
 setup_vault() {
-  transit vault vault string
+  transit vault vault
   directory_keys=1
 }
 
@@ -223,13 +222,13 @@ start() {
   exit 1
 }
 
-# run_checks FORM: the checks, for a signer that sends Signature-Agent in FORM.
+# run_checks: the checks, for one signing key.
 run_checks() {
   # Guards: C1, I1
   fetch http://origin.test/page -H 'Accept: text/html'
   check "an allowed request reaches the origin over https" is "${status}" 200
   check "its signature verifies with the public key" body_is '.signature == "valid"'
-  check "Signature-Agent has the ${1} form" body_is ".agent_form == \"${1}\""
+  check "Signature-Agent has the string form" body_is '.agent_form == "string"'
   check "it went over TLS" body_is '.tls == true'
   check "it carries the configured User-Agent" \
     body_is '.headers["User-Agent"] == ["Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)"]'
@@ -331,8 +330,6 @@ run_checks() {
     'select(.path == "/private" and .verdict == "robots" and .robots == "disallowed" and .robots_rule == "/private")'
   check "the access log records the caller's address" logged \
     'select(.path == "/private" and (.caller_address | test("^[0-9a-f.:\\[\\]]+:[0-9]+$")))'
-  check "the access log records the origin's content signals" logged \
-    'select(.authority == "origin.test" and (.content_signal | tostring | contains("search=yes, ai-train=no")))'
   check "metrics count verdicts" bash -c \
     'docker compose --file compose.yaml exec -T client curl -sS http://signer:9100/metrics |
       grep -q "^crawl_signer_requests_total{verdict=\"robots\"} [1-9]"'
@@ -345,12 +342,11 @@ run_checks() {
 
 build
 certificates
-for variant in file:string transit:dictionary vault:string; do
-  key=${variant%:*} form=${variant#*:}
-  echo "Envoy ${ENVOY_VERSION}, signing key: ${key}, Signature-Agent: ${form}"
+for key in file transit vault; do
+  echo "Envoy ${ENVOY_VERSION}, signing key: ${key}"
   "setup_${key}"
   start
-  run_checks "${form}"
+  run_checks
   compose down --volumes --timeout 1 >/dev/null 2>&1
 done
 

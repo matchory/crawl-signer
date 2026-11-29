@@ -55,10 +55,6 @@ func TestCanonicalAuthority(t *testing.T) {
 	}
 }
 
-const wantBase = `"@authority": example.com
-"signature-agent";key="sig1": "https://bot.example.com"
-"@signature-params": ("@authority" "signature-agent";key="sig1");created=1795425000;expires=1795425060;keyid="K";alg="ed25519";tag="web-bot-auth"`
-
 // The base for the structured-string form Cloudflare verifies: no key
 // parameter anywhere.
 const wantStringBase = `"@authority": example.com
@@ -81,26 +77,6 @@ func TestBaseString(t *testing.T) {
 	}
 	if h := (Agent{URL: "https://bot.example.com"}).Header(); h != `"https://bot.example.com"` {
 		t.Errorf("header %q", h)
-	}
-	if h := (Agent{URL: "https://bot.example.com", Dictionary: true}).Header(); h != `sig1="https://bot.example.com"` {
-		t.Errorf("dictionary header %q", h)
-	}
-}
-
-func TestBaseDictionary(t *testing.T) {
-	base, input := Base(
-		"example.com",
-		Agent{URL: "https://bot.example.com", Dictionary: true},
-		"K",
-		1795425000,
-		1795425060,
-	)
-	if base != wantBase {
-		t.Errorf("base:\n%s\nwant:\n%s", base, wantBase)
-	}
-	_, params, _ := strings.Cut(wantBase, `"@signature-params": `)
-	if input != "sig1="+params {
-		t.Errorf("input: got %q", input)
 	}
 }
 

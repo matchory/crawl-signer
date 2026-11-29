@@ -27,9 +27,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A container image, `ghcr.io/matchory/crawl-signer:<version>` for amd64
   and arm64, with the released binaries on distroless static and a build
   provenance attestation; `examples/compose.yaml` runs it with Envoy.
-- The dynamic metadata has `content_signal` and `content_usage`: the
-  `Content-Signal` and `Content-Usage` lines of the robots.txt group that
-  applies, as information. crawl-signer doesn't act on them.
 - `published_keys` lists more keys in the key directory, for a rotation: each
   signs the directory, as the directory draft asks, and none signs requests.
 - An origin's `Retry-After` on a `429` or `503` holds requests to it, at most
@@ -62,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `signature_agent_form`: `Signature-Agent` is always the structured
+  string Cloudflare verifies. A config file that sets the field stops
+  crawl-signer at startup; remove it.
 - `tailscale_whois`, and the `caller` and `caller_tags` metadata. Who sent a
   request is Envoy's to record from the connection: `examples/envoy.yaml`
   logs it as `caller_address`. A config file that still sets

@@ -165,6 +165,8 @@ static_resources:
                 name: dfp
                 dns_lookup_family: V4_PREFERRED
                 max_hosts: 50000
+                # Lookups in flight; the default is 1024.
+                dns_cache_circuit_breaker: { max_pending_requests: 16384 }
           - name: envoy.filters.http.router
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
@@ -195,10 +197,19 @@ static_resources:
           route_config: *routes
           http_filters: *filters
 
+  # Each ext_proc stream lasts until the origin answers, so streams to
+  # crawl-signer equal crawls in flight. Envoy's default circuit breakers
+  # allow 1024 requests per cluster; past them a crawl gets a 500. These
+  # match max_active_downstream_connections above.
   clusters:
   - name: crawl_signer
     type: STATIC
     connect_timeout: 1s
+    circuit_breakers: &breakers
+      thresholds:
+      - max_connections: 16384
+        max_pending_requests: 16384
+        max_requests: 16384
     typed_extension_protocol_options:
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
@@ -217,6 +228,7 @@ static_resources:
   - name: dfp_https
     connect_timeout: 5s
     lb_policy: CLUSTER_PROVIDED
+    circuit_breakers: *breakers
     cluster_type:
       name: envoy.clusters.dynamic_forward_proxy
       typed_config:
@@ -240,6 +252,7 @@ static_resources:
   - name: dfp_http
     connect_timeout: 5s
     lb_policy: CLUSTER_PROVIDED
+    circuit_breakers: *breakers
     cluster_type:
       name: envoy.clusters.dynamic_forward_proxy
       typed_config:

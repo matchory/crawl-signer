@@ -117,7 +117,8 @@ rule 32 bytes plus its pattern. 64 MiB holds tens of thousands of typical origin
 | --- | --- |
 | integer, seconds | `60` |
 
-The longest `Crawl-delay` crawl-signer applies. A robots.txt asking for more gets this; `0` means the default. A site
+The longest `Crawl-delay` crawl-signer applies, at most `86400`. A robots.txt asking for more gets this; `0` means the
+default. A site
 with `Crawl-delay: 86400` would otherwise allow one request a day.
 [robots.txt](../explanation/robots-txt.md#crawl-delay) explains the pacing.
 
@@ -127,7 +128,8 @@ with `Crawl-delay: 86400` would otherwise allow one request a day.
 | --- | --- |
 | integer, seconds | `3600` |
 
-The longest an origin's `Retry-After` on a `429` or `503` holds requests to it; `0` means the default. A site that
+The longest an origin's `Retry-After` on a `429` or `503` holds requests to it, at most `604800` (a week); `0` means
+the default. A site that
 asks for a day still gets requests after an hour, and can ask again.
 
 ## `scheme_header`

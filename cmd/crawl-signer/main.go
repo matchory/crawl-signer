@@ -127,11 +127,7 @@ func run(path string) error {
 	if cfg.MetricsListen != "" {
 		mux := http.NewServeMux()
 		mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-		metricsSrv = &http.Server{
-			Addr:              cfg.MetricsListen,
-			Handler:           mux,
-			ReadHeaderTimeout: 10 * time.Second,
-		}
+		metricsSrv = httpServer(cfg.MetricsListen, mux)
 		go func() { errc <- fmt.Errorf("metrics: %w", metricsSrv.ListenAndServe()) }()
 	}
 	slog.Info("crawl-signer started", "version", version, "listen", cfg.Listen, "keyid", keyid)
@@ -180,11 +176,21 @@ func directoryServer(
 		return nil, err
 	}
 
+	return httpServer(cfg.DirectoryListen, d), nil
+}
+
+// httpServer serves the metrics or the key directory: small answers to GET,
+// so every phase of a connection has a short limit and an idle one is
+// closed.
+func httpServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{
-		Addr:              cfg.DirectoryListen,
-		Handler:           d,
+		Addr:              addr,
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
-	}, nil
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
 }
 
 // directoryKeys returns the signing key and the published keys, opened, in
@@ -258,7 +264,7 @@ func signingBackend(
 			)
 		}
 
-		return tr, pub, k.KeyID, nil
+		return sign.Verified(tr, pub), pub, k.KeyID, nil
 	}
 
 	b, err := k.PrivateKey.Read()

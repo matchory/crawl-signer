@@ -18,6 +18,11 @@ is a configuration that meets every requirement; the end-to-end test runs it unc
 
 The filter must come before the dynamic forward proxy and the router, and the gRPC cluster must use HTTP/2.
 
+Each stream to crawl-signer lasts until the origin's response headers arrive, so streams equal crawls in flight. Raise
+the circuit breakers of the crawl-signer cluster and of both forward proxy clusters above Envoy's default of 1,024
+requests, and the DNS cache's `dns_cache_circuit_breaker`, as `examples/envoy.yaml` does; past them a crawl gets a
+`500`.
+
 ## Request headers crawl-signer reads
 
 | Header | Meaning |

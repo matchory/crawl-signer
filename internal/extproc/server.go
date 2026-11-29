@@ -235,9 +235,8 @@ func (s *Server) requestHeaders(
 	md["verdict"] = "ok"
 	s.count("ok")
 
-	// The route cache stays: crawl-signer sets no header Envoy routes by,
-	// and removes headers, such as the scheme header, that a route chosen
-	// again might match.
+	// The route cache stays: crawl-signer changes no header Envoy routes by,
+	// and the route Envoy chose by the scheme header is the one it checked.
 	return &extprocv3.ProcessingResponse{
 		Response: &extprocv3.ProcessingResponse_RequestHeaders{
 			RequestHeaders: &extprocv3.HeadersResponse{

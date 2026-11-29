@@ -14,7 +14,9 @@ import (
 // CanonicalAuthority lowercases the authority, converts the host to its
 // A-label form (a bracketed IPv6 literal to its RFC 5952 form), drops trailing dots and the scheme's default port, so one site
 // maps to one signature regardless of spelling. It returns "" if there is no
-// host or it is not valid IDNA; callers must refuse the request.
+// host, or it is not valid IDNA, or it doesn't fit DNS (an empty label, a
+// label over 63 bytes, more than 253 in all); callers must refuse the
+// request.
 func CanonicalAuthority(scheme, authority string) string {
 	host, port := authority, ""
 	if i := strings.LastIndex(authority, ":"); i >= 0 && !strings.HasSuffix(authority, "]") {
@@ -29,13 +31,10 @@ func CanonicalAuthority(scheme, authority string) string {
 	} else {
 		host = strings.TrimRight(strings.ToLower(host), ".")
 		a, err := idna.Lookup.ToASCII(host)
-		if err != nil {
+		if err != nil || !resolvable(a) {
 			return ""
 		}
 		host = a
-	}
-	if host == "" {
-		return ""
 	}
 	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		port = ""
@@ -44,6 +43,22 @@ func CanonicalAuthority(scheme, authority string) string {
 		return host + ":" + port
 	}
 	return host
+}
+
+// resolvable reports whether a, an A-label name, fits DNS: no empty label,
+// none over 63 bytes, 253 in all. idna.Lookup checks none of it, and
+// converting such a name again gives another or none, so it would not have
+// one cache entry. ToASCII also empties "xn--": "a.xn--" becomes "a.".
+func resolvable(a string) bool {
+	if len(a) > 253 {
+		return false
+	}
+	for l := range strings.SplitSeq(a, ".") {
+		if l == "" || len(l) > 63 {
+			return false
+		}
+	}
+	return true
 }
 
 // SignatureAuthority is the RFC 9421 @authority for the :authority Envoy

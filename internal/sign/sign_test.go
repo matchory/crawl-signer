@@ -37,6 +37,16 @@ func TestCanonicalAuthority(t *testing.T) {
 		// No host: nothing to sign for or cache under.
 		{"https", ":8443", ""},
 		{"https", ".:8443", ""},
+		// Names DNS can't hold: an empty label, also one ToASCII makes of
+		// "xn--", a label over 63 bytes, a name over 253.
+		{"https", "a..b", ""},
+		{"https", "0.Xn--", ""},
+		{"https", "a.xn--.example.com", ""},
+		{"https", strings.Repeat("a", 64) + ".com", ""},
+		{"https", strings.Repeat("a", 63) + ".com", strings.Repeat("a", 63) + ".com"},
+		{"https", strings.Repeat("a.", 125) + "com", strings.Repeat("a.", 125) + "com"},
+		{"https", strings.Repeat("a.", 125) + "comx", ""},
+		{"https", strings.Repeat("a.", 127) + "com", ""},
 		{"https", "", ""},
 	} {
 		if got := CanonicalAuthority(c.scheme, c.in); got != c.want {

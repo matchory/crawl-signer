@@ -103,7 +103,16 @@ type entry struct {
 	elem     *list.Element
 }
 
-// Cache holds each origin's rules in an LRU bounded by Rules.Size.
+// entryOverhead approximates an entry's bytes beyond its key and rules: the
+// entry, its list element and its map slot.
+const entryOverhead = 200
+
+// entrySize is what an entry counts toward the cache bound.
+func entrySize(key string, r Rules) int64 {
+	return int64(entryOverhead + len(key) + r.Size())
+}
+
+// Cache holds each origin's rules in an LRU bounded by entrySize.
 type Cache struct {
 	f        Fetcher
 	agent    string
@@ -137,7 +146,7 @@ func NewCache(f Fetcher, agent string, maxBytes int64, now func() time.Time) *Ca
 // Check decides whether robots.txt allows path on o. For Disallowed it also
 // returns the pattern of the rule that disallows path.
 func (c *Cache) Check(ctx context.Context, o Origin, path string) (Outcome, string) {
-	if path == "/robots.txt" {
+	if path == robotsPath {
 		return Allowed, ""
 	}
 	o, ok := canonical(o)
@@ -217,7 +226,8 @@ func canonical(o Origin) (Origin, bool) {
 // key is a canonical origin's cache key.
 func (o Origin) key() string { return o.Scheme + "://" + o.Authority }
 
-// Stats returns the number of cached origins and their rules' size in bytes.
+// Stats returns the number of cached origins and the bytes they count toward
+// the bound.
 func (c *Cache) Stats() (int, int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -261,7 +271,7 @@ func (c *Cache) store(key string, r Result, err error) entry {
 		c.entries[key] = e
 	} else {
 		c.lru.MoveToFront(e.elem)
-		c.bytes -= int64(e.rules.Size())
+		c.bytes -= entrySize(e.key, e.rules)
 	}
 	switch {
 	case err == nil && r.Status >= 200 && r.Status < 300:
@@ -281,11 +291,11 @@ func (c *Cache) store(key string, r Result, err error) entry {
 		e.expires = now.Add(TTL(r, e.failures))
 		e.failures++
 	}
-	c.bytes += int64(e.rules.Size())
+	c.bytes += entrySize(e.key, e.rules)
 	for c.bytes > c.maxBytes && c.lru.Back() != e.elem {
 		old, _ := c.lru.Remove(c.lru.Back()).(*entry)
 		delete(c.entries, old.key)
-		c.bytes -= int64(old.rules.Size())
+		c.bytes -= entrySize(old.key, old.rules)
 	}
 	return *e
 }

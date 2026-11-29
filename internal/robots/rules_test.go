@@ -1,6 +1,9 @@
 package robots
 
 import (
+	"fmt"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -135,3 +138,94 @@ func TestRulesSize(t *testing.T) {
 }
 
 const agent = "ExampleBot"
+
+// Guards: C1
+// RFC 9309 2.2.2: paths and patterns are compared after percent-encoding
+// normalisation, and a request path as the origin resolves it.
+func TestNormalizedMatching(t *testing.T) {
+	r := Parse([]byte("User-agent: *\n"+
+		"Disallow: /private\nDisallow: /%7Euser\nDisallow: /%c3%a4\n"+
+		"Disallow: /caf\u00e9%20menu\nDisallow: /a%2fb\nDisallow: /dir/\nDisallow: /q?id=%41\n"), agent)
+	for path, want := range map[string]bool{
+		"/%70rivate":          false,
+		"/pub/../private":     false,
+		"/pub/%2E%2E/private": false,
+		"/./private":          false,
+		"//private":           false,
+		"/~user/a":            false,
+		"/%7euser":            false,
+		"/%C3%A4":             false,
+		"/%c3%a4x":            false,
+		"/\u00e4":             false,
+		"/caf%C3%A9%20menu":   false,
+		"/a%2Fb":              false,
+		"/a/b":                true,
+		"/dir/./":             false,
+		"/dir/.":              false,
+		"/dir":                true,
+		"/q?id=A":             false,
+		"/public":             true,
+		"/":                   true,
+	} {
+		if got, _ := r.Allowed(path); got != want {
+			t.Errorf("%q: allowed %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestNormalizePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"":              "/",
+		"/a/b/../c":     "/a/c",
+		"/a/./b/":       "/a/b/",
+		"/..":           "/",
+		"/a//b///c":     "/a/b/c",
+		"/%41%2f%7e%ff": "/A%2F~%FF",
+		"/x?a=%7e&b=//": "/x?a=~&b=//",
+	} {
+		if got := normalizePath(in); got != want {
+			t.Errorf("normalizePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A group past maxRules disallows every path; repeated rules count once.
+func TestRulesCap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("User-agent: *\n")
+	for range maxRules + 1 {
+		b.WriteString("Disallow: /*a*\n")
+	}
+	r := Parse([]byte(b.String()), agent)
+	if ok, _ := r.Allowed("/b"); !ok || len(r.rules) != 1 {
+		t.Errorf("repeated rules: allowed %v, %d rules", ok, len(r.rules))
+	}
+
+	b.Reset()
+	b.WriteString("User-agent: *\n")
+	for i := range maxRules + 1 {
+		fmt.Fprintf(&b, "Disallow: /x%d\n", i)
+	}
+	r = Parse([]byte(b.String()), agent)
+	if ok, _ := r.Allowed("/anything"); ok {
+		t.Error("a group over the cap allows a path")
+	}
+}
+
+// A kept pattern doesn't hold on to the robots.txt it came from.
+func TestRulesDontPinBody(t *testing.T) {
+	body := []byte("User-agent: *\nDisallow: /a\n#" + strings.Repeat("x", 400<<10) + "\n")
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	kept := make([]Rules, 50)
+	for i := range kept {
+		kept[i] = Parse(body, agent)
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	if grown := int64(after.HeapAlloc) - int64(before.HeapAlloc); grown > 5<<20 {
+		t.Errorf("50 parsed copies hold %d MiB", grown>>20)
+	}
+	runtime.KeepAlive(kept)
+}

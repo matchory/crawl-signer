@@ -16,7 +16,8 @@ Google's parser, and keeps the rules of one group:
 - otherwise the `*` group.
 
 Of the rules in that group, the longest matching pattern decides, and `Allow` wins a tie, as RFC 9309 specifies.
-Patterns support `*` and `$`. Like Google's parser, crawl-signer accepts common misspellings such as `Disalow`, and
+Patterns support `*` and `$`. Paths and patterns are compared after percent-encoding normalisation, and the request
+path as the origin resolves it, so `/%70rivate` and `/pub/../private` meet `Disallow: /private`. Like Google's parser, crawl-signer accepts common misspellings such as `Disalow`, and
 reads the first 500 KiB of a file, dropping the line that limit cuts.
 
 `/robots.txt` itself is always allowed, so a crawler can read the file.
@@ -35,8 +36,9 @@ The last row would make a short outage of an origin's robots.txt stop all crawli
 keeps applying while fetches fail, for up to 30 days. A failed fetch is retried after 5 minutes, then 10, 20, 40, and
 every hour after that, rather than on every request.
 
-A redirect is followed up to five times, to any host, as RFC 9309 allows; the rules then apply to the original
-origin.
+A redirect is followed up to five times, to any host, as RFC 9309 allows, but only to a `/robots.txt` without a
+query; the rules then apply to the original origin. A fetch skips robots.txt and pacing, so a redirect anywhere else
+would let a site send your bot, signed, to a page of its choosing. Such a redirect counts as unreachable.
 
 ## How long a copy is used
 

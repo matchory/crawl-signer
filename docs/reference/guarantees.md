@@ -22,6 +22,11 @@ crawl-signer applies the group of the origin's robots.txt that names the configu
 none does, as RFC 9309 and Google's parser select them. robots.txt is fetched for the scheme and authority of each
 request, so `http://` and `https://`, and each host and port, have their own.
 
+A path and the patterns are compared after RFC 9309's percent-encoding normalisation: an encoded unreserved character
+is decoded, other escapes get uppercase hex, and a byte outside ASCII is encoded. The request path is also resolved as
+an origin would: dot segments are removed and repeated slashes merged. So `/%70rivate`, `/pub/../private` and
+`//private` all meet `Disallow: /private`. A group with more than 10,000 distinct rules disallows every path.
+
 - A 2xx answer's rules apply for its `Cache-Control: max-age`, held between 1 and 24 hours, or 24 hours without one.
 - A 4xx answer other than 429 means there are no rules, for 24 hours.
 - A 429, 5xx, a timeout or an unreachable origin is a failure. The last 2xx copy applies while it is at most 30 days
@@ -80,7 +85,8 @@ Relies on: E1, E2.
 
 crawl-signer skips robots.txt only for a request whose listener metadata has `crawl.internal = true`: its own
 robots.txt fetches, which would otherwise wait on themselves. No header or attribute a caller sends can set it, and a
-request without the attribute is checked.
+request without the attribute is checked. A fetch follows a redirect only to another `/robots.txt`, without a query,
+so no origin can turn the exemption into a fetch of a page it chooses.
 
 ## Integrity
 

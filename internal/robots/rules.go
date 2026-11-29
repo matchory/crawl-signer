@@ -30,11 +30,18 @@ type rule struct {
 // delayLimit bounds a parsed Crawl-delay so that converting it can't overflow.
 const delayLimit = 24 * time.Hour
 
+// maxRules bounds the distinct rules of a group. Matching costs up to the
+// rule count times the path length, so a group with more disallows every
+// path rather than letting a robots.txt make each request expensive.
+const maxRules = 10000
+
 // Rules is the compiled rule list of the group that applies to one agent,
 // ordered so the first match is the decision: longest pattern first, allow
 // before disallow on equal length.
 type Rules struct {
 	rules []rule
+	// tooMany marks a group over maxRules: every path is disallowed.
+	tooMany bool
 	// Delay is the group's Crawl-delay, zero without one. RFC 9309 doesn't
 	// define it; it is read as seconds between requests, as Bing and Yandex do.
 	Delay time.Duration
@@ -49,6 +56,10 @@ func Parse(body []byte, agent string) Rules {
 	if h.everSpecific {
 		rs, delay = h.specific, h.specificDelay
 	}
+	rs = distinct(rs)
+	if len(rs) > maxRules {
+		return Rules{tooMany: true, Delay: delay}
+	}
 	sort.SliceStable(rs, func(i, j int) bool {
 		if len(rs[i].pattern) != len(rs[j].pattern) {
 			return len(rs[i].pattern) > len(rs[j].pattern)
@@ -58,14 +69,38 @@ func Parse(body []byte, agent string) Rules {
 	return Rules{rules: rs, Delay: delay}
 }
 
+// distinct drops repeated rules, keeping the first of each.
+func distinct(rs []rule) []rule {
+	seen := make(map[rule]struct{}, len(rs))
+	out := rs[:0]
+	for _, r := range rs {
+		if _, ok := seen[r]; !ok {
+			seen[r] = struct{}{}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // Allowed reports whether path (with query) may be fetched, and the pattern
 // of the rule that decided, "" when none matched.
 func (r Rules) Allowed(path string) (bool, string) {
-	if path == "" {
-		path = "/"
+	if r.tooMany {
+		return false, ""
 	}
+	path = normalizePath(path)
+	var pos []int
 	for _, rl := range r.rules {
-		if matches(path, rl.pattern) {
+		if !strings.ContainsAny(rl.pattern, "*$") {
+			if strings.HasPrefix(path, rl.pattern) {
+				return rl.allow, rl.pattern
+			}
+			continue
+		}
+		if pos == nil {
+			pos = make([]int, len(path)+1)
+		}
+		if matches(path, rl.pattern, pos) {
 			return rl.allow, rl.pattern
 		}
 	}
@@ -81,11 +116,35 @@ func (r Rules) Size() int {
 	return n
 }
 
-func matches(path, pattern string) bool {
-	if !strings.ContainsAny(pattern, "*$") {
-		return strings.HasPrefix(path, pattern)
+// matches is grobotstxt.Matches (Google's algorithm: * matches any run, $ at
+// the end anchors it), but with pos, of length len(path)+1, passed in so one
+// request allocates it once, not once per rule.
+func matches(path, pattern string, pos []int) bool {
+	pos[0] = 0
+	n := 1
+	for i := range len(pattern) {
+		switch {
+		case pattern[i] == '$' && i+1 == len(pattern):
+			return pos[n-1] == len(path)
+		case pattern[i] == '*':
+			n = len(path) - pos[0] + 1
+			for j := 1; j < n; j++ {
+				pos[j] = pos[j-1] + 1
+			}
+		default:
+			m := 0
+			for j := range n {
+				if pos[j] < len(path) && path[pos[j]] == pattern[i] {
+					pos[m] = pos[j] + 1
+					m++
+				}
+			}
+			if n = m; n == 0 {
+				return false
+			}
+		}
 	}
-	return grobotstxt.Matches(path, pattern)
+	return true
 }
 
 // collector mirrors grobotstxt.RobotsMatcher's group tracking, keeping the
@@ -160,7 +219,9 @@ func (c *collector) add(pattern string, allow bool) {
 	if pattern == "" {
 		return
 	}
-	r := rule{pattern: pattern, allow: allow}
+	// Clone: grobotstxt hands out substrings of the whole body, which a
+	// kept pattern would hold in memory long after the cache counted it.
+	r := rule{pattern: strings.Clone(normalizePattern(repairEscapes(pattern))), allow: allow}
 	if c.inSpecific {
 		c.specific = append(c.specific, r)
 	} else {

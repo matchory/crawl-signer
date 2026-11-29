@@ -290,6 +290,10 @@ run_checks() {
   # Guards: C1
   fetch http://origin.test/private
   check "a path robots.txt disallows is refused" refused 403 robots
+  fetch http://origin.test/%70rivate
+  check "an encoded spelling of it is refused" refused 403 robots
+  fetch --path-as-is http://origin.test/pub/../private
+  check "a dot-segment spelling of it is refused" refused 403 robots
   fetch http://norobots.test/private
   check "a 404 robots.txt allows everything" is "${status}" 200
   fetch http://broken.test/page

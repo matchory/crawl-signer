@@ -109,7 +109,7 @@ func TestPaceRobotsTxtFirst(t *testing.T) {
 // An origin dropped from the robots.txt cache keeps its pacing.
 func TestPaceSurvivesEviction(t *testing.T) {
 	const robots = "User-agent: *\nCrawl-delay: 10\n"
-	size := int64(Parse([]byte(robots), agent).Size())
+	size := entrySize("https://example.com", Parse([]byte(robots), agent))
 	c, p, _ := newPaced(t, map[string]string{
 		"example.com": robots, "b.example": robots, "c.example": robots,
 	}, 2*size)

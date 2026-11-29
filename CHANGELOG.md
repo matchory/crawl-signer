@@ -70,6 +70,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- robots.txt rules match as RFC 9309 asks: paths and patterns are compared
+  after percent-encoding normalisation, and the request path with dot
+  segments resolved and repeated slashes merged. `/%70rivate`,
+  `/pub/../private` and `//private` passed `Disallow: /private` before.
+- A pattern with a lowercase escape or a non-ASCII character, such as
+  `Disallow: /%c3%a4`, matched nothing, through a bug in grobotstxt v1.0.3
+  that crawl-signer now repairs.
+- A robots.txt redirect is followed only to another `/robots.txt`. Before,
+  any site could redirect the fetch, which skips robots.txt and pacing, to
+  any page on any host.
+- The robots.txt cache held each origin's whole file, up to 500 KiB, while
+  counting only its rules, so `robots_cache_bytes` didn't bound memory. Each
+  entry now also counts its name and overhead.
+- A group with more than 10,000 distinct rules disallows every path, and
+  repeated rules count once, so a hostile robots.txt can't make each
+  request cost seconds of CPU.
 - A hostname DNS can't hold is refused as `target`: one with an empty label
   (`a..b`, or `a.xn--`, which IDNA empties), a label over 63 bytes or more
   than 253 bytes in all. Before, such a name had no stable cache key.

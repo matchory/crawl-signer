@@ -421,3 +421,47 @@ func TestStaleWhileRefetching(t *testing.T) {
 		t.Fatalf("after the refetch: %v, want the new rules' Disallowed", got)
 	}
 }
+
+// Fetches in flight are bounded; a request whose fetch waits for a slot is
+// decided as if the fetch were slow, and the origin isn't marked as failing.
+func TestFetchSlots(t *testing.T) {
+	old := waitTimeout
+	waitTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { waitTimeout = old })
+
+	release := make(chan struct{})
+	var running, most atomic.Int32
+	f := newFake(func(Origin) (Result, error) {
+		if n := running.Add(1); n > most.Load() {
+			most.Store(n) // racy, but enough to see a second fetch run
+		}
+		<-release
+		running.Add(-1)
+		return Result{Status: 200}, nil
+	})
+	c := NewCache(f, agent, 1<<20, newClock().now)
+	c.slots = make(chan struct{}, 1)
+	ctx := context.Background()
+	a, b := Origin{
+		Scheme:    "https",
+		Authority: "a.example",
+	}, Origin{
+		Scheme:    "https",
+		Authority: "b.example",
+	}
+	if got, _ := c.Check(ctx, a, "/"); got != Unavailable {
+		t.Fatalf("a: %v, want Unavailable while its fetch runs", got)
+	}
+	if got, _ := c.Check(ctx, b, "/"); got != Unavailable {
+		t.Fatalf("b: %v, want Unavailable while it waits for a slot", got)
+	}
+	close(release)
+	settle(c, a)
+	settle(c, b)
+	if most.Load() != 1 {
+		t.Errorf("%d fetches ran at once, want 1", most.Load())
+	}
+	if got, _ := c.Check(ctx, b, "/"); got != Allowed {
+		t.Errorf("b after its fetch: %v, want Allowed", got)
+	}
+}

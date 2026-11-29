@@ -43,7 +43,7 @@ static_resources:
           skip_xff_append: true
           generate_request_id: false
           server_header_transformation: PASS_THROUGH
-          access_log:
+          access_log: &access_log
           - name: envoy.access_loggers.stdout
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
@@ -194,6 +194,9 @@ static_resources:
           skip_xff_append: true
           generate_request_id: false
           server_header_transformation: PASS_THROUGH
+          # crawl-signer's robots.txt fetches, redirects included, leave a
+          # record too.
+          access_log: *access_log
           route_config: *routes
           http_filters: *filters
 

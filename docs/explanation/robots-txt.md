@@ -49,7 +49,9 @@ asks crawlers not to use a copy for longer than 24 hours.
 When a copy expires, the next request starts a fetch and is still decided by that copy, if it came from a 2xx answer
 at most 30 days ago; the fetched copy applies from the request after. Only a request whose origin has no such copy
 waits for the fetch, at most 10 seconds, then is refused while the fetch carries on, for up to 30 seconds, and fills
-the cache for the next request. Concurrent requests for the same origin share one fetch.
+the cache for the next request. Concurrent requests for the same origin share one fetch, and at most 256 fetches run
+at once; a fetch that waits for one is crawl-signer's congestion, not the origin's failure, so it doesn't count as
+one.
 
 ## Crawl-delay
 

@@ -60,8 +60,9 @@ type Server struct {
 	signer Signer
 	now    func() time.Time
 
-	// Count, if set, is called once per request with its verdict.
-	Count func(verdict string)
+	// Count, if set, is called once per request with its verdict and how
+	// long crawl-signer took to reach it.
+	Count func(verdict string, took time.Duration)
 }
 
 // Options is what the Server needs from the configuration.
@@ -191,13 +192,29 @@ func parseHeaders(h *extprocv3.HttpHeaders, schemeHeader string) incoming {
 	return r
 }
 
+// requestHeaders decides on a request and reports the verdict and how long
+// the decision took.
 func (s *Server) requestHeaders(
 	ctx context.Context,
 	req *extprocv3.ProcessingRequest,
 	h *extprocv3.HttpHeaders,
 ) (*extprocv3.ProcessingResponse, *robots.Origin) {
+	start := time.Now()
 	md := map[string]any{"keyid": s.opts.KeyID}
+	resp, origin := s.decide(ctx, req, h, md)
+	if s.Count != nil {
+		verdict, _ := md["verdict"].(string)
+		s.Count(verdict, time.Since(start))
+	}
+	return resp, origin
+}
 
+func (s *Server) decide(
+	ctx context.Context,
+	req *extprocv3.ProcessingRequest,
+	h *extprocv3.HttpHeaders,
+	md map[string]any,
+) (*extprocv3.ProcessingResponse, *robots.Origin) {
 	internal := onInternalListener(req.GetAttributes())
 
 	r := parseHeaders(h, s.opts.SchemeHeader)
@@ -245,7 +262,6 @@ func (s *Server) requestHeaders(
 	}
 
 	md["verdict"] = "ok"
-	s.count("ok")
 
 	// The route cache stays: crawl-signer changes no header Envoy routes by,
 	// and the route Envoy chose by the scheme header is the one it checked.
@@ -442,7 +458,6 @@ func (s *Server) refuse(
 	extra ...*corev3.HeaderValueOption,
 ) *extprocv3.ProcessingResponse {
 	md["verdict"] = reason
-	s.count(reason)
 	return &extprocv3.ProcessingResponse{
 		Response: &extprocv3.ProcessingResponse_ImmediateResponse{
 			ImmediateResponse: &extprocv3.ImmediateResponse{
@@ -458,12 +473,6 @@ func (s *Server) refuse(
 			},
 		},
 		DynamicMetadata: metadata(md),
-	}
-}
-
-func (s *Server) count(verdict string) {
-	if s.Count != nil {
-		s.Count(verdict)
 	}
 }
 

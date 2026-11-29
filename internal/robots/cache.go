@@ -61,6 +61,7 @@ const (
 	// maxStale is how long a good copy keeps applying while refetches fail.
 	maxStale     = 30 * 24 * time.Hour
 	fetchTimeout = 30 * time.Second
+	maxFetches   = 256
 )
 
 // waitTimeout bounds how long Check waits for a fetch; a variable so tests can lower it.
@@ -121,6 +122,9 @@ type Cache struct {
 	maxBytes int64
 	now      func() time.Time
 	group    singleflight.Group
+	// slots bounds the fetches in flight: each holds a goroutine, an Envoy
+	// connection and an internal ext_proc stream for up to fetchTimeout.
+	slots chan struct{}
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -141,6 +145,7 @@ func NewCache(f Fetcher, agent string, maxBytes int64, now func() time.Time) *Ca
 		maxBytes: maxBytes,
 		now:      now,
 		entries:  map[string]*entry{},
+		slots:    make(chan struct{}, maxFetches),
 		lru:      list.New(),
 	}
 }
@@ -169,16 +174,7 @@ func (c *Cache) Check(ctx context.Context, o Origin, path string) (Outcome, stri
 	// Not ctx: the fetch outlives the request that started it, and fills
 	// the cache for the next one.
 	//nolint:contextcheck // see above
-	ch := c.group.DoChan(key, func() (any, error) {
-		// A flight that finished just before this one started has already refreshed the entry.
-		if e, ok := c.lookup(key); ok && c.now().Before(e.expires) {
-			return e, nil
-		}
-		fctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
-		defer cancel()
-		r, err := c.f.Fetch(fctx, o)
-		return c.store(key, r, err), nil
-	})
+	ch := c.group.DoChan(key, func() (any, error) { return c.refresh(o, key), nil })
 	// A good copy within maxStale decides at once while the fetch refreshes
 	// it, so an expiry or a failing origin doesn't make requests wait.
 	if ok && e.good && c.now().Sub(e.goodAt) <= maxStale {
@@ -239,6 +235,28 @@ func (c *Cache) Stats() (int, int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.entries), c.bytes
+}
+
+// refresh fetches o's robots.txt into the cache and returns its entry.
+func (c *Cache) refresh(o Origin, key string) entry {
+	// A flight that finished just before this one started has already
+	// refreshed the entry.
+	if e, ok := c.lookup(key); ok && c.now().Before(e.expires) {
+		return e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+	defer cancel()
+	// Waiting for a slot is crawl-signer's own congestion, not the origin's
+	// failure, so it stores nothing and the next request tries again.
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-ctx.Done():
+		e, _ := c.lookup(key)
+		return e
+	}
+	r, err := c.f.Fetch(ctx, o)
+	return c.store(key, r, err)
 }
 
 func (c *Cache) decide(e entry, path string) (Outcome, string) {

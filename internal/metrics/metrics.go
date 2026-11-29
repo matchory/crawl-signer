@@ -19,9 +19,18 @@ type Metrics struct {
 	requests    *prometheus.CounterVec
 	hits        prometheus.Counter
 	misses      prometheus.Counter
+	decisions   prometheus.Histogram
 	fetches     *prometheus.CounterVec
+	fetchSecs   prometheus.Histogram
 	signs       *prometheus.CounterVec
 	signSeconds prometheus.Histogram
+}
+
+// Verdicts are the values of requests_total's verdict label, each present
+// from the start so an alert's rate() sees the first one.
+var Verdicts = []string{
+	"ok", "method", "body", "port", "target", "scheme",
+	"robots", "robots-unavailable", "crawl-delay", "retry-after", "signing",
 }
 
 // New registers crawl-signer's metrics with reg.
@@ -42,6 +51,18 @@ func New(reg prometheus.Registerer) *Metrics {
 		fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "crawl_signer_robots_fetch_total", Help: "robots.txt fetches by outcome.",
 		}, []string{"outcome"}),
+		fetchSecs: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "crawl_signer_robots_fetch_seconds",
+			Help:    "robots.txt fetch duration, redirects included.",
+			Buckets: []float64{.05, .1, .25, .5, 1, 2.5, 5, 10, 30},
+		}),
+		decisions: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "crawl_signer_decision_seconds",
+			Help: "Time from a request's headers to crawl-signer's answer.",
+			// A cached decision takes microseconds; a robots.txt fetch or a
+			// signing call up to seconds.
+			Buckets: []float64{.0001, .0005, .001, .005, .01, .05, .1, .5, 1, 2.5, 5, 10},
+		}),
 		signs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "crawl_signer_sign_total", Help: "Signing key calls by result.",
 		}, []string{"result"}),
@@ -49,15 +70,35 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "crawl_signer_sign_seconds", Help: "Signing key call duration.",
 		}),
 	}
-	reg.MustRegister(m.requests, m.hits, m.misses, m.fetches, m.signs, m.signSeconds)
+	reg.MustRegister(
+		m.requests, m.decisions, m.hits, m.misses, m.fetches, m.fetchSecs, m.signs, m.signSeconds,
+	)
 	// Present from the start, so an alert's rate() sees the first error.
 	m.signs.WithLabelValues("ok")
 	m.signs.WithLabelValues("error")
+	for _, v := range Verdicts {
+		m.requests.WithLabelValues(v)
+	}
 	return m
 }
 
-// Verdict counts one request; it fits extproc.Server.Count.
-func (m *Metrics) Verdict(v string) { m.requests.WithLabelValues(v).Inc() }
+// BuildInfo registers crawl_signer_build_info, 1 with the version as label.
+func (m *Metrics) BuildInfo(version string) {
+	g := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name:        "crawl_signer_build_info",
+		Help:        "Always 1; the version label names the running build.",
+		ConstLabels: prometheus.Labels{"version": version},
+	})
+	g.Set(1)
+	m.reg.MustRegister(g)
+}
+
+// Verdict counts one request and how long its decision took; it fits
+// extproc.Server.Count.
+func (m *Metrics) Verdict(v string, took time.Duration) {
+	m.requests.WithLabelValues(v).Inc()
+	m.decisions.Observe(took.Seconds())
+}
 
 // Cache registers c's size gauges and counts its hits and misses.
 func (m *Metrics) Cache(c *robots.Cache) {
@@ -87,7 +128,9 @@ type fetcher struct {
 func (m *Metrics) Fetcher(f robots.Fetcher) robots.Fetcher { return fetcher{m, f} }
 
 func (w fetcher) Fetch(ctx context.Context, o robots.Origin) (robots.Result, error) {
+	start := time.Now()
 	r, err := w.f.Fetch(ctx, o)
+	w.m.fetchSecs.Observe(time.Since(start).Seconds())
 	outcome := "error"
 	if err == nil {
 		outcome = strconv.Itoa(r.Status/100) + "xx"

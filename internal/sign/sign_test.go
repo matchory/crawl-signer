@@ -495,3 +495,45 @@ func TestVerifiedRefusesAnotherKey(t *testing.T) {
 		t.Error("a signature by another key passed")
 	}
 }
+
+// A token renewed where it is read from is picked up after a 403, without a
+// restart.
+func TestTransitRereadsToken(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(nil)
+	var seen []string
+	sock := unixServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("X-Vault-Token"))
+		if r.Header.Get("X-Vault-Token") != "new" {
+			http.Error(w, "permission denied", http.StatusForbidden)
+			return
+		}
+		var body struct {
+			Input string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		msg, _ := base64.StdEncoding.DecodeString(body.Input)
+		fmt.Fprintf(w, `{"data":{"signature":"vault:v1:%s"}}`,
+			base64.StdEncoding.EncodeToString(ed25519.Sign(priv, msg)))
+	}))
+	tr, err := NewTransit("unix://"+sock, "transit", "k", 1, "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.TokenSource = func() (string, error) { return "new\n", nil }
+	sig, err := tr.Sign(context.Background(), []byte("m"))
+	if err != nil || !ed25519.Verify(priv.Public().(ed25519.PublicKey), []byte("m"), sig) {
+		t.Fatalf("Sign = %v", err)
+	}
+	if len(seen) != 2 || seen[0] != "old" || seen[1] != "new" {
+		t.Errorf("tokens sent: %q", seen)
+	}
+
+	// An unchanged token isn't retried.
+	stale := "stale"
+	tr.token.Store(&stale)
+	seen = nil
+	tr.TokenSource = func() (string, error) { return "stale\n", nil }
+	if _, err := tr.Sign(context.Background(), []byte("m")); err == nil || len(seen) != 1 {
+		t.Errorf("unchanged token: %v, %d requests", err, len(seen))
+	}
+}

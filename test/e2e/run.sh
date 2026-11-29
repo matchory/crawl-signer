@@ -222,10 +222,14 @@ run_checks() {
 
   # Guards: G4
   fetch http://origin.test/page -H 'User-Agent: spoof' -H 'Cookie: a=b' -H 'Authorization: Bearer x' \
-    -H 'Signature: sig1=:AAAA:' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Crawl-Upstream: http'
+    -H 'Signature: sig1=:AAAA:' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Crawl-Upstream: http' \
+    -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' -H 'tracestate: a=b' \
+    -H 'baggage: k=v' -H 'sentry-trace: 4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1'
   check "a caller's User-Agent is replaced" body_is '.headers["User-Agent"] | length == 1 and (.[0] | test("ExampleBot"))'
   check "a caller's own Signature is replaced, and verifies" body_is '.signature == "valid"'
   check "Cookie and Authorization are removed" body_is '.headers | has("Cookie") or has("Authorization") | not'
+  check "tracing headers are removed" body_is \
+    '.headers | keys | map(ascii_downcase) | map(select(. == "baggage" or . == "sentry-trace" or startswith("trace"))) == []'
   check "Envoy's and crawl-signer's own headers are removed" \
     body_is '.headers | keys | map(ascii_downcase) | map(select(startswith("x-"))) == []'
   check "a caller can't choose plain http with X-Crawl-Upstream" body_is '.tls == true'
@@ -233,6 +237,21 @@ run_checks() {
   # Guards: G1
   fetch http://origin.test/page -H 'X-Crawl-Scheme: http'
   check "X-Crawl-Scheme: http reaches the origin over plain http" body_is '.tls == false and .signature == "valid"'
+  check "X-Crawl-Scheme doesn't reach the origin" body_is '.headers | has("X-Crawl-Scheme") | not'
+  fetch http://origin.test/page -H 'X-Crawl-Scheme: https'
+  check "X-Crawl-Scheme: https reaches the origin over https" body_is '.tls == true and .signature == "valid"'
+
+  # Guards: G2
+  fetch http://origin.test/page -H 'X-Crawl-Scheme: HTTP'
+  check "a scheme the route wouldn't match is refused" refused 403 scheme
+
+  # Guards: G3
+  # plain.test has no certificate, so only a robots.txt fetched over plain
+  # http can disallow /private.
+  fetch http://plain.test/private -H 'X-Crawl-Scheme: http'
+  check "robots.txt of a plain-http origin is fetched over plain http" refused 403 robots
+  fetch http://plain.test/page -H 'X-Crawl-Scheme: http'
+  check "a plain-http origin is crawled" body_is '.tls == false and .signature == "valid"'
 
   # Guards: G3
   fetch http://origin.test/private
@@ -267,7 +286,7 @@ run_checks() {
 
   # Guards: G6
   check "the access log records the verdict and the robots.txt outcome" logged \
-    'select(.path == "/private" and .verdict == "robots" and .robots == "disallowed")'
+    'select(.path == "/private" and .verdict == "robots" and .robots == "disallowed" and .robots_rule == "/private")'
   check "metrics count verdicts" bash -c \
     'docker compose --file compose.yaml exec -T client curl -sS http://signer:9100/metrics |
       grep -q "^crawl_signer_requests_total{verdict=\"robots\"} [1-9]"'

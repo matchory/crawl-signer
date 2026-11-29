@@ -23,7 +23,7 @@ The filter must come before the dynamic forward proxy and the router, and the gR
 | Header | Meaning |
 | --- | --- |
 | `:method`, `:authority`, `:path` | The request. A caller sends an absolute-form `http://` URL; `:authority` is its host and port |
-| `X-Crawl-Scheme` | `http` to fetch over plain http. Absent, the request goes out over https. Any other value, or the header twice, is refused |
+| [`scheme_header`](config.md#scheme_header), `X-Crawl-Scheme` by default | `http` or `https`, exactly. Absent, the request goes out over https. Any other value, or the header twice, is refused. Envoy's route must choose the plain-http cluster by the same header |
 | `Transfer-Encoding`, `Content-Length` | A request body is refused |
 
 ## What crawl-signer answers
@@ -37,25 +37,25 @@ The request continues, with these changes:
 | `User-Agent` | set to [`user_agent`](config.md#user_agent) |
 | `From` | set to [`from`](config.md#from), if configured |
 | `Signature-Agent`, `Signature-Input`, `Signature` | set to a signature for the request's authority |
-| `X-Crawl-Upstream` | set to `http` for a plain-http request; Envoy's route chooses the plain cluster by it |
 | `Accept`, `Accept-Encoding`, `Accept-Language`, `If-Modified-Since`, `If-None-Match`, `Range` | kept |
-| `Host`, `X-Forwarded-Proto` | kept: Envoy ignores a removal of `Host`, and matches no route without `X-Forwarded-Proto` |
-| every other header | removed |
+| `Host`, `X-Forwarded-Proto` | kept: Envoy ignores a removal of `Host`, and matches no route without `X-Forwarded-Proto` should a filter clear the route cache |
+| every other header, the scheme header and tracing headers (`traceparent`, `tracestate`, `baggage`, `sentry-trace`) among them | removed |
 
-crawl-signer clears the route cache, so Envoy chooses the route again with `X-Crawl-Upstream` in place. Envoy's route
-must then remove `X-Crawl-Upstream`, `X-Forwarded-Proto` and the headers Envoy adds itself, so the origin doesn't see
-them: `request_headers_to_remove` in the example.
+crawl-signer leaves the route cache alone: it sets no header a route matches, and a route chosen again could match a
+header it removed. Envoy's route must remove the scheme header, `X-Forwarded-Proto` and the headers Envoy adds itself,
+so the origin doesn't see them: `request_headers_to_remove` in the example.
 
 ### A request it refuses
 
-An immediate response with an empty body, the status below, the header `X-Crawl-Gateway-Refusal: <reason>` and the
-response code details `crawl_gateway_<reason>`. A `crawl-delay` refusal also has `Retry-After`.
+An immediate response with an empty body, the status below, the header [`refusal_header`](config.md#refusal_header)
+(`X-Crawl-Gateway-Refusal` by default) set to the reason, and the response code details `crawl_gateway_<reason>`.
+A `crawl-delay` refusal also has `Retry-After`.
 
 | Reason | Status | When |
 | --- | --- | --- |
 | `method` | 405 | The method isn't `GET` or `HEAD` |
 | `body` | 413 | The request has `Transfer-Encoding`, or `Content-Length` other than `0` |
-| `scheme` | 403 | `X-Crawl-Scheme` isn't exactly one `http` |
+| `scheme` | 403 | The scheme header isn't exactly one `http` or `https` |
 | `port` | 403 | The port isn't the scheme's default: 443 for https, 80 for http |
 | `target` | 403 | The authority is malformed, has user information or an IPv6 zone, or names `localhost` or an internal address |
 | `robots` | 403 | robots.txt disallows the path |
@@ -76,6 +76,7 @@ Every answer carries dynamic metadata in the namespace `crawl`, for the access l
 | --- | --- |
 | `verdict` | `ok`, or the refusal's reason |
 | `robots` | `allowed`, `disallowed`, `unavailable` or `skipped`; absent when the request was refused before robots.txt |
+| `robots_rule` | the path pattern of the robots.txt rule that disallowed the request, percent-encoded as crawl-signer matches it (`/ü` is `/%C3%BC`); only with `disallowed` |
 | `caller` | `internal` for crawl-signer's own fetches; with [`tailscale_whois`](config.md#tailscale_whois), the node's name; otherwise `unknown` |
 | `caller_tags` | the node's Tailscale tags, or an empty list |
 | `keyid` | the signing key's `keyid` |
@@ -83,8 +84,10 @@ Every answer carries dynamic metadata in the namespace `crawl`, for the access l
 ## The internal listener
 
 crawl-signer fetches robots.txt by sending `GET http://<host>/robots.txt` in absolute form to
-[`envoy_socket`](config.md#envoy_socket), with `X-Crawl-Scheme: http` for a plain-http origin. Envoy handles it like
-any request, so it is signed and leaves from the same addresses. It follows up to 5 redirects itself.
+[`envoy_socket`](config.md#envoy_socket), with the scheme header set to `http` for a plain-http origin and left out
+otherwise; the listener's route must send a request without it over https. Envoy handles it like any request, so it
+is signed and leaves from the same addresses. A response with the refusal header is Envoy's refusal, not the origin's
+answer. It follows up to 5 redirects itself.
 
 The listener must carry this metadata, and no other listener may:
 

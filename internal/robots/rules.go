@@ -58,17 +58,18 @@ func Parse(body []byte, agent string) Rules {
 	return Rules{rules: rs, Delay: delay}
 }
 
-// Allowed reports whether path (with query) may be fetched.
-func (r Rules) Allowed(path string) bool {
+// Allowed reports whether path (with query) may be fetched, and the pattern
+// of the rule that decided, "" when none matched.
+func (r Rules) Allowed(path string) (bool, string) {
 	if path == "" {
 		path = "/"
 	}
 	for _, rl := range r.rules {
 		if matches(path, rl.pattern) {
-			return rl.allow
+			return rl.allow, rl.pattern
 		}
 	}
-	return true
+	return true, ""
 }
 
 // Size approximates the memory the rules hold, in bytes.

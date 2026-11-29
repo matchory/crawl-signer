@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/matchory/crawl-signer/internal/rules"
 )
 
 // Config is the whole configuration file. docs/reference/config.md describes
@@ -28,9 +30,14 @@ type Config struct {
 	RobotsAgent        string `json:"robots_agent"`
 	RobotsCacheBytes   int64  `json:"robots_cache_bytes"`
 	// MaxCrawlDelaySeconds caps the Crawl-delay crawl-signer applies.
-	MaxCrawlDelaySeconds int        `json:"max_crawl_delay_seconds"`
-	TailscaleWhois       bool       `json:"tailscale_whois"`
-	SigningKey           SigningKey `json:"signing_key"`
+	MaxCrawlDelaySeconds int `json:"max_crawl_delay_seconds"`
+	// SchemeHeader is the request header Envoy routes by and crawl-signer
+	// reads the upstream scheme from: http or https, https when absent.
+	SchemeHeader string `json:"scheme_header"`
+	// RefusalHeader carries the reason on a response crawl-signer refuses.
+	RefusalHeader  string     `json:"refusal_header"`
+	TailscaleWhois bool       `json:"tailscale_whois"`
+	SigningKey     SigningKey `json:"signing_key"`
 }
 
 // SigningKey says where the Ed25519 signing key is: exactly one of
@@ -75,6 +82,12 @@ const (
 // DefaultMaxCrawlDelaySeconds is the Crawl-delay cap when none is configured.
 const DefaultMaxCrawlDelaySeconds = 60
 
+// The headers' names when none are configured.
+const (
+	DefaultSchemeHeader  = "x-crawl-scheme"
+	DefaultRefusalHeader = "x-crawl-gateway-refusal"
+)
+
 // DefaultTransitMount is the mount Transit is read from when Mount is empty.
 const DefaultTransitMount = "transit"
 
@@ -101,6 +114,18 @@ func Load(path string) (Config, error) {
 	if c.MaxCrawlDelaySeconds == 0 {
 		c.MaxCrawlDelaySeconds = DefaultMaxCrawlDelaySeconds
 	}
+
+	if c.SchemeHeader == "" {
+		c.SchemeHeader = DefaultSchemeHeader
+	}
+
+	if c.RefusalHeader == "" {
+		c.RefusalHeader = DefaultRefusalHeader
+	}
+
+	// Envoy hands crawl-signer header names in lowercase.
+	c.SchemeHeader = strings.ToLower(c.SchemeHeader)
+	c.RefusalHeader = strings.ToLower(c.RefusalHeader)
 
 	if c.SigningKey.Transit != nil && c.SigningKey.Transit.Mount == "" {
 		c.SigningKey.Transit.Mount = DefaultTransitMount
@@ -175,6 +200,10 @@ func (c Config) validate() error {
 		return err
 	}
 
+	if err := c.validateHeaders(); err != nil {
+		return err
+	}
+
 	if c.SignatureAgentForm != FormString && c.SignatureAgentForm != FormDictionary {
 		return errors.New(`config: signature_agent_form must be "string" or "dictionary"`)
 	}
@@ -194,6 +223,29 @@ func (c Config) validate() error {
 	}
 
 	return c.SigningKey.validate()
+}
+
+func (c Config) validateHeaders() error {
+	for _, f := range []struct{ name, value string }{
+		{"scheme_header", c.SchemeHeader},
+		{"refusal_header", c.RefusalHeader},
+	} {
+		if !headerName(f.value) {
+			return fmt.Errorf("config: %s is not a header name", f.name)
+		}
+	}
+
+	// crawl-signer removes the scheme header; one it keeps or sets itself
+	// would reach the origin, or carry another meaning.
+	if kept, _ := rules.Allowlist([]rules.Header{{Name: c.SchemeHeader}}); len(kept) > 0 ||
+		reservedHeaders[c.SchemeHeader] || c.SchemeHeader == c.RefusalHeader {
+		return fmt.Errorf(
+			"config: scheme_header %q is a header crawl-signer keeps or sets",
+			c.SchemeHeader,
+		)
+	}
+
+	return nil
 }
 
 // validateAgents ties the robots.txt product token to the User-Agent, as
@@ -247,6 +299,24 @@ func (k SigningKey) validate() error {
 	}
 
 	return nil
+}
+
+// reservedHeaders are the headers crawl-signer keeps or sets on a request.
+var reservedHeaders = map[string]bool{
+	"host": true, "x-forwarded-proto": true, "user-agent": true, "from": true,
+	"signature": true, "signature-input": true, "signature-agent": true,
+}
+
+// headerName reports whether s is an RFC 9110 token, as a field name is.
+func headerName(s string) bool {
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') &&
+			!strings.ContainsRune("!#$%&'*+-.^_`|~", r) {
+			return false
+		}
+	}
+
+	return s != ""
 }
 
 // sfString reports whether s fits an RFC 8941 sf-string without escapes.

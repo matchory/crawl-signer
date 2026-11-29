@@ -37,6 +37,9 @@ func TestLoadValid(t *testing.T) {
 	if c.MaxCrawlDelaySeconds != DefaultMaxCrawlDelaySeconds {
 		t.Errorf("max_crawl_delay_seconds defaults to %d", c.MaxCrawlDelaySeconds)
 	}
+	if c.SchemeHeader != DefaultSchemeHeader || c.RefusalHeader != DefaultRefusalHeader {
+		t.Errorf("scheme_header %q, refusal_header %q", c.SchemeHeader, c.RefusalHeader)
+	}
 	if c.Listen != "/run/crawl-signer/grpc.sock" || c.RobotsAgent != "ExampleBot" ||
 		!c.TailscaleWhois ||
 		c.SigningKey.KeyID != "kid" ||
@@ -96,6 +99,12 @@ func TestLoadRefuses(t *testing.T) {
 		{"signature_agent with user", `"signature_agent":"https://bot.example.com"`, `"signature_agent":"https://u@bot.example.com"`},
 		{"signature_agent_form", `"robots_agent"`, `"signature_agent_form":"list","robots_agent"`},
 		{"robots_cache_bytes", `"robots_cache_bytes":1048576`, `"robots_cache_bytes":0`},
+		{"scheme_header not a name", `"robots_agent"`, `"scheme_header":"x scheme","robots_agent"`},
+		{"refusal_header not a name", `"robots_agent"`, `"refusal_header":"x:refusal","robots_agent"`},
+		{"scheme_header allowlisted", `"robots_agent"`, `"scheme_header":"Accept","robots_agent"`},
+		{"scheme_header set by crawl-signer", `"robots_agent"`, `"scheme_header":"user-agent","robots_agent"`},
+		{"scheme_header kept for routing", `"robots_agent"`, `"scheme_header":"x-forwarded-proto","robots_agent"`},
+		{"scheme_header is refusal_header", `"robots_agent"`, `"scheme_header":"x-h","refusal_header":"X-H","robots_agent"`},
 		{"max_crawl_delay_seconds", `"robots_cache_bytes"`, `"max_crawl_delay_seconds":-1,"robots_cache_bytes"`},
 		{"no key", `"keyid":"kid","transit":{"address":"unix:///run/bao.sock","key":"web-bot-auth","version":2}`, `"keyid":"kid"`},
 		{"both keys", `"version":2}`, `"version":2},"private_key":{"filename":"k"}`},
@@ -111,6 +120,21 @@ func TestLoadRefuses(t *testing.T) {
 		if _, err := Load(write(t, strings.Replace(valid, tc.old, tc.new, 1))); err == nil {
 			t.Errorf("%s: want error", tc.name)
 		}
+	}
+}
+
+func TestLoadHeaderNames(t *testing.T) {
+	c, err := Load(write(t, strings.Replace(valid, `"robots_agent"`,
+		`"scheme_header":"X-Route-Scheme","refusal_header":"X-Refusal","robots_agent"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SchemeHeader != "x-route-scheme" || c.RefusalHeader != "x-refusal" {
+		t.Errorf(
+			"scheme_header %q, refusal_header %q; want them lowercased",
+			c.SchemeHeader,
+			c.RefusalHeader,
+		)
 	}
 }
 

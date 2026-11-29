@@ -23,7 +23,7 @@ Each binary from v0.2.0 on has a build provenance attestation, signed by GitHub 
 workflow:
 
 ```bash
-gh attestation verify crawl-signer_0.2.0_linux_amd64 \
+gh attestation verify crawl-signer_1.0.0_linux_amd64 \
   --repo matchory/crawl-signer
 ```
 
@@ -36,8 +36,8 @@ Releases are reproducible. With the Go toolchain `go.mod` names, the same tag gi
 is only a minimum, so set `GOTOOLCHAIN` to that version, or a newer Go builds different bytes:
 
 ```bash
-git checkout v0.2.0
-GOTOOLCHAIN=go$(awk '/^go / { print $2 }' go.mod) make build GOARCH=amd64 VERSION=v0.2.0
+git checkout v1.0.0
+GOTOOLCHAIN=go$(awk '/^go / { print $2 }' go.mod) make build GOARCH=amd64 VERSION=v1.0.0
 sha256sum bin/crawl-signer_linux_amd64
 ```
 

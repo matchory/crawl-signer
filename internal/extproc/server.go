@@ -25,18 +25,15 @@ import (
 )
 
 const (
-	refusalHeader  = "x-crawl-gateway-refusal"
-	schemeHeader   = "x-crawl-scheme"
-	upstreamHeader = "x-crawl-upstream"
-	namespace      = "crawl"
-	schemeHTTP     = "http"
-	schemeHTTPS    = "https"
+	namespace   = "crawl"
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
 )
 
-// Robots decides whether robots.txt lets the crawler fetch a path;
-// *robots.Cache implements it.
+// Robots decides whether robots.txt lets the crawler fetch a path, and names
+// the rule that disallows it; *robots.Cache implements it.
 type Robots interface {
-	Check(ctx context.Context, o robots.Origin, path string) robots.Outcome
+	Check(ctx context.Context, o robots.Origin, path string) (robots.Outcome, string)
 }
 
 // Pacer spaces requests to an origin by its Crawl-delay; *robots.Pacer
@@ -139,7 +136,22 @@ type incoming struct {
 	headers []rules.Header
 }
 
-func parseHeaders(h *extprocv3.HttpHeaders) incoming {
+// upstreamScheme reads the scheme header's values. Callers send
+// absolute-form http:// URLs; Envoy routes by the scheme header, so
+// crawl-signer accepts only the exact values a route can match, and https
+// without one.
+func upstreamScheme(values []string) (string, bool) {
+	switch {
+	case len(values) == 0:
+		return schemeHTTPS, true
+	case len(values) == 1 && (values[0] == schemeHTTP || values[0] == schemeHTTPS):
+		return values[0], true
+	}
+
+	return "", false
+}
+
+func parseHeaders(h *extprocv3.HttpHeaders, schemeHeader string) incoming {
 	var r incoming
 
 	for _, hv := range h.GetHeaders().GetHeaders() {
@@ -179,17 +191,11 @@ func (s *Server) requestHeaders(
 	internal, addr := source(req.GetAttributes())
 	s.caller(ctx, md, internal, addr)
 
-	r := parseHeaders(h)
+	r := parseHeaders(h, s.cfg.SchemeHeader)
 
-	// Callers send absolute-form http:// URLs; the gateway speaks https
-	// upstream unless asked otherwise.
-	scheme := schemeHTTPS
-	if len(r.schemes) > 0 {
-		if len(r.schemes) != 1 || !strings.EqualFold(r.schemes[0], schemeHTTP) {
-			return s.refuse(md, http.StatusForbidden, "scheme")
-		}
-
-		scheme = schemeHTTP
+	scheme, ok := upstreamScheme(r.schemes)
+	if !ok {
+		return s.refuse(md, http.StatusForbidden, "scheme")
 	}
 
 	v := rules.Check(rules.Request{
@@ -236,14 +242,15 @@ func (s *Server) requestHeaders(
 	md["verdict"] = "ok"
 	s.count("ok")
 
+	// The route cache stays: crawl-signer sets no header Envoy routes by,
+	// and removes headers, such as the scheme header, that a route chosen
+	// again might match.
 	return &extprocv3.ProcessingResponse{
 		Response: &extprocv3.ProcessingResponse_RequestHeaders{
 			RequestHeaders: &extprocv3.HeadersResponse{
 				Response: &extprocv3.CommonResponse{
 					Status:         extprocv3.CommonResponse_CONTINUE,
-					HeaderMutation: s.mutation(scheme, sig, r.headers),
-					// Envoy picks the upstream cluster by x-crawl-upstream.
-					ClearRouteCache: true,
+					HeaderMutation: s.mutation(sig, r.headers),
 				},
 			},
 		},
@@ -274,8 +281,9 @@ func (s *Server) caller(ctx context.Context, md map[string]any, internal bool, a
 	}
 }
 
-// robotsVerdict records robots.txt's outcome in md and returns the refusal
-// reason, or "" if the request may go ahead.
+// robotsVerdict records robots.txt's outcome in md, and the rule that
+// disallows the path, and returns the refusal reason, or "" if the request
+// may go ahead.
 func (s *Server) robotsVerdict(
 	ctx context.Context,
 	md map[string]any,
@@ -291,13 +299,15 @@ func (s *Server) robotsVerdict(
 		return ""
 	}
 
-	outcome := s.robots.Check(ctx, o, path)
+	outcome, rule := s.robots.Check(ctx, o, path)
 	md["robots"] = outcome.String()
 
 	switch outcome {
 	case robots.Allowed:
 		return ""
 	case robots.Disallowed:
+		md["robots_rule"] = rule
+
 		return "robots"
 	default:
 		return "robots-unavailable"
@@ -306,16 +316,13 @@ func (s *Server) robotsVerdict(
 
 // mutation sets the gateway's headers and the signature, and removes every
 // header the allowlist does not keep.
-func (s *Server) mutation(scheme string, sig, headers []rules.Header) *extprocv3.HeaderMutation {
+func (s *Server) mutation(sig, headers []rules.Header) *extprocv3.HeaderMutation {
 	set := []rules.Header{{Name: "user-agent", Value: s.cfg.UserAgent}}
 	if s.cfg.From != "" {
 		set = append(set, rules.Header{Name: "from", Value: s.cfg.From})
 	}
 
 	set = append(set, sig...)
-	if scheme == schemeHTTP {
-		set = append(set, rules.Header{Name: upstreamHeader, Value: schemeHTTP})
-	}
 
 	mut := &extprocv3.HeaderMutation{}
 	setNames := map[string]bool{}
@@ -328,8 +335,8 @@ func (s *Server) mutation(scheme string, sig, headers []rules.Header) *extprocv3
 
 	// Envoy ignores removal of host; overwritten headers are left out so
 	// the result does not depend on whether Envoy removes or sets first.
-	// Without x-forwarded-proto Envoy matches no route after the route cache
-	// is cleared; the route config strips it before the request leaves.
+	// Without x-forwarded-proto Envoy matches no route should a filter clear
+	// the route cache; the route config strips it before the request leaves.
 	_, drop := rules.Allowlist(headers)
 	seen := map[string]bool{}
 
@@ -392,7 +399,7 @@ func (s *Server) refuse(
 				Status: &typev3.HttpStatus{Code: typev3.StatusCode(status)},
 				Headers: &extprocv3.HeaderMutation{
 					SetHeaders: append(
-						[]*corev3.HeaderValueOption{header(refusalHeader, reason)},
+						[]*corev3.HeaderValueOption{header(s.cfg.RefusalHeader, reason)},
 						extra...,
 					),
 				},

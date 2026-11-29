@@ -59,7 +59,8 @@ crawl-signer refuses:
 - a request with `Transfer-Encoding` or a `Content-Length` other than `0`
   (`413 body`);
 - a port other than 443 for https or 80 for http (`403 port`);
-- an `X-Crawl-Scheme` header other than one `http` (`403 scheme`);
+- a scheme header (`scheme_header`, `X-Crawl-Scheme` by default) other than
+  one `http` or `https` (`403 scheme`);
 - an authority with user information, an IPv6 zone, or a character outside
   letters, digits, `-`, `.` and `_` (`403 target`);
 - `localhost` and its subdomains, and a literal address in a private,
@@ -103,9 +104,12 @@ Assumes: E1.
 and `Signature` are always the gateway's own. Every other header a caller
 sends is removed unless it is one of `Accept`, `Accept-Encoding`,
 `Accept-Language`, `If-Modified-Since`, `If-None-Match` and `Range`. This
-removes cookies, credentials and forwarding headers. A caller chooses plain
-http only with `X-Crawl-Scheme: http`, which crawl-signer removes; a caller's
-`X-Crawl-Upstream` never reaches the route (E1).
+removes cookies, credentials, forwarding headers and tracing headers
+(`traceparent`, `tracestate`, `baggage`, `sentry-trace`). Plain http is chosen
+only by the scheme header set to `http`, which crawl-signer removes. Envoy's
+route chooses the cluster by the same header before crawl-signer runs, and
+crawl-signer accepts no value a route could read differently, so a request
+leaves over the scheme crawl-signer checked and signed for (E1).
 
 ### G5: A signature covers exactly the authority the request goes to, and names its key
 
@@ -190,7 +194,7 @@ valid for an hour; without one, the listener answers `503`.
 
 | ID | Property | Ensured by |
 | --- | --- | --- |
-| E1 | Envoy runs with an equivalent of `examples/envoy.yaml`: `ext_proc` with `failure_mode_allow: false` before the forward proxy, `x-crawl-upstream` removed by an early header mutation and by the route, `crawl.internal` listener metadata only on the internal listener, and an access log with the `crawl` metadata | operator |
+| E1 | Envoy runs with an equivalent of `examples/envoy.yaml`: `ext_proc` with `failure_mode_allow: false` before the forward proxy, routes that choose the plain-http cluster by the scheme header crawl-signer reads, `crawl.internal` listener metadata only on the internal listener, and an access log with the `crawl` metadata | operator |
 | E2 | Only crawl-signer can connect to Envoy's internal listener, and only Envoy to crawl-signer's socket | operator, file permissions |
 | E3 | The host's firewall stops Envoy from connecting to internal addresses, and stops everything but Envoy from sending from the gateway's published addresses | operator |
 | E4 | Only crawl-signer can read the private key, or use the Transit key, and only to sign and to read its public part | operator, OpenBao or Vault policy |

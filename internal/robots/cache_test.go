@@ -97,7 +97,7 @@ func TestNotFoundAllows(t *testing.T) {
 		return Result{Status: 404, Body: []byte("User-agent: *\nDisallow: /")}, nil
 	})
 	c := NewCache(f, agent, 1<<20, clk.now)
-	if got := c.Check(context.Background(), example, "/a"); got != Allowed {
+	if got, _ := c.Check(context.Background(), example, "/a"); got != Allowed {
 		t.Fatalf("Check after 404 = %v, want Allowed", got)
 	}
 	clk.advance(23 * time.Hour)
@@ -118,22 +118,22 @@ func TestStaleOnError(t *testing.T) {
 	f := newFake(body("User-agent: ExampleBot\nDisallow: /x\n"))
 	c := NewCache(f, agent, 1<<20, clk.now)
 	ctx := context.Background()
-	if got := c.Check(ctx, example, "/x"); got != Disallowed {
-		t.Fatalf("fresh: Check(/x) = %v, want Disallowed", got)
+	if got, rule := c.Check(ctx, example, "/x"); got != Disallowed || rule != "/x" {
+		t.Fatalf("fresh: Check(/x) = %v, %q, want Disallowed, /x", got, rule)
 	}
 
 	f.set(func(Origin) (Result, error) { return Result{Status: 503}, nil })
 	clk.advance(10 * 24 * time.Hour)
-	if got := c.Check(ctx, example, "/x"); got != Disallowed {
+	if got, _ := c.Check(ctx, example, "/x"); got != Disallowed {
 		t.Fatalf("10 days, 503: Check(/x) = %v, want Disallowed", got)
 	}
-	if got := c.Check(ctx, example, "/a"); got != Allowed {
+	if got, _ := c.Check(ctx, example, "/a"); got != Allowed {
 		t.Fatalf("10 days, 503: Check(/a) = %v, want Allowed", got)
 	}
 
 	f.set(func(Origin) (Result, error) { return Result{}, errors.New("unreachable") })
 	clk.advance(21 * 24 * time.Hour)
-	if got := c.Check(ctx, example, "/a"); got != Unavailable {
+	if got, _ := c.Check(ctx, example, "/a"); got != Unavailable {
 		t.Fatalf("31 days: Check(/a) = %v, want Unavailable", got)
 	}
 }
@@ -150,12 +150,12 @@ func TestNotFoundIsNoStaleFallback(t *testing.T) {
 				clk.advance(25 * time.Hour)
 			}
 			f.set(func(Origin) (Result, error) { return Result{Status: 404}, nil })
-			if got := c.Check(ctx, example, "/x"); got != Allowed {
+			if got, _ := c.Check(ctx, example, "/x"); got != Allowed {
 				t.Fatalf("after 404: %v, want Allowed", got)
 			}
 			f.set(func(Origin) (Result, error) { return Result{Status: 503}, nil })
 			clk.advance(25 * time.Hour)
-			if got := c.Check(ctx, example, "/a"); got != Unavailable {
+			if got, _ := c.Check(ctx, example, "/a"); got != Unavailable {
 				t.Fatalf("503 after 404: %v, want Unavailable", got)
 			}
 		})
@@ -171,7 +171,7 @@ func TestExpiredNotFoundOnWaitTimeout(t *testing.T) {
 	f := newFake(func(Origin) (Result, error) { return Result{Status: 404}, nil })
 	c := NewCache(f, agent, 1<<20, clk.now)
 	ctx := context.Background()
-	if got := c.Check(ctx, example, "/a"); got != Allowed {
+	if got, _ := c.Check(ctx, example, "/a"); got != Allowed {
 		t.Fatalf("after 404: %v, want Allowed", got)
 	}
 	release := make(chan struct{})
@@ -181,7 +181,7 @@ func TestExpiredNotFoundOnWaitTimeout(t *testing.T) {
 		return Result{Status: 404}, nil
 	})
 	clk.advance(25 * time.Hour)
-	if got := c.Check(ctx, example, "/a"); got != Unavailable {
+	if got, _ := c.Check(ctx, example, "/a"); got != Unavailable {
 		t.Fatalf("expired 404, refetch timed out: %v, want Unavailable", got)
 	}
 }
@@ -192,7 +192,7 @@ func TestFailureBackoff(t *testing.T) {
 	f := newFake(func(Origin) (Result, error) { return Result{Status: 500}, nil })
 	c := NewCache(f, agent, 1<<20, clk.now)
 	ctx := context.Background()
-	if got := c.Check(ctx, example, "/"); got != Unavailable {
+	if got, _ := c.Check(ctx, example, "/"); got != Unavailable {
 		t.Fatalf("cold 500: %v, want Unavailable", got)
 	}
 	clk.advance(4 * time.Minute)
@@ -210,7 +210,7 @@ func TestFailureBackoff(t *testing.T) {
 
 	f.set(body(""))
 	clk.advance(2 * time.Minute)
-	if got := c.Check(ctx, example, "/"); got != Allowed {
+	if got, _ := c.Check(ctx, example, "/"); got != Allowed {
 		t.Fatalf("after recovery: %v, want Allowed", got)
 	}
 	f.set(func(Origin) (Result, error) { return Result{Status: 500}, nil })
@@ -236,7 +236,7 @@ func TestSingleflight(t *testing.T) {
 		started.Add(1)
 		wg.Go(func() {
 			started.Done()
-			if c.Check(context.Background(), example, "/a") == Allowed {
+			if got, _ := c.Check(context.Background(), example, "/a"); got == Allowed {
 				allowed.Add(1)
 			}
 		})
@@ -266,7 +266,7 @@ func TestWaitTimeout(t *testing.T) {
 	})
 	c := NewCache(f, agent, 1<<20, newClock().now)
 	start := time.Now()
-	got := c.Check(context.Background(), example, "/a")
+	got, _ := c.Check(context.Background(), example, "/a")
 	elapsed := time.Since(start)
 	if got != Unavailable {
 		t.Fatalf("Check = %v, want Unavailable", got)
@@ -286,7 +286,7 @@ func TestCallerContextCancels(t *testing.T) {
 	c := NewCache(f, agent, 1<<20, newClock().now)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := c.Check(ctx, example, "/a"); got != Unavailable {
+	if got, _ := c.Check(ctx, example, "/a"); got != Unavailable {
 		t.Fatalf("Check = %v, want Unavailable", got)
 	}
 }
@@ -317,7 +317,7 @@ func TestEviction(t *testing.T) {
 func TestRobotsPathExempt(t *testing.T) {
 	f := newFake(func(Origin) (Result, error) { return Result{}, errors.New("must not fetch") })
 	c := NewCache(f, agent, 1<<20, newClock().now)
-	if got := c.Check(context.Background(), example, "/robots.txt"); got != Allowed {
+	if got, _ := c.Check(context.Background(), example, "/robots.txt"); got != Allowed {
 		t.Fatalf("Check(/robots.txt) = %v, want Allowed", got)
 	}
 	if n := f.count(example); n != 0 {
@@ -334,10 +334,14 @@ func TestCheckCanonicalisesOrigin(t *testing.T) {
 	if n := f.count(example); n != 1 {
 		t.Fatalf("fetches for canonical origin = %d, want 1 (calls: %v)", n, f.calls)
 	}
-	if got := c.Check(ctx, Origin{Scheme: "https", Authority: "a b.com"}, "/"); got != Unavailable {
+	if got, _ := c.Check(
+		ctx,
+		Origin{Scheme: "https", Authority: "a b.com"},
+		"/",
+	); got != Unavailable {
 		t.Fatalf("invalid authority: %v, want Unavailable", got)
 	}
-	if got := c.Check(
+	if got, _ := c.Check(
 		ctx,
 		Origin{Scheme: "ftp", Authority: "example.com"},
 		"/",

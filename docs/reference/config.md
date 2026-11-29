@@ -22,6 +22,8 @@ and prints which. A change takes effect at the next start. Secrets are read once
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 67108864,
   "max_crawl_delay_seconds": 60,
+  "scheme_header": "x-crawl-scheme",
+  "refusal_header": "x-crawl-gateway-refusal",
   "tailscale_whois": false,
   "signing_key": { "private_key": { "filename": "/run/credentials/crawl-signer.service/key.pem" } }
 }
@@ -136,6 +138,31 @@ pattern's length for each rule. 64 MiB holds tens of thousands of typical origin
 The longest `Crawl-delay` crawl-signer applies. A robots.txt asking for more gets this; `0` means the default. A site
 with `Crawl-delay: 86400` would otherwise allow one request a day.
 [robots.txt](../explanation/robots-txt.md#crawl-delay) explains the pacing.
+
+## `scheme_header`
+
+| Type | Default |
+| --- | --- |
+| string, a header name | `x-crawl-scheme` |
+
+The request header that chooses plain http: `http` or `https`, exactly, and https without it. Envoy's routes must
+choose the plain-http cluster by the same header, before crawl-signer runs, so crawl-signer checks and signs for the
+scheme the route chose. crawl-signer sends it with its own robots.txt fetches of a plain-http origin, and removes it
+from the requests it lets through, so it can't be a header crawl-signer keeps or sets: an allowlisted header, `Host`,
+`X-Forwarded-Proto`, `User-Agent`, `From`, the signature headers, or `refusal_header`.
+
+Change the route's header when you change this one. If the route still chooses by `X-Crawl-Scheme: http`, a request
+that sends it goes out over plain http, while crawl-signer, seeing no `scheme_header`, checks the https origin's
+robots.txt and signs for https.
+
+## `refusal_header`
+
+| Type | Default |
+| --- | --- |
+| string, a header name | `x-crawl-gateway-refusal` |
+
+The response header that carries the reason when crawl-signer refuses a request. crawl-signer's robots.txt fetcher
+takes a response with it as Envoy's refusal, not the origin's answer.
 
 ## `tailscale_whois`
 

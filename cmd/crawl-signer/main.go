@@ -70,7 +70,11 @@ func run(path string) error {
 	}
 	signer := sign.NewSigner(m.Backend(backend), agent, keyid, time.Now)
 	cache := robots.NewCache(
-		m.Fetcher(&robots.HTTPFetcher{Socket: cfg.EnvoySocket}),
+		m.Fetcher(&robots.HTTPFetcher{
+			Socket:        cfg.EnvoySocket,
+			SchemeHeader:  cfg.SchemeHeader,
+			RefusalHeader: cfg.RefusalHeader,
+		}),
 		cfg.RobotsAgent,
 		cfg.RobotsCacheBytes,
 		time.Now,

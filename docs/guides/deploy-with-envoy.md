@@ -16,7 +16,7 @@ belongs to the other's group:
 ```bash
 useradd --system --no-create-home --shell /usr/sbin/nologin crawl-signer
 useradd --system --no-create-home --shell /usr/sbin/nologin envoy
-install -o root -g root -m 0755 crawl-signer_0.2.0_linux_amd64 /usr/local/bin/crawl-signer
+install -o root -g root -m 0755 crawl-signer_1.0.0_linux_amd64 /usr/local/bin/crawl-signer
 ```
 
 `/etc/systemd/system/crawl-signer.service`:
@@ -77,8 +77,8 @@ parts, which the [security model](../../SECURITY.md#environment-properties) reli
 
 - the `ext_proc` filter, first, with `failure_mode_allow: false` and the processing mode, attributes and timeouts the
   [Envoy interface](../reference/envoy-interface.md#what-envoy-must-send) lists;
-- the early header mutation that removes `x-crawl-upstream`, and the routes that choose the cluster by it and remove
-  it, `x-forwarded-proto` and Envoy's own headers;
+- the routes that choose the cluster by the [scheme header](../reference/config.md#scheme_header) and remove it,
+  `x-forwarded-proto` and Envoy's own headers;
 - the `crawl.internal` metadata on the internal listener, and on no other;
 - an access log with the `crawl` metadata, to know who sent what.
 

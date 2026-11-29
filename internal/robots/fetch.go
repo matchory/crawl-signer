@@ -3,6 +3,7 @@ package robots
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,17 +22,21 @@ const (
 	// maxBody is RFC 9309's minimum parse limit; bytes past it are dropped.
 	maxBody = 500 << 10
 	// maxDrain is how much of a discarded body is read so the connection can be reused.
-	maxDrain = 4 << 10
-	// refusalHeader marks a response the gateway made itself, not the origin's.
-	refusalHeader = "X-Crawl-Gateway-Refusal"
-	schemeHTTP    = "http"
-	schemeHTTPS   = "https"
+	maxDrain    = 4 << 10
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
 )
 
 // HTTPFetcher fetches robots.txt through Envoy's internal listener on Socket,
 // so the fetch leaves through the same egress (and signing) as the crawl.
 type HTTPFetcher struct {
 	Socket string
+	// SchemeHeader is sent as "http" for a plain-http origin; Envoy routes
+	// a request without it over https.
+	SchemeHeader string
+	// RefusalHeader marks a response the gateway made itself, not the
+	// origin's.
+	RefusalHeader string
 
 	once   sync.Once
 	client *http.Client
@@ -40,8 +45,13 @@ type HTTPFetcher struct {
 var envoyProxy = &url.URL{Scheme: schemeHTTP, Host: "envoy"}
 
 // Fetch requests http://<authority>/robots.txt in absolute form; the gateway
-// upgrades it to https unless X-Crawl-Scheme says http.
+// upgrades it to https unless SchemeHeader says http.
 func (f *HTTPFetcher) Fetch(ctx context.Context, o Origin) (Result, error) {
+	// Without RefusalHeader, a refusal by the gateway would read as the
+	// origin's 4xx, which allows everything.
+	if f.SchemeHeader == "" || f.RefusalHeader == "" {
+		return Result{}, errors.New("robots.txt fetcher: scheme or refusal header not set")
+	}
 	client := f.httpClient()
 	target := &url.URL{Scheme: o.Scheme, Host: o.Authority, Path: "/robots.txt"}
 	for hop := 0; ; hop++ {
@@ -49,12 +59,12 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, o Origin) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		if resp.Header.Get(refusalHeader) != "" {
+		if reason := resp.Header.Get(f.RefusalHeader); reason != "" {
 			discard(resp)
 			return Result{}, fmt.Errorf(
 				"robots.txt for %s: gateway refused: %s",
 				o.Authority,
-				resp.Header.Get(refusalHeader),
+				reason,
 			)
 		}
 		loc := resp.Header.Get("Location")
@@ -115,7 +125,7 @@ func (f *HTTPFetcher) get(
 		return nil, err
 	}
 	if target.Scheme == schemeHTTP {
-		req.Header.Set("X-Crawl-Scheme", "http")
+		req.Header.Set(f.SchemeHeader, schemeHTTP)
 	}
 	return client.Do(req)
 }

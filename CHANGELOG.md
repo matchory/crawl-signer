@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-29
+
+### Added
+
+- `scheme_header` and `refusal_header` name the scheme and refusal headers;
+  they default to `x-crawl-scheme` and `x-crawl-gateway-refusal`.
+- The dynamic metadata has `robots_rule`, the robots.txt rule that disallowed
+  a request.
+
+### Changed
+
+- Envoy's routes choose the plain-http cluster by the scheme header, before
+  crawl-signer runs: crawl-signer no longer sets `X-Crawl-Upstream`, and no
+  longer clears the route cache. Change the routes as `examples/envoy.yaml`
+  does; its early header mutation is gone.
+- The scheme header accepts `https` as well as `http`; any other value, in
+  any other case, is refused.
+- crawl-signer's own robots.txt fetches send the configured scheme header.
+
 ## [0.2.0] - 2026-11-27
 
 ### Changed
@@ -75,9 +94,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An IPv6 literal with a zone, such as `[2001:db8::1%eth0]`, is refused as
   `target`. 0.1.0 accepted it in the rules and refused it only when
   signing.
+
+## [0.1.1] - 2026-11-26
+
+### Fixed
+
 - `x-forwarded-proto` is kept until the route is chosen. Without it, Envoy
   matched no route once crawl-signer cleared the route cache, and every
-  allowed request was answered with a 404.
+  allowed request was answered with a 404. The route config removes it
+  before the request leaves.
 
 ## [0.1.0] - 2026-11-25
 
@@ -93,6 +118,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The caller's Tailscale node in Envoy's dynamic metadata, and Prometheus
   metrics.
 
-[Unreleased]: https://github.com/matchory/crawl-signer/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/matchory/crawl-signer/compare/v0.1.0...v0.2.0
+[Unreleased]: https://github.com/matchory/crawl-signer/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/matchory/crawl-signer/compare/v0.2.0...v1.0.0
+[0.2.0]: https://github.com/matchory/crawl-signer/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/matchory/crawl-signer/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/matchory/crawl-signer/releases/tag/v0.1.0

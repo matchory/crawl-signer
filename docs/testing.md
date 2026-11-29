@@ -107,5 +107,6 @@ Envoy's two latest minors.
   ```bash
   go test -run='^$' -bench=BenchmarkDecide ./internal/extproc/
   ```
+
 - The host firewall and systemd units in [Deploy with Envoy](guides/deploy-with-envoy.md). The nftables table is
   syntax-checked by hand, not in CI.

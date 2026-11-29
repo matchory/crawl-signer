@@ -29,8 +29,9 @@ none.
 
 The guarantees hold with the default configuration. Two switches give parts of
 them up, for operators who ensure them elsewhere: `skip_robots_txt` gives up
-G3 and G8, and `allow_internal_targets` the refusal of internal addresses in
-G2, which then rests on E3 alone.
+G3 and G8's Crawl-delay, while the pause on `Retry-After` still holds, and
+`allow_internal_targets` the refusal of internal addresses in G2, which then
+rests on E3 alone.
 
 A *caller* is a program that sends requests through the gateway. An *origin*
 is a site the gateway sends them to.

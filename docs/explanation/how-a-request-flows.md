@@ -28,7 +28,7 @@ sequenceDiagram
         S->>K: sign
         K-->>S: signature
     end
-    S-->>E: continue: set identity headers, remove the rest
+    S-->>E: continue: set identity headers
     E->>O: GET https://example.com/page
     O-->>E: 200
     E-->>C: 200
@@ -51,8 +51,9 @@ sequenceDiagram
 6. **Crawl-delay.** A request that comes sooner than the origin's `Crawl-delay` after the last one sent is refused
    with `429`: see [robots.txt](robots-txt.md#crawl-delay). It's the last check, so only a request that goes out
    counts. crawl-signer's own fetches skip it.
-7. **Headers.** crawl-signer tells Envoy which headers to set and which to remove. The route stays as Envoy chose
-   it; the route config removes the scheme header and the headers Envoy added itself.
+7. **Headers.** crawl-signer tells Envoy which identity headers to set, and leaves the others as the caller sent
+   them. The route stays as Envoy chose it; the route config removes the scheme header, the caller's private headers
+   and the headers Envoy added itself.
 
 Envoy's dynamic forward proxy then resolves the name, opens the connection (TLS, with the origin's certificate
 checked, for https) and sends the request. The answer goes back to the caller unchanged.

@@ -78,7 +78,8 @@ parts, which the [security model](../../SECURITY.md#environment-properties) reli
 - the `ext_proc` filter, first, with `failure_mode_allow: false` and the processing mode, attributes and timeouts the
   [Envoy interface](../reference/envoy-interface.md#what-envoy-must-send) lists;
 - the routes that choose the cluster by the [scheme header](../reference/config.md#scheme_header) and remove it,
-  `x-forwarded-proto` and Envoy's own headers;
+  `x-forwarded-proto`, Envoy's own headers and every header your callers must not pass on: crawl-signer removes none
+  of them;
 - the `crawl.internal` metadata on the internal listener, and on no other;
 - an access log with the `crawl` metadata, to know who sent what.
 

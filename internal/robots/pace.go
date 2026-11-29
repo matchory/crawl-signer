@@ -47,10 +47,13 @@ func (p *Pacer) Hold(o Origin, d time.Duration) {
 	if !ok || d <= 0 {
 		return
 	}
-	until := p.now().Add(min(d, p.maxHold))
+	now := p.now()
+	until := now.Add(min(d, p.maxHold))
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Pace sweeps too, but isn't called with skip_robots_txt set.
+	p.sweep(now)
 	if until.After(p.until[o.key()]) {
 		p.until[o.key()] = until
 	}

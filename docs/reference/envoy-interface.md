@@ -9,6 +9,7 @@ is a configuration that meets every requirement; the end-to-end test runs it unc
 | Setting | Value | Why |
 | --- | --- | --- |
 | `processing_mode.request_header_mode` | `SEND` | The verdict is made on the request headers |
+| `processing_mode.response_header_mode` | `SEND` | crawl-signer reads an origin's `Retry-After` on a `429` or `503` |
 | other `processing_mode` fields | `SKIP` or `NONE` | crawl-signer answers other phases with "continue", so sending them only costs time |
 | `request_attributes` | `source.address`, `xds.listener_metadata.filter_metadata["crawl"]["internal"]` | The caller's address, for [`tailscale_whois`](config.md#tailscale_whois), and the [internal listener's](#the-internal-listener) mark as a bool |
 | `failure_mode_allow` | `false` | Without it, a request crawl-signer doesn't answer leaves unchecked and unsigned |
@@ -47,7 +48,7 @@ itself, and the caller's private headers, such as `Cookie`, `Authorization`, for
 
 An immediate response with an empty body, the status below, the header [`refusal_header`](config.md#refusal_header)
 (`X-Crawl-Gateway-Refusal` by default) set to the reason, and the response code details `crawl_gateway_<reason>`.
-A `crawl-delay` refusal also has `Retry-After`.
+A `crawl-delay` or `retry-after` refusal also has `Retry-After`.
 
 | Reason | Status | When |
 | --- | --- | --- |
@@ -59,11 +60,21 @@ A `crawl-delay` refusal also has `Retry-After`.
 | `robots` | 403 | robots.txt disallows the path |
 | `robots-unavailable` | 403 | robots.txt can't be fetched and no usable copy is cached |
 | `crawl-delay` | 429 | The last request let through to the origin was less than its `Crawl-delay` ago. `Retry-After` gives the seconds left |
+| `retry-after` | 429 | The origin answered `429` or `503` with a `Retry-After` that hasn't passed. `Retry-After` gives the seconds left |
 | `signing` | 503 | The signing key gave no signature and none is cached |
 
 The [security model](../../SECURITY.md#g2-only-a-get-or-head-without-a-body-to-a-hostname-or-a-public-address-on-the-schemes-default-port)
 lists exactly which addresses count as internal. When crawl-signer itself doesn't answer, Envoy answers `500`
 without the refusal header.
+
+### A response
+
+crawl-signer answers every response with "continue" and never changes one. For a request it let through, a `429` or
+`503` with `Retry-After`, in seconds or as an HTTP date, holds the origin for that long, at most
+[`max_retry_after_seconds`](config.md#max_retry_after_seconds): requests to it are refused as `retry-after` until
+then. `failure_mode_allow: false` applies to responses as well, so a crawl-signer that doesn't answer at all turns a
+response into a `500`. When crawl-signer stops, it waits 10 seconds for the responses still due: a request whose
+origin answers later gets a `500`, though the origin received it.
 
 ## Dynamic metadata
 

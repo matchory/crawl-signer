@@ -29,8 +29,9 @@ none.
 
 The guarantees hold with the default configuration. Two switches give parts of
 them up, for operators who ensure them elsewhere: `skip_robots_txt` gives up
-G3 and G8, and `allow_internal_targets` the refusal of internal addresses in
-G2, which then rests on E3 alone.
+G3 and G8's Crawl-delay, while the pause on `Retry-After` still holds, and
+`allow_internal_targets` the refusal of internal addresses in G2, which then
+rests on E3 alone.
 
 A *caller* is a program that sends requests through the gateway. An *origin*
 is a site the gateway sends them to.
@@ -153,7 +154,7 @@ crawl-signer skips robots.txt only for a request whose listener metadata has
 wait on themselves. No header or attribute a caller sends can set it, and a
 request without the attribute is checked.
 
-### G8: Requests to an origin are at least its Crawl-delay apart
+### G8: Requests to an origin are at least its Crawl-delay apart, and pause when it asks
 
 Attackers: a caller.
 Assumes: E1, E6.
@@ -176,6 +177,13 @@ apart from the robots.txt cache: a request before robots.txt was fetched,
 such as the first `/robots.txt`, counts, and an origin dropped from the
 cache keeps its pacing. The state is in memory and starts empty when
 crawl-signer starts.
+
+An origin that answers a request crawl-signer let through, its own robots.txt
+fetches included, with `429` or `503` and `Retry-After` (seconds or an HTTP
+date) is held for that long, capped at `max_retry_after_seconds`, an hour by
+default. Until then every request to it but crawl-signer's own fetches is
+refused with `429 retry-after` and `Retry-After` set to the seconds left,
+`skip_robots_txt` or not. A shorter `Retry-After` doesn't end a longer hold.
 
 ### G9: The key directory signs nothing a requester chooses
 

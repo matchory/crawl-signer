@@ -37,6 +37,9 @@ func TestLoadValid(t *testing.T) {
 	if c.MaxCrawlDelaySeconds != DefaultMaxCrawlDelaySeconds {
 		t.Errorf("max_crawl_delay_seconds defaults to %d", c.MaxCrawlDelaySeconds)
 	}
+	if c.MaxRetryAfterSeconds != DefaultMaxRetryAfterSeconds {
+		t.Errorf("max_retry_after_seconds defaults to %d", c.MaxRetryAfterSeconds)
+	}
 	if c.SchemeHeader != DefaultSchemeHeader || c.RefusalHeader != DefaultRefusalHeader {
 		t.Errorf("scheme_header %q, refusal_header %q", c.SchemeHeader, c.RefusalHeader)
 	}
@@ -105,6 +108,7 @@ func TestLoadRefuses(t *testing.T) {
 		{"scheme_header kept for routing", `"robots_agent"`, `"scheme_header":"x-forwarded-proto","robots_agent"`},
 		{"scheme_header is refusal_header", `"robots_agent"`, `"scheme_header":"x-h","refusal_header":"X-H","robots_agent"`},
 		{"max_crawl_delay_seconds", `"robots_cache_bytes"`, `"max_crawl_delay_seconds":-1,"robots_cache_bytes"`},
+		{"max_retry_after_seconds", `"robots_cache_bytes"`, `"max_retry_after_seconds":-1,"robots_cache_bytes"`},
 		{"no key", `"keyid":"kid","transit":{"address":"unix:///run/bao.sock","key":"web-bot-auth","version":2}`, `"keyid":"kid"`},
 		{"both keys", `"version":2}`, `"version":2},"private_key":{"filename":"k"}`},
 		{"transit keyid", `"keyid":"kid",`, ``},

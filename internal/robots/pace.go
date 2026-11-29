@@ -5,28 +5,74 @@ import (
 	"time"
 )
 
-// Pacer spaces the requests to each origin by its Crawl-delay. It keeps the
-// time of the last request it let through per origin, apart from the
+// Pacer spaces the requests to each origin by its Crawl-delay, and holds
+// them back while the origin has asked for a pause with Retry-After. It keeps
+// the time of the last request it let through per origin, apart from the
 // robots.txt cache, so neither an origin dropped from the cache nor a request
 // that came before robots.txt was fetched escapes it.
 type Pacer struct {
-	delay func(Origin) time.Duration
-	max   time.Duration
-	now   func() time.Time
+	delay   func(Origin) time.Duration
+	max     time.Duration
+	maxHold time.Duration
+	now     func() time.Time
 
 	mu        sync.Mutex
 	last      map[string]time.Time
+	until     map[string]time.Time
 	lastSweep time.Time
 }
 
 // NewPacer returns a Pacer that reads an origin's Crawl-delay from delay,
-// such as Cache.Delay, and caps it at maxDelay.
+// such as Cache.Delay, and caps it at maxDelay, and caps a hold at maxHold.
 func NewPacer(
 	delay func(Origin) time.Duration,
-	maxDelay time.Duration,
+	maxDelay, maxHold time.Duration,
 	now func() time.Time,
 ) *Pacer {
-	return &Pacer{delay: delay, max: maxDelay, now: now, last: map[string]time.Time{}}
+	return &Pacer{
+		delay:   delay,
+		max:     maxDelay,
+		maxHold: maxHold,
+		now:     now,
+		last:    map[string]time.Time{},
+		until:   map[string]time.Time{},
+	}
+}
+
+// Hold records that o asked for no request for d, as a Retry-After on a 429
+// or 503 does; d is capped at maxHold. A shorter hold doesn't cut a longer
+// one short.
+func (p *Pacer) Hold(o Origin, d time.Duration) {
+	o, ok := canonical(o)
+	if !ok || d <= 0 {
+		return
+	}
+	now := p.now()
+	until := now.Add(min(d, p.maxHold))
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// Pace sweeps too, but isn't called with skip_robots_txt set.
+	p.sweep(now)
+	if until.After(p.until[o.key()]) {
+		p.until[o.key()] = until
+	}
+}
+
+// Held returns how long o's hold has left, zero without one.
+func (p *Pacer) Held(o Origin) time.Duration {
+	o, ok := canonical(o)
+	if !ok {
+		return 0
+	}
+	now := p.now()
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if until, ok := p.until[o.key()]; ok && now.Before(until) {
+		return until.Sub(now)
+	}
+	return 0
 }
 
 // Pace is called for each request robots.txt allows. If the origin's
@@ -53,7 +99,8 @@ func (p *Pacer) Pace(o Origin) time.Duration {
 }
 
 // sweep forgets, at most once a second, the origins whose last request is
-// at least the cap ago: no delay can refuse their next one.
+// at least the cap ago, and the holds that have ended: neither can refuse
+// another request.
 func (p *Pacer) sweep(now time.Time) {
 	if now.Sub(p.lastSweep) < time.Second {
 		return
@@ -62,6 +109,11 @@ func (p *Pacer) sweep(now time.Time) {
 	for k, t := range p.last {
 		if now.Sub(t) >= p.max {
 			delete(p.last, k)
+		}
+	}
+	for k, t := range p.until {
+		if !now.Before(t) {
+			delete(p.until, k)
 		}
 	}
 }

@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An origin's `Retry-After` on a `429` or `503` holds requests to it, at most
+  `max_retry_after_seconds` (an hour by default): they are refused as
+  `429 retry-after` until it has passed. `ext_proc` must send response
+  headers (`response_header_mode: SEND`), as `examples/envoy.yaml` does.
 - `skip_robots_txt` turns off robots.txt and Crawl-delay, and
   `allow_internal_targets` lets literal internal addresses through, for
   operators who apply them elsewhere. Both are off by default.

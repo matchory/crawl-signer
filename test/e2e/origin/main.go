@@ -159,6 +159,15 @@ func handler(site http.Handler, publicKey func() ed25519.PublicKey) http.Handler
 			return
 		}
 
+		// A request with the query parameter busy is asked to wait, as a
+		// site that rate-limits would.
+		if r.URL.Query().Has("busy") {
+			w.Header().Set("Retry-After", "30")
+			http.Error(w, "busy", http.StatusTooManyRequests)
+
+			return
+		}
+
 		a := answer{Host: r.Host, Path: r.URL.RequestURI(), TLS: r.TLS != nil, Headers: r.Header}
 
 		a.Signature = "valid"

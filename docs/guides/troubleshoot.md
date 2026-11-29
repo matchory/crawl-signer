@@ -40,6 +40,12 @@ sudo -u crawl-signer curl -sS -D - -o /dev/null --unix-socket /run/envoy/interna
 A refusal header in that answer means the gateway refused its own fetch, and its reason tells you why. Otherwise the
 status is the origin's. crawl-signer retries after 5 minutes, doubling up to an hour.
 
+### `retry-after`
+
+The origin answered an earlier request with `429` or `503` and a `Retry-After` that hasn't passed: it asked for a
+pause, and every caller of the gateway now waits for it. Wait for `Retry-After` seconds; restarting crawl-signer
+forgets the pause.
+
 ### `crawl-delay`
 
 The origin's robots.txt has a `Crawl-delay`, and the last request through the gateway to it was more recent than that.

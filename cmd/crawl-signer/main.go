@@ -82,6 +82,7 @@ func run(path string) error {
 	pacer := robots.NewPacer(
 		cache.Delay,
 		time.Duration(cfg.MaxCrawlDelaySeconds)*time.Second,
+		time.Duration(cfg.MaxRetryAfterSeconds)*time.Second,
 		time.Now,
 	)
 	m.Cache(cache)
@@ -154,8 +155,11 @@ func run(path string) error {
 	if dirSrv != nil {
 		dirSrv.Close()
 	}
-	// Each ext_proc stream is one HTTP request, so draining is quick; the
-	// timer only cuts off a stuck stream.
+	// A stream lasts until the origin's response headers arrive, which can
+	// take up to the route timeout. Waiting that long would refuse every new
+	// request meanwhile, since the stopped server takes no new streams, so a
+	// slow origin's response turns into a 500 instead; envoy-interface.md
+	// says so.
 	t := time.AfterFunc(10*time.Second, g.Stop)
 	defer t.Stop()
 	g.GracefulStop()

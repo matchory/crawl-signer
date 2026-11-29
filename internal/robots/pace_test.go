@@ -15,7 +15,7 @@ func newPaced(t *testing.T, bodies map[string]string, maxBytes int64) (*Cache, *
 		return Result{Status: 200, Body: []byte(bodies[o.Authority])}, nil
 	})
 	c := NewCache(f, agent, maxBytes, clk.now)
-	return c, NewPacer(c.Delay, time.Minute, clk.now), clk
+	return c, NewPacer(c.Delay, time.Minute, time.Hour, clk.now), clk
 }
 
 // Guards: G8
@@ -145,5 +145,59 @@ func TestPaceForgets(t *testing.T) {
 	defer p.mu.Unlock()
 	if _, ok := p.last[example.key()]; ok || len(p.last) != 1 {
 		t.Fatalf("Pacer holds %v", p.last)
+	}
+}
+
+// A Retry-After holds the origin, capped, and a shorter one doesn't end a
+// longer one.
+func TestHold(t *testing.T) {
+	_, p, clk := newPaced(t, nil, 1<<20)
+	other := Origin{Scheme: "https", Authority: "other.example"}
+
+	p.Hold(example, 2*time.Minute)
+	if got := p.Held(example); got != 2*time.Minute {
+		t.Errorf("held %v, want 2m", got)
+	}
+	if got := p.Held(other); got != 0 {
+		t.Errorf("another origin held %v", got)
+	}
+	// The cache key: another spelling of the same origin is held too.
+	if got := p.Held(Origin{Scheme: "HTTPS", Authority: "Example.com:443"}); got != 2*time.Minute {
+		t.Errorf("held %v for another spelling", got)
+	}
+
+	p.Hold(example, time.Minute)
+	if got := p.Held(example); got != 2*time.Minute {
+		t.Errorf("a shorter hold cut it to %v", got)
+	}
+
+	p.Hold(other, 48*time.Hour)
+	if got := p.Held(other); got != time.Hour {
+		t.Errorf("held %v, want the 1h cap", got)
+	}
+
+	clk.advance(2 * time.Minute)
+	if got := p.Held(example); got != 0 {
+		t.Errorf("held %v after it ended", got)
+	}
+
+	// An ended hold is forgotten with the next sweep.
+	p.Pace(example)
+	p.mu.Lock()
+	_, kept := p.until[example.key()]
+	p.mu.Unlock()
+	if kept {
+		t.Error("an ended hold was kept")
+	}
+
+	// Hold sweeps as well, for a server that never calls Pace.
+	p.Hold(other, time.Second)
+	clk.advance(time.Hour)
+	p.Hold(example, time.Minute)
+	p.mu.Lock()
+	_, kept = p.until[other.key()]
+	p.mu.Unlock()
+	if kept {
+		t.Error("an ended hold was kept without Pace")
 	}
 }

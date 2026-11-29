@@ -5,7 +5,7 @@ crawl-signer has four kinds of test. Each answers a different question, and CI r
 | Kind | Where | Runs | Answers |
 | --- | --- | --- | --- |
 | Unit | `*_test.go` in each package | `make test`, on every push | Does each rule, cache and conversion behave as specified? |
-| Fuzz | `fuzz_test.go` in `rules`, `sign`, `robots` and `extproc` | weekly, 10 minutes per target | Does any input make crawl-signer accept what it must refuse, sign what it mustn't, or crash? |
+| Fuzz | `fuzz_test.go` in `rules`, `authority`, `sign`, `robots` and `extproc` | weekly, 10 minutes per target | Does any input make crawl-signer accept what it must refuse, sign what it mustn't, or crash? |
 | Guarantee check | `guarantees_test.go` | `make test`, on every push | Does every guarantee in [Guarantees](reference/guarantees.md) have a test that proves it? |
 | End-to-end | `test/e2e/run.sh` | `make e2e`, on every pull request | Do Envoy, crawl-signer and a signing key together send what a verifier accepts, and refuse what they should? |
 
@@ -25,8 +25,10 @@ the robots.txt fetcher are tested against HTTP servers on Unix sockets.
 ```bash
 go test -run='^$' -fuzz='^FuzzCheck$' -fuzztime=30s ./internal/rules/
 go test -run='^$' -fuzz='^FuzzSignatureAuthority$' -fuzztime=30s ./internal/sign/
-go test -run='^$' -fuzz='^FuzzCanonicalAuthority$' -fuzztime=30s ./internal/sign/
+go test -run='^$' -fuzz='^FuzzCanonical$' -fuzztime=30s ./internal/authority/
+go test -run='^$' -fuzz='^FuzzPlain$' -fuzztime=30s ./internal/authority/
 go test -run='^$' -fuzz='^FuzzParse$' -fuzztime=30s ./internal/robots/
+go test -run='^$' -fuzz='^FuzzMatches$' -fuzztime=30s ./internal/robots/
 go test -run='^$' -fuzz='^FuzzDisallowAll$' -fuzztime=30s ./internal/robots/
 go test -run='^$' -fuzz='^FuzzMaxAge$' -fuzztime=30s ./internal/robots/
 go test -run='^$' -fuzz='^FuzzHeaders$' -fuzztime=30s ./internal/extproc/

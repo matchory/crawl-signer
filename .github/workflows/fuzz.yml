@@ -22,8 +22,10 @@ jobs:
         include:
           - { package: ./internal/rules, target: FuzzCheck }
           - { package: ./internal/sign, target: FuzzSignatureAuthority }
-          - { package: ./internal/sign, target: FuzzCanonicalAuthority }
+          - { package: ./internal/authority, target: FuzzCanonical }
+          - { package: ./internal/authority, target: FuzzPlain }
           - { package: ./internal/robots, target: FuzzParse }
+          - { package: ./internal/robots, target: FuzzMatches }
           - { package: ./internal/robots, target: FuzzDisallowAll }
           - { package: ./internal/robots, target: FuzzMaxAge }
           - { package: ./internal/extproc, target: FuzzHeaders }

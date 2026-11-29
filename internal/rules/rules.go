@@ -194,7 +194,7 @@ func splitHostPort(a string) (string, string, bool, bool) {
 }
 
 // hostChar accepts what IDNA's lookup profile accepts in an A-label name.
-// An underscore isn't one of them: sign.CanonicalAuthority would refuse it.
+// An underscore isn't one of them: authority.Canonical would refuse it.
 func hostChar(c rune) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
 		c == '-' || c == '.'

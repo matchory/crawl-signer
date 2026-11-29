@@ -17,7 +17,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/matchory/crawl-signer/internal/config"
 	"github.com/matchory/crawl-signer/internal/robots"
 	"github.com/matchory/crawl-signer/internal/rules"
 )
@@ -113,10 +112,9 @@ func (f *fakeSigner) Headers(_ context.Context, authority string) ([]rules.Heade
 	}, nil
 }
 
-var cfg = config.Config{
+var cfg = Options{
 	UserAgent: "Mozilla/5.0 (compatible; ExampleBot/1.0)", From: "bot@example.com",
-	SchemeHeader: "x-route-scheme", RefusalHeader: "x-refusal",
-	SigningKey: config.SigningKey{KeyID: "K"},
+	SchemeHeader: "x-route-scheme", RefusalHeader: "x-refusal", KeyID: "K",
 }
 
 type fixture struct {

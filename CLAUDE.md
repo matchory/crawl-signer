@@ -36,6 +36,7 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 | --- | --- |
 | `internal/rules` | Static request rules; standard library only |
 | `internal/robots` | robots.txt parsing (grobotstxt), the per-origin cache, the fetcher through Envoy's internal listener, and the Crawl-delay `Pacer` |
+| `internal/authority` | The canonical authority that keys the caches, and the `@authority` a signature covers |
 | `internal/sign` | Signature bases (`Params`), the `Window` that caches and refreshes signatures, and the `Backend`s: `LocalKey` and `Transit` |
 | `internal/directory` | The signed key directory `directory_listen` serves |
 | `internal/extproc` | The ext_proc server: one verdict per request, header mutation, dynamic metadata |
@@ -58,7 +59,7 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 - Fail closed. Anything crawl-signer can't decide on is refused.
 - Don't clear the route cache, and don't remove headers beyond a caller's `From`: a route may match them, and Envoy
   matches no route without `x-forwarded-proto`. The end-to-end test catches this; unit tests don't.
-- Two authority forms (`internal/sign/base.go`): `CanonicalAuthority` keys the caches; `SignatureAuthority` is
+- Two authority forms (`internal/authority`): `Canonical` keys the caches; `Signature` is
   `@authority` and keeps a trailing dot, because Envoy forwards it as received.
 - `Signature-Agent` is the structured-string form (`"https://…"`, no `key` parameter): Cloudflare fails the
   dictionary form of later drafts.

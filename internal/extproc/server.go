@@ -18,10 +18,9 @@ import (
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/matchory/crawl-signer/internal/config"
+	"github.com/matchory/crawl-signer/internal/authority"
 	"github.com/matchory/crawl-signer/internal/robots"
 	"github.com/matchory/crawl-signer/internal/rules"
-	"github.com/matchory/crawl-signer/internal/sign"
 )
 
 const (
@@ -55,7 +54,7 @@ type Signer interface {
 type Server struct {
 	extprocv3.UnimplementedExternalProcessorServer
 
-	cfg    config.Config
+	opts   Options
 	robots Robots
 	pacer  Pacer
 	signer Signer
@@ -65,10 +64,23 @@ type Server struct {
 	Count func(verdict string)
 }
 
-// New returns a Server. cfg.SigningKey.KeyID must be the key's resolved
-// keyid.
-func New(cfg config.Config, r Robots, p Pacer, s Signer) *Server {
-	return &Server{cfg: cfg, robots: r, pacer: p, signer: s, now: time.Now}
+// Options is what the Server needs from the configuration.
+type Options struct {
+	// KeyID is the signing key's keyid, for the metadata.
+	KeyID         string
+	UserAgent     string
+	From          string
+	SchemeHeader  string
+	RefusalHeader string
+	// SkipRobotsTxt turns off robots.txt and Crawl-delay.
+	SkipRobotsTxt bool
+	// AllowInternalTargets lets through literal internal addresses.
+	AllowInternalTargets bool
+}
+
+// New returns a Server.
+func New(opts Options, r Robots, p Pacer, s Signer) *Server {
+	return &Server{opts: opts, robots: r, pacer: p, signer: s, now: time.Now}
 }
 
 // Process answers the messages of one ext_proc stream, which carries one
@@ -184,11 +196,11 @@ func (s *Server) requestHeaders(
 	req *extprocv3.ProcessingRequest,
 	h *extprocv3.HttpHeaders,
 ) (*extprocv3.ProcessingResponse, *robots.Origin) {
-	md := map[string]any{"keyid": s.cfg.SigningKey.KeyID}
+	md := map[string]any{"keyid": s.opts.KeyID}
 
 	internal := onInternalListener(req.GetAttributes())
 
-	r := parseHeaders(h, s.cfg.SchemeHeader)
+	r := parseHeaders(h, s.opts.SchemeHeader)
 
 	scheme, ok := upstreamScheme(r.schemes)
 	if !ok {
@@ -202,13 +214,13 @@ func (s *Server) requestHeaders(
 		Path:          r.path,
 		Headers:       r.headers,
 		Body:          !h.GetEndOfStream(),
-		AllowInternal: s.cfg.AllowInternalTargets,
+		AllowInternal: s.opts.AllowInternalTargets,
 	})
 	if !v.OK {
 		return s.refuse(md, v.Status, v.Reason), nil
 	}
 
-	canon := sign.CanonicalAuthority(scheme, r.authority)
+	canon := authority.Canonical(scheme, r.authority)
 	if canon == "" {
 		return s.refuse(md, http.StatusForbidden, "target"), nil
 	}
@@ -218,7 +230,7 @@ func (s *Server) requestHeaders(
 		return s.refuse(md, http.StatusForbidden, reason), nil
 	}
 
-	sigAuthority := sign.SignatureAuthority(scheme, r.authority)
+	sigAuthority := authority.Signature(scheme, r.authority)
 	if sigAuthority == "" {
 		return s.refuse(md, http.StatusForbidden, "target"), nil
 	}
@@ -267,7 +279,7 @@ func (s *Server) pace(
 		return s.refuse(md, http.StatusTooManyRequests, "retry-after", retryAfter(wait))
 	}
 
-	if s.cfg.SkipRobotsTxt {
+	if s.opts.SkipRobotsTxt {
 		return nil
 	}
 
@@ -357,7 +369,7 @@ func (s *Server) robotsVerdict(
 		return ""
 	}
 
-	if s.cfg.SkipRobotsTxt {
+	if s.opts.SkipRobotsTxt {
 		md["robots"] = "off"
 
 		return ""
@@ -383,9 +395,9 @@ func (s *Server) robotsVerdict(
 // send is Envoy's route config to decide. A caller's From goes when none is
 // configured, so the request never names someone else.
 func (s *Server) mutation(sig, headers []rules.Header) *extprocv3.HeaderMutation {
-	set := []rules.Header{{Name: "user-agent", Value: s.cfg.UserAgent}}
-	if s.cfg.From != "" {
-		set = append(set, rules.Header{Name: fromHeader, Value: s.cfg.From})
+	set := []rules.Header{{Name: "user-agent", Value: s.opts.UserAgent}}
+	if s.opts.From != "" {
+		set = append(set, rules.Header{Name: fromHeader, Value: s.opts.From})
 	}
 
 	set = append(set, sig...)
@@ -395,7 +407,7 @@ func (s *Server) mutation(sig, headers []rules.Header) *extprocv3.HeaderMutation
 		mut.SetHeaders = append(mut.SetHeaders, header(strings.ToLower(x.Name), x.Value))
 	}
 
-	if s.cfg.From == "" &&
+	if s.opts.From == "" &&
 		slices.ContainsFunc(headers, func(h rules.Header) bool { return h.Name == fromHeader }) {
 		mut.RemoveHeaders = []string{fromHeader}
 	}
@@ -438,7 +450,7 @@ func (s *Server) refuse(
 				Status: &typev3.HttpStatus{Code: typev3.StatusCode(status)},
 				Headers: &extprocv3.HeaderMutation{
 					SetHeaders: append(
-						[]*corev3.HeaderValueOption{header(s.cfg.RefusalHeader, reason)},
+						[]*corev3.HeaderValueOption{header(s.opts.RefusalHeader, reason)},
 						extra...,
 					),
 				},

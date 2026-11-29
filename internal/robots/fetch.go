@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/matchory/crawl-signer/internal/sign"
+	"github.com/matchory/crawl-signer/internal/authority"
 )
 
 const (
@@ -103,7 +103,7 @@ func redirectTarget(from *url.URL, loc string) (*url.URL, bool) {
 		next.EscapedPath() != robotsPath || next.RawQuery != "" || next.ForceQuery {
 		return nil, false
 	}
-	auth := sign.CanonicalAuthority(next.Scheme, next.Host)
+	auth := authority.Canonical(next.Scheme, next.Host)
 	if auth == "" {
 		return nil, false
 	}

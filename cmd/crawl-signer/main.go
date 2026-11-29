@@ -60,7 +60,6 @@ func run(path string) error {
 	if err != nil {
 		return err
 	}
-	cfg.SigningKey.KeyID = keyid
 	backend = logged(m.Backend(backend), "signing_key")
 
 	signer := sign.NewSigner(
@@ -87,7 +86,15 @@ func run(path string) error {
 	)
 	m.Cache(cache)
 
-	srv := extproc.New(cfg, cache, pacer, signer)
+	srv := extproc.New(extproc.Options{
+		KeyID:                keyid,
+		UserAgent:            cfg.UserAgent,
+		From:                 cfg.From,
+		SchemeHeader:         cfg.SchemeHeader,
+		RefusalHeader:        cfg.RefusalHeader,
+		SkipRobotsTxt:        cfg.SkipRobotsTxt,
+		AllowInternalTargets: cfg.AllowInternalTargets,
+	}, cache, pacer, signer)
 	srv.Count = m.Verdict
 
 	if err := os.Remove(cfg.Listen); err != nil && !errors.Is(err, os.ErrNotExist) {

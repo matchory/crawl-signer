@@ -42,11 +42,15 @@ func main() {
 	check := flag.Bool("healthcheck", false,
 		"ask the running crawl-signer whether it serves, and exit 0 if it does")
 	flag.Parse()
-	do := run
+	var err error
 	if *check {
-		do = healthcheck
+		err = healthcheck(*path)
+	} else {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		err = run(ctx, *path)
+		stop()
 	}
-	if err := do(*path); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "crawl-signer:", err)
 		os.Exit(1)
 	}
@@ -77,7 +81,8 @@ func healthcheck(path string) error {
 	return nil
 }
 
-func run(path string) error {
+// run serves until ctx ends, then stops gracefully.
+func run(ctx context.Context, path string) error {
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err
@@ -91,7 +96,7 @@ func run(path string) error {
 	m := metrics.New(reg)
 	m.BuildInfo(version)
 
-	backend, pub, keyid, err := signingBackend(context.Background(), cfg.SigningKey)
+	backend, pub, keyid, err := signingBackend(ctx, cfg.SigningKey)
 	if err != nil {
 		return err
 	}
@@ -135,7 +140,7 @@ func run(path string) error {
 	if err := os.Remove(cfg.Listen); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	lis, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", cfg.Listen)
+	lis, err := (&net.ListenConfig{}).Listen(ctx, "unix", cfg.Listen)
 	if err != nil {
 		return err
 	}
@@ -157,7 +162,7 @@ func run(path string) error {
 	var dirSrv *http.Server
 	if cfg.DirectoryListen != "" {
 		dirSrv, err = directoryServer(
-			context.Background(),
+			ctx,
 			cfg,
 			directory.Key{Backend: backend, Public: pub},
 			m,
@@ -178,13 +183,11 @@ func run(path string) error {
 	}
 	slog.Info("crawl-signer started", "version", version, "listen", cfg.Listen, "keyid", keyid)
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	select {
 	case err := <-errc:
 		g.Stop()
 		return err
-	case <-sig:
+	case <-ctx.Done():
 	}
 	slog.Info("crawl-signer stopping")
 	hs.Shutdown()

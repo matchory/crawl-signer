@@ -356,7 +356,13 @@ func pause(h *extprocv3.HttpHeaders, now time.Time) (time.Duration, bool) {
 		return 0, false
 	}
 
-	if secs, err := strconv.ParseInt(after, 10, 64); err == nil {
+	// RFC 9110 10.2.3: delay-seconds is 1*DIGIT, so no sign; a value too
+	// large to parse is as long as can be, and the hold's cap applies.
+	if strings.Trim(after, "0123456789") == "" {
+		secs, err := strconv.ParseInt(after, 10, 64)
+		if err != nil {
+			secs = math.MaxInt64
+		}
 		return time.Duration(min(secs, int64(math.MaxInt64/time.Second))) * time.Second, secs > 0
 	}
 

@@ -81,6 +81,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Retry-After` accepts digits only, as RFC 9110 defines delay-seconds:
+  `+30` no longer holds an origin, and a value too large to parse holds it
+  for `max_retry_after_seconds` instead of being ignored.
 - `examples/envoy.yaml` raises the circuit breakers of the crawl-signer and
   forward proxy clusters, and of the DNS cache, to 16384. Each ext_proc
   stream lasts the whole crawl, so Envoy's default of 1024 turned crawl 1025

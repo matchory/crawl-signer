@@ -151,9 +151,10 @@ scheme the route chose. crawl-signer sends it with its own robots.txt fetches of
 it before the request leaves. It can't be a header crawl-signer sets or Envoy needs: `Host`, `X-Forwarded-Proto`,
 `User-Agent`, `From`, the signature headers, or `refusal_header`.
 
-Change the route's header when you change this one. If the route still chooses by `X-Crawl-Scheme: http`, a request
-that sends it goes out over plain http, while crawl-signer, seeing no `scheme_header`, checks the https origin's
-robots.txt and signs for https.
+Change the route's match and its `request_headers_to_remove` when you change this one. If the route still chooses by
+`X-Crawl-Scheme: http`, a request that sends it goes out over plain http, while crawl-signer, seeing no
+`scheme_header`, checks the https origin's robots.txt and signs for https. If the route doesn't remove the new header,
+it reaches the origin.
 
 ## `refusal_header`
 

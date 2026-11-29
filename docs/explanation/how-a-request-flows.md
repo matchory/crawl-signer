@@ -38,8 +38,8 @@ sequenceDiagram
    ([`scheme_header`](../reference/config.md#scheme_header)). Envoy has already chosen the route by the same header.
    Callers send `http://` URLs either way: an `https://` URL would make the client open a `CONNECT` tunnel, which
    hides the request from the gateway and is refused.
-2. **Rules.** The method, body, port and target, as the
-   [guarantees](../reference/guarantees.md#c3-only-a-fetch-leaves-get-or-head-without-a-body-to-a-public-host-on-the-schemes-default-port)
+2. **Rules.** The method, body, port and target, as
+   [C3](../reference/guarantees.md#c3-only-a-fetch-leaves-get-or-head-without-a-body-to-a-public-host-on-the-schemes-default-port)
    lists them. They need nothing outside the request, so they run first and refuse cheaply.
 3. **robots.txt.** From the cache, or fetched through Envoy: see [robots.txt](robots-txt.md). crawl-signer's own
    fetches, which arrive on Envoy's [internal listener](../reference/envoy-interface.md#the-internal-listener), skip

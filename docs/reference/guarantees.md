@@ -105,8 +105,9 @@ the scheme crawl-signer checked and signed for (E1).
 Relies on: E1.
 
 `User-Agent`, `Signature-Agent`, `Signature-Input` and `Signature` are always the gateway's own, and so is `From`: the
-configured one, or none, so a request never names someone else. A caller's copies of these headers are replaced, never
-passed on. crawl-signer changes no other header; Web Bot Auth doesn't limit what a bot may ask for.
+configured one, or none, so a request never names someone else. A caller's copies of these headers are replaced, or
+removed when no `From` is configured, never passed on. crawl-signer changes no other header; Web Bot Auth doesn't
+limit what a bot may ask for.
 
 ### I3: A signature covers exactly the authority the request goes to, and names its key
 
@@ -154,7 +155,7 @@ Envoy's to record, from the connection (E1).
 | E5 | Only intended callers can reach the callers' listener | operator |
 | E6 | One crawl-signer instance answers for the requests to an origin; each instance paces only what it lets through | operator |
 
-E5 is about cost and about who may speak under your bot's name: any caller gets only what C1 to C4 allow.
+E5 is about cost and about who may speak under your bot's name: any caller gets only what the guarantees allow.
 
 ## What crawl-signer leaves to others
 

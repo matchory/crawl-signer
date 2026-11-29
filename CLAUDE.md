@@ -21,7 +21,7 @@ make e2e     # Envoy + crawl-signer + OpenBao + verifying origin in Docker; Linu
 
 ```bash
 go test ./internal/robots/ -run TestTTL                 # one package, one group
-go test -v -run TestEveryGuaranteeIsGuarded .           # which tests guard each G<n>
+go test -v -run TestEveryGuaranteeIsGuarded .           # which tests guard each C<n> and I<n>
 go test -run='^$' -fuzz='^FuzzCheck$' -fuzztime=30s ./internal/rules/
 golangci-lint fmt                                       # format (gofumpt, gci, golines)
 ENVOY_VERSION=1.39.6 test/e2e/run.sh                    # e2e against another Envoy

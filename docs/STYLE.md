@@ -83,7 +83,8 @@ Use one term for one concept.
 - Don't write dates or provisional text such as "still to be tested". History belongs in `CHANGELOG.md`.
 
 `docs/reference/guarantees.md` holds the guarantees and the environment properties they rely on. A test reads its
-`### C<n>:` and `### I<n>:` headings, so don't change their format. `SECURITY.md` holds only the reporting policy.
+`### C<n>:` and `### I<n>:` headings, so don't change their format. `SECURITY.md` holds the reporting policy and
+points to the guarantees.
 
 ## Before and after
 

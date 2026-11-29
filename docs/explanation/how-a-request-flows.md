@@ -38,8 +38,8 @@ sequenceDiagram
    ([`scheme_header`](../reference/config.md#scheme_header)). Envoy has already chosen the route by the same header.
    Callers send `http://` URLs either way: an `https://` URL would make the client open a `CONNECT` tunnel, which
    hides the request from the gateway and is refused.
-2. **Rules.** The method, body, port and target, as the
-   [security model](../../SECURITY.md#g2-only-a-get-or-head-without-a-body-to-a-hostname-or-a-public-address-on-the-schemes-default-port)
+2. **Rules.** The method, body, port and target, as
+   [C3](../reference/guarantees.md#c3-only-a-fetch-leaves-get-or-head-without-a-body-to-a-public-host-on-the-schemes-default-port)
    lists them. They need nothing outside the request, so they run first and refuse cheaply.
 3. **robots.txt.** From the cache, or fetched through Envoy: see [robots.txt](robots-txt.md). crawl-signer's own
    fetches, which arrive on Envoy's [internal listener](../reference/envoy-interface.md#the-internal-listener), skip
@@ -66,5 +66,6 @@ Envoy already does the hard parts of a forward proxy: DNS, connection pooling, T
 limits. crawl-signer adds only the decision and the identity, and holds no connection to an origin. A bug in it
 can refuse requests, but it can't corrupt a response, and Envoy refuses everything when crawl-signer is down.
 
-The price is one gRPC round trip over a Unix socket per request, and Envoy's configuration becoming part of the
-security model: [Deploy with Envoy](../guides/deploy-with-envoy.md) says which parts.
+The price is one gRPC round trip over a Unix socket per request, and Envoy's configuration becoming part of what the
+[guarantees](../reference/guarantees.md) rely on: [Deploy with Envoy](../guides/deploy-with-envoy.md) says which
+parts.

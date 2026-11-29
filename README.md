@@ -75,9 +75,9 @@ docker compose up -d
 
 ## Before you deploy it
 
-Envoy's configuration is part of the security model: crawl-signer can only refuse what Envoy asks it about. Start
+Envoy's configuration is part of what crawl-signer guarantees: it can only refuse what Envoy asks it about. Start
 from [`examples/envoy.yaml`](examples/envoy.yaml), and read [Deploy with Envoy](docs/guides/deploy-with-envoy.md)
-and the [security model](SECURITY.md#security-model) before callers on other hosts use the gateway.
+and the [guarantees](docs/reference/guarantees.md) before callers on other hosts use the gateway.
 
 crawl-signer refuses a request that comes sooner than the origin's `Crawl-delay` allows, with `429` and
 `Retry-After`, but doesn't otherwise limit request rates; that's for your crawlers' scheduler.

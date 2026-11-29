@@ -254,7 +254,7 @@ func mutation(
 	return set, remove
 }
 
-// Guards: G2
+// Guards: C3
 func TestRefusal(t *testing.T) {
 	f := newFixture()
 	r := f.run(t, request(":method", "POST"))
@@ -264,7 +264,7 @@ func TestRefusal(t *testing.T) {
 	}
 }
 
-// Guards: G2
+// Guards: C3
 func TestHostnameDNSCantHoldRefused(t *testing.T) {
 	for _, a := range []string{"a..b.example", strings.Repeat("a", 64) + ".example", "a.xn--.example"} {
 		f := newFixture()
@@ -275,7 +275,7 @@ func TestHostnameDNSCantHoldRefused(t *testing.T) {
 	}
 }
 
-// Guards: G1, G3
+// Guards: C1, I1
 func TestRobotsRefusal(t *testing.T) {
 	for _, c := range []struct {
 		outcome robots.Outcome
@@ -297,7 +297,7 @@ func TestRobotsRefusal(t *testing.T) {
 	}
 }
 
-// Guards: G1, G8
+// Guards: C2, I1
 func TestCrawlDelayRefusal(t *testing.T) {
 	for _, c := range []struct {
 		wait  time.Duration
@@ -323,7 +323,7 @@ func TestCrawlDelayRefusal(t *testing.T) {
 	}
 }
 
-// Guards: G8
+// Guards: C2
 //
 // Only a request that goes out takes a slot, and internal fetches take none.
 func TestPaceOnlyAllowed(t *testing.T) {
@@ -356,7 +356,7 @@ func TestPaceOnlyAllowed(t *testing.T) {
 	}
 }
 
-// Guards: G1
+// Guards: I1
 func TestSigningRefusal(t *testing.T) {
 	f := newFixture()
 	f.signer.err = errors.New("transit down")
@@ -367,7 +367,7 @@ func TestSigningRefusal(t *testing.T) {
 	assertRefusal(t, f.run(t, request()), 503, "signing")
 }
 
-// Guards: G2
+// Guards: C3
 func TestSchemeHeader(t *testing.T) {
 	// Envoy routes by exact value, so crawl-signer accepts no other.
 	for _, v := range []string{"ftp", "", "HTTP", "https "} {
@@ -387,7 +387,7 @@ func TestSchemeHeader(t *testing.T) {
 	}
 }
 
-// Guards: G4
+// Guards: I2
 func TestAllowedMutation(t *testing.T) {
 	f := newFixture()
 	r := f.run(t, request(
@@ -424,7 +424,7 @@ func TestAllowedMutation(t *testing.T) {
 	}
 }
 
-// Guards: G4
+// Guards: I2
 //
 // Without a configured From, a caller's From goes: the request must not name
 // someone else.
@@ -467,7 +467,7 @@ func TestPlainHTTP(t *testing.T) {
 	)
 }
 
-// Guards: G5
+// Guards: I3
 func TestAuthorityFromPseudoHeader(t *testing.T) {
 	f := newFixture()
 	f.run(
@@ -498,7 +498,7 @@ func TestAuthorityFromPseudoHeader(t *testing.T) {
 	}
 }
 
-// Guards: G7
+// Guards: C4
 func TestInternalListener(t *testing.T) {
 	f := newFixture()
 	f.robots.outcome = robots.Disallowed
@@ -541,7 +541,7 @@ func TestEmptyPortRefused(t *testing.T) {
 	}
 }
 
-// Guards: G7
+// Guards: C4
 func TestOnlyListenerMetadataMakesInternal(t *testing.T) {
 	f := newFixture()
 	mutation(t, f.run(t, request()))
@@ -572,7 +572,7 @@ func TestOnlyListenerMetadataMakesInternal(t *testing.T) {
 	}
 }
 
-// Guards: G6
+// Guards: I5
 func TestVerdictCounter(t *testing.T) {
 	f := newFixture()
 	var got []string

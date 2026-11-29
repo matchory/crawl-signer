@@ -2,7 +2,7 @@ package extproc
 
 import "testing"
 
-// Guards: G4
+// Guards: I2
 //
 // FuzzHeaders: whatever headers a caller sends, a request crawl-signer lets
 // through leaves with the gateway's User-Agent, From and signature, and with

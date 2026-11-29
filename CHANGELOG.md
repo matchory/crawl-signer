@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- crawl-signer's promises move from `SECURITY.md` to
+  `docs/reference/guarantees.md`, as compliance (C1 to C4: robots.txt,
+  Crawl-delay and Retry-After, fetches to public hosts only, exemptions only
+  by Envoy's config) and integrity (I1 to I5: nothing unchecked or unsigned,
+  the gateway's identity, what a signature covers, the key directory, the
+  verdict's reasons). `SECURITY.md` keeps the reporting policy. Tests name
+  the new IDs.
 - What works with which clients, and why `CONNECT` tunnels and headless
   browsers stay unsupported; how to run several instances so that each
   origin's pacing holds.

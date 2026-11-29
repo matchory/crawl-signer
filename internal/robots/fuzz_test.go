@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Guards: G3
+// Guards: C1
 //
 // FuzzParse: a robots.txt without a single Disallow line allows every path.
 // The parser accepts misspellings such as "Disalow" and "Dissallow", as

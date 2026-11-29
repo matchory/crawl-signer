@@ -11,30 +11,34 @@ import (
 )
 
 var (
-	// A guarantee is published as a heading: "### G1: A login ...".
-	guaranteeHeading = regexp.MustCompile(`(?m)^### (G[0-9]+): `)
-	// A test names the guarantees it proves: "// Guards: G1, G3".
-	guardMarker = regexp.MustCompile(`(?m)^\s*(?://|#) Guards: (G[0-9]+(?:, G[0-9]+)*)\s*$`)
+	// A guarantee is published as a heading: "### C1: A path ...", C for
+	// compliance, I for integrity.
+	guaranteeHeading = regexp.MustCompile(`(?m)^### ([CI][0-9]+): `)
+	// A test names the guarantees it proves: "// Guards: C1, I1".
+	guardMarker = regexp.MustCompile(`(?m)^\s*(?://|#) Guards: ([CI][0-9]+(?:, [CI][0-9]+)*)\s*$`)
 	// A marker counts only where it marks a test: in Go, the doc comment of a
 	// Test or Fuzz function; in a script, a block of lines that runs a check
 	// before the next blank line.
 	attachedMarker = map[string]*regexp.Regexp{
 		".go": regexp.MustCompile(
-			`(?m)^// Guards: (G[0-9]+(?:, G[0-9]+)*)\n(?://.*\n)*func (?:Test|Fuzz)[A-Z]\w*\(`,
+			`(?m)^// Guards: ([CI][0-9]+(?:, [CI][0-9]+)*)\n(?://.*\n)*func (?:Test|Fuzz)[A-Z]\w*\(`,
 		),
 		".sh": regexp.MustCompile(
-			`(?m)^\s*# Guards: (G[0-9]+(?:, G[0-9]+)*)\n(?:.+\n)*?.*\bcheck `,
+			`(?m)^\s*# Guards: ([CI][0-9]+(?:, [CI][0-9]+)*)\n(?:.+\n)*?.*\bcheck `,
 		),
 	}
 )
 
-// TestEveryGuaranteeIsGuarded fails when SECURITY.md publishes a guarantee
+// guarantees is the page that publishes the guarantees.
+const guarantees = "docs/reference/guarantees.md"
+
+// TestEveryGuaranteeIsGuarded fails when the guarantees page publishes one
 // that no test claims to prove, or a test claims one that is not published.
 // With -v it lists the files guarding each guarantee.
 func TestEveryGuaranteeIsGuarded(t *testing.T) {
 	t.Parallel()
 
-	policy, err := os.ReadFile("SECURITY.md")
+	policy, err := os.ReadFile(guarantees)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +49,7 @@ func TestEveryGuaranteeIsGuarded(t *testing.T) {
 	}
 
 	if len(published) == 0 {
-		t.Fatal("SECURITY.md publishes no guarantee: no heading has the form \"### G1: ...\"")
+		t.Fatal(guarantees + " publishes no guarantee: no heading has the form \"### C1: ...\"")
 	}
 
 	guards := map[string][]string{}
@@ -93,7 +97,7 @@ func TestEveryGuaranteeIsGuarded(t *testing.T) {
 
 	for _, id := range published {
 		if len(guards[id]) == 0 {
-			t.Errorf("%s is published in SECURITY.md, but no test guards it", id)
+			t.Errorf("%s is published in %s, but no test guards it", id, guarantees)
 		}
 
 		t.Logf("%s: %s", id, strings.Join(guards[id], " "))
@@ -102,8 +106,9 @@ func TestEveryGuaranteeIsGuarded(t *testing.T) {
 	for id, files := range guards {
 		if !slices.Contains(published, id) {
 			t.Errorf(
-				"%s is not a guarantee in SECURITY.md, but %s guards it",
+				"%s is not a guarantee in %s, but %s guards it",
 				id,
+				guarantees,
 				strings.Join(files, " "),
 			)
 		}

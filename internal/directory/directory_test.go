@@ -61,7 +61,7 @@ func get(d http.Handler, method, host, path string) *httptest.ResponseRecorder {
 	return w
 }
 
-// Guards: G9
+// Guards: I4
 func TestServesSignedDirectory(t *testing.T) {
 	d, _, _, pub := newDirectory(t)
 	// The Host the reverse proxy forwards doesn't change what is signed.
@@ -126,7 +126,7 @@ func TestOtherRequests(t *testing.T) {
 	}
 }
 
-// Guards: G9
+// Guards: I4
 func TestResigning(t *testing.T) {
 	d, b, c, _ := newDirectory(t)
 	first := fetch(d).Result().Header.Get("Signature")
@@ -144,7 +144,7 @@ func TestResigning(t *testing.T) {
 	}
 }
 
-// Guards: G9
+// Guards: I4
 func TestBackendDown(t *testing.T) {
 	d, b, c, _ := newDirectory(t)
 	b.err = errors.New("down")
@@ -175,7 +175,7 @@ func TestNewRefuses(t *testing.T) {
 	}
 }
 
-// Guards: G9
+// Guards: I4
 //
 // A key published beside the signing key is listed after it, and signs the
 // directory too, each signature with its own keyid.

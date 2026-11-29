@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Guards: G5
+// Guards: I3
 //
 // FuzzSignatureAuthority: whatever authority a caller sends, the
 // signature base has exactly its three lines, so a caller can't make the

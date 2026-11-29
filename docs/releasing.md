@@ -1,8 +1,8 @@
 # Releasing
 
 A release is a `vX.Y.Z` tag on `main` (see `release.yml`). Only repository admins can create one, and the workflow stops
-before building when the tagged commit isn't on `main`. Before tagging, check that crawl-signer's security guarantees hold
-for the commit, as [SECURITY.md](../SECURITY.md) describes them:
+before building when the tagged commit isn't on `main`. Before tagging, check that crawl-signer's guarantees hold for the
+commit, as [Guarantees](reference/guarantees.md) describes them:
 
 1. CI is green on the commit: lint, the Go tests (including the check that every published guarantee is
    guarded), the vulnerability scan, and the end-to-end test on every Envoy version in its matrix. The release
@@ -35,5 +35,5 @@ After it finishes, check the release as a user would: [Verify a release](guides/
 The release notes list the published guarantees and the tests that guard each: paste the output of
 
 ```bash
-go test -v -run TestEveryGuaranteeIsGuarded . | grep ': G'
+go test -v -run TestEveryGuaranteeIsGuarded . | grep -E ': [CI][0-9]'
 ```

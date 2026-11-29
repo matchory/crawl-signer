@@ -63,7 +63,7 @@ A `crawl-delay` or `retry-after` refusal also has `Retry-After`.
 | `retry-after` | 429 | The origin answered `429` or `503` with a `Retry-After` that hasn't passed. `Retry-After` gives the seconds left |
 | `signing` | 503 | The signing key gave no signature and none is cached |
 
-The [security model](../../SECURITY.md#g2-only-a-get-or-head-without-a-body-to-a-hostname-or-a-public-address-on-the-schemes-default-port)
+[C3](guarantees.md#c3-only-a-fetch-leaves-get-or-head-without-a-body-to-a-public-host-on-the-schemes-default-port)
 lists exactly which addresses count as internal. When crawl-signer itself doesn't answer, Envoy answers `500`
 without the refusal header.
 

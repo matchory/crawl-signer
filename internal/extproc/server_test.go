@@ -60,6 +60,7 @@ type fakeRobots struct {
 	paced   []robots.Origin
 	held    time.Duration
 	holds   []hold
+	signals robots.Signals
 }
 
 type hold struct {
@@ -76,6 +77,12 @@ func (f *fakeRobots) Check(
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, robotsCall{o, path})
 	return f.outcome, f.rule
+}
+
+func (f *fakeRobots) Signals(robots.Origin) robots.Signals {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.signals
 }
 
 func (f *fakeRobots) Hold(o robots.Origin, d time.Duration) {
@@ -682,4 +689,30 @@ func TestAllowInternalTargets(t *testing.T) {
 
 	f = newFixture()
 	assertRefusal(t, f.run(t, request(callerAddr, ":authority", "10.0.0.1")), 403, "target")
+}
+
+// The origin's content-usage lines reach the access log, and decide nothing.
+func TestContentSignals(t *testing.T) {
+	f := newFixture()
+	f.robots.signals = robots.Signals{
+		ContentSignal: []string{"search=yes, ai-train=no"},
+		ContentUsage:  []string{"train-ai=n"},
+	}
+	r := f.run(t, request(callerAddr))
+	mutation(t, r)
+	m := meta(t, r)
+	if got := m["content_signal"].GetListValue().
+		AsSlice(); len(got) != 1 ||
+		got[0] != "search=yes, ai-train=no" {
+		t.Errorf("content_signal %v", got)
+	}
+	if got := m["content_usage"].GetListValue().AsSlice(); len(got) != 1 || got[0] != "train-ai=n" {
+		t.Errorf("content_usage %v", got)
+	}
+
+	f = newFixture()
+	m = meta(t, f.run(t, request(callerAddr)))
+	if _, ok := m["content_signal"]; ok {
+		t.Error("content_signal without one")
+	}
 }

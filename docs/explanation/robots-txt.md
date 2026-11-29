@@ -68,6 +68,15 @@ A site can also ask for a pause in the moment: a `429` or `503` with `Retry-Afte
 that long, at most [`max_retry_after_seconds`](../reference/config.md#max_retry_after_seconds), and refuses requests
 to it the same way, as `429 retry-after`. One caller's `429` pauses every caller, since the site sees one bot.
 
+## Content signals
+
+Sites increasingly say in robots.txt what their content may be used for, not only whether it may be fetched:
+`Content-Signal: search=yes, ai-train=no`, and the IETF AI preferences draft's `Content-Usage: train-ai=n`. Neither
+is standardised yet, and Web Bot Auth asks nothing about them. crawl-signer reads both from the group it applies and
+records them as `content_signal` and `content_usage` in the [dynamic metadata](../reference/envoy-interface.md#dynamic-metadata),
+as written, at most 8 lines of 256 characters each. It doesn't act on them: what your crawler does with the content is
+yours to decide, and the access log shows what the site asked.
+
 ## How the fetch leaves
 
 crawl-signer doesn't fetch robots.txt itself. It sends the request to Envoy's

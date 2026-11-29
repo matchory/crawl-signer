@@ -84,6 +84,8 @@ Every answer carries dynamic metadata in the namespace `crawl`, for the access l
 | --- | --- |
 | `verdict` | `ok`, or the refusal's reason |
 | `robots` | `allowed`, `disallowed`, `unavailable`, `skipped` (crawl-signer's own fetches) or `off` ([`skip_robots_txt`](config.md#skip_robots_txt)); absent when the request was refused before robots.txt |
+| `content_signal` | the `Content-Signal` lines of the robots.txt group that applies, as a list; only when it has any |
+| `content_usage` | the `Content-Usage` lines (IETF AI preferences draft) of that group, as a list; only when it has any |
 | `robots_rule` | the path pattern of the robots.txt rule that disallowed the request, percent-encoded as crawl-signer matches it (`/ü` is `/%C3%BC`); only with `disallowed` |
 | `caller` | `internal` for crawl-signer's own fetches; with [`tailscale_whois`](config.md#tailscale_whois), the node's name; otherwise `unknown` |
 | `caller_tags` | the node's Tailscale tags, or an empty list |

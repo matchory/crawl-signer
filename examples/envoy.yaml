@@ -61,6 +61,8 @@ static_resources:
                   verdict: "%DYNAMIC_METADATA(crawl:verdict)%"
                   robots: "%DYNAMIC_METADATA(crawl:robots)%"
                   robots_rule: "%DYNAMIC_METADATA(crawl:robots_rule)%"
+                  content_signal: "%DYNAMIC_METADATA(crawl:content_signal)%"
+                  content_usage: "%DYNAMIC_METADATA(crawl:content_usage)%"
                   keyid: "%DYNAMIC_METADATA(crawl:keyid)%"
           route_config: &routes
             name: crawl

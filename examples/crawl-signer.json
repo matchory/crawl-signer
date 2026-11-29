@@ -1,0 +1,9 @@
+{
+  "listen": "/run/crawl-signer/grpc.sock",
+  "envoy_socket": "/run/envoy/internal.sock",
+  "user_agent": "Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)",
+  "signature_agent": "https://bot.example.com",
+  "robots_agent": "ExampleBot",
+  "robots_cache_bytes": 16777216,
+  "signing_key": { "private_key": { "filename": "/etc/crawl-signer/key.pem" } }
+}

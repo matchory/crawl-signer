@@ -123,6 +123,22 @@ The request never reached httpbin.org. Envoy's log shows both requests and their
 docker logs crawl-envoy 2>&1 | grep verdict | jq -c '{path, verdict, robots, response_code}'
 ```
 
+## Or: both in containers
+
+[`examples/compose.yaml`](../examples/compose.yaml) runs Envoy and the crawl-signer image
+(`ghcr.io/matchory/crawl-signer`) together, with [`examples/crawl-signer.json`](../examples/crawl-signer.json) as the
+configuration. From a checkout:
+
+```bash
+cd examples
+openssl genpkey -algorithm ed25519 -out key.pem && chmod 0644 key.pem
+docker compose up -d
+curl -sS --proxy http://127.0.0.1:3128 -A curl http://httpbin.org/headers | jq .headers
+```
+
+The image runs as user 65532, which must read the key, hence the `chmod`: keep it to this trial. `docker compose down`
+removes both. [Deploy with Envoy](guides/deploy-with-envoy.md) keeps the key readable by crawl-signer alone.
+
 ## Clean up
 
 Stop crawl-signer with Ctrl-C, then:

@@ -19,7 +19,7 @@ changelog says so.
 | Signatures | The covered components, parameters and their order, for each [`signature_agent_form`](config.md#signature_agent_form) |
 | Key directory | The path, body and signature that [`directory_listen`](config.md#directory_listen) serves |
 | Guarantees | The guarantees G1 to G9 in [SECURITY.md](../../SECURITY.md#security-model). A release may add one or strengthen one, never weaken or remove one |
-| Release files | The binary names, `SHA256SUMS` and the build provenance attestation that [Verify a release](../guides/verify-a-release.md) checks |
+| Release files | The binary names, `SHA256SUMS`, the container image `ghcr.io/matchory/crawl-signer:<version>` and the build provenance attestations that [Verify a release](../guides/verify-a-release.md) checks |
 
 ## What can change in any release
 

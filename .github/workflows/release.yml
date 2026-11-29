@@ -178,3 +178,72 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md dist/*
+
+  # The container image holds the released binaries, checked against
+  # SHA256SUMS, so it is the reproduced build too.
+  image:
+    name: Container image
+    needs: [release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Push to ghcr.io
+      packages: write
+      # Sign the image's build provenance as this workflow
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: "false"
+
+      - name: Download the released binaries
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          gh release download "$TAG" --dir dist --pattern 'crawl-signer_*' --pattern SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          mkdir -p bin
+          for arch in amd64 arm64; do
+            cp "dist/crawl-signer_${version}_linux_${arch}" "bin/crawl-signer_linux_${arch}"
+          done
+
+      # One image per architecture, from the same Dockerfile as a local
+      # build, then a manifest list under the version and latest.
+      - name: Build and push
+        id: push
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          image="ghcr.io/${REPO,,}"
+          echo "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            docker build --platform "linux/${arch}" --provenance=false \
+              --tag "${image}:${version}-${arch}" .
+            docker push "${image}:${version}-${arch}"
+          done
+          for tag in "$version" latest; do
+            docker manifest create "${image}:${tag}" "${image}:${version}-amd64" "${image}:${version}-arm64"
+            digest=$(docker manifest push "${image}:${tag}" | tail -n 1)
+          done
+          echo "name=${image}" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the image
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

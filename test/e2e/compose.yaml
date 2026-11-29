@@ -42,9 +42,13 @@ services:
           - busy.test
           - bot.example.com
 
+  # The release image, built from the Dockerfile and make build's binary.
+  # Root here, to share the sockets in the root-owned volumes with Envoy.
   signer:
-    image: ${ALPINE_IMAGE}
-    command: /e2e/crawl-signer -config /e2e/signer.json
+    build:
+      context: ../..
+    user: "0:0"
+    command: ["-config", "/e2e/signer.json"]
     environment:
       BAO_TOKEN: root
     volumes:

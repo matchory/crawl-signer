@@ -26,7 +26,9 @@ git push origin v0.2.0
 ```
 
 The workflow builds both architectures, writes `SHA256SUMS`, attests each binary and creates the GitHub
-release with the version's section of `CHANGELOG.md` as its notes.
+release with the version's section of `CHANGELOG.md` as its notes. It then builds the container image from the
+released binaries, pushes it to `ghcr.io/matchory/crawl-signer` as the version and `latest`, and attests it. A new
+package on GHCR is private: after the first release, make it public in the package's settings.
 
 After it finishes, check the release as a user would: [Verify a release](guides/verify-a-release.md).
 

@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A container image, `ghcr.io/matchory/crawl-signer:<version>` for amd64
+  and arm64, with the released binaries on distroless static and a build
+  provenance attestation; `examples/compose.yaml` runs it with Envoy.
 - The dynamic metadata has `content_signal` and `content_usage`: the
   `Content-Signal` and `Content-Usage` lines of the robots.txt group that
   applies, as information. crawl-signer doesn't act on them.

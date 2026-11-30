@@ -7,6 +7,9 @@
 -- Put it before ext_proc in envoy.yaml. The end-to-end test runs it
 -- unchanged.
 
+-- Envoy calls the global function envoy_on_request.
+-- luacheck: globals envoy_on_request
+
 -- The suffix your wildcard DNS record points at the gateway, in lowercase,
 -- with its leading dot.
 local suffix = ".egress.internal"

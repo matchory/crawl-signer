@@ -26,15 +26,14 @@ func TestNewLocalKeyFormats(t *testing.T) {
 		"PEM":                 rfcPrivatePEM,
 		"PEM with whitespace": "\n  " + rfcPrivatePEM + "\n\n",
 		"JWK":                 rfcJWK,
-		"JWK without x":       `{"kty":"OKP","crv":"Ed25519","d":"n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU"}`,
 	} {
 		k, err := NewLocalKey([]byte(in))
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		if got := Thumbprint(k.Public()); got != rfcThumbprint {
-			t.Errorf("%s: thumbprint %q, want %q", name, got, rfcThumbprint)
+		if got, err := Thumbprint(k.Public()); err != nil || got != rfcThumbprint {
+			t.Errorf("%s: thumbprint %q, %v, want %q", name, got, err, rfcThumbprint)
 		}
 	}
 }
@@ -50,6 +49,8 @@ func TestNewLocalKeyRefuses(t *testing.T) {
 		"bad PKCS8":      "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
 		"JWK wrong kty":  `{"kty":"EC","crv":"P-256","d":"AA"}`,
 		"JWK short d":    `{"kty":"OKP","crv":"Ed25519","d":"AAAA"}`,
+		"JWK without x":  `{"kty":"OKP","crv":"Ed25519","d":"n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU"}`,
+		"JWK public":     `{"kty":"OKP","crv":"Ed25519","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}`,
 		"JWK x mismatch": strings.Replace(rfcJWK, `"x":"J`, `"x":"K`, 1),
 		"JWK malformed":  `{"kty":`,
 	} {

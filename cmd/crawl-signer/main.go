@@ -430,8 +430,13 @@ func directoryKeys(
 	published []config.SigningKey,
 	m *metrics.Metrics,
 ) ([]directory.Key, error) {
+	keyid, err := sign.Thumbprint(signing.Public)
+	if err != nil {
+		return nil, err
+	}
+
 	keys := []directory.Key{signing}
-	seen := map[string]bool{sign.Thumbprint(signing.Public): true}
+	seen := map[string]bool{keyid: true}
 
 	for i, k := range published {
 		b, pub, keyid, err := signingBackend(ctx, k)
@@ -490,7 +495,12 @@ func signingBackend(
 			return nil, nil, "", fmt.Errorf("signing_key.transit: %w", err)
 		}
 
-		if keyid := sign.Thumbprint(pub); keyid != k.KeyID {
+		keyid, err := sign.Thumbprint(pub)
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("signing_key.transit: %w", err)
+		}
+
+		if keyid != k.KeyID {
 			return nil, nil, "", fmt.Errorf(
 				"signing_key.keyid is %s, but the Transit key's thumbprint is %s",
 				k.KeyID,
@@ -511,7 +521,11 @@ func signingBackend(
 		return nil, nil, "", err
 	}
 
-	keyid := sign.Thumbprint(key.Public())
+	keyid, err := sign.Thumbprint(key.Public())
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("signing_key.private_key: %w", err)
+	}
+
 	if k.KeyID != "" && k.KeyID != keyid {
 		return nil, nil, "", fmt.Errorf(
 			"signing_key.keyid is %s, but the private key's thumbprint is %s",

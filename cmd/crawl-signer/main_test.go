@@ -99,7 +99,7 @@ func transitKey(address, keyid string) config.SigningKey {
 func TestSigningBackendTransit(t *testing.T) {
 	t.Setenv("CRAWL_SIGNER_TEST_TOKEN", "s.token\n")
 	pub, _, _ := ed25519.GenerateKey(nil)
-	keyid := sign.Thumbprint(pub)
+	keyid := thumbprint(t, pub)
 
 	b, got, gotID, err := signingBackend(
 		context.Background(),
@@ -145,7 +145,7 @@ func TestDirectoryKeys(t *testing.T) {
 	other, _, _ := ed25519.GenerateKey(nil)
 	keys, err := directoryKeys(context.Background(), directory.Key{Public: other},
 		[]config.SigningKey{published}, m)
-	if err != nil || len(keys) != 2 || sign.Thumbprint(keys[1].Public) != testKeyID {
+	if err != nil || len(keys) != 2 || thumbprint(t, keys[1].Public) != testKeyID {
 		t.Fatalf("keys %v, %v", keys, err)
 	}
 
@@ -314,8 +314,8 @@ func TestReload(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	jwk := `{"kty":"OKP","crv":"Ed25519","d":"` + base64.RawURLEncoding.EncodeToString(
 		priv.Seed(),
-	) + `"}`
-	want := sign.Thumbprint(pub)
+	) + `","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`
+	want := thumbprint(t, pub)
 
 	t.Setenv("CRAWL_SIGNER_TEST_KEY", jwk)
 	reload <- syscall.SIGHUP
@@ -446,4 +446,14 @@ func TestCheckEnvoy(t *testing.T) {
 	if err := checkEnvoy(path, filepath.Join(dir, "missing"), &out); err == nil {
 		t.Error("no error for a source that doesn't exist")
 	}
+}
+
+// thumbprint is pub's keyid.
+func thumbprint(t *testing.T, pub ed25519.PublicKey) string {
+	t.Helper()
+	keyid, err := sign.Thumbprint(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keyid
 }

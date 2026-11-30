@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A JWK private key needs its public part `x`, as RFC 8037 requires; a JWK
+  with only `d` was accepted before and now stops startup. crawl-signer reads
+  JWKs, computes the `keyid` and writes the key directory with
+  [go-jose](https://github.com/go-jose/go-jose) instead of its own code.
+- crawl-signer talks to Transit through the
+  [Vault API client](https://pkg.go.dev/github.com/hashicorp/vault/api)
+  instead of its own. It signs with `PUT`, which Transit treats as `POST`,
+  and sends `X-Vault-Request: true`. A key name with a slash stops startup.
+  The client's `VAULT_*` environment variables don't apply, except that an
+  invalid one stops startup: the configuration file alone says where Transit
+  is and which token to send. An answer from Transit is no longer cut off at
+  64 KiB.
+
 ## [1.2.0] - 2026-11-30
 
 ### Added

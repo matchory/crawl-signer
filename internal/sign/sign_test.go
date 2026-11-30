@@ -229,7 +229,7 @@ func TestTransitWire(t *testing.T) {
 			KeyVersion int    `json:"key_version"`
 		}
 		json.Unmarshal(b, &body)
-		if r.Method != "POST" || r.URL.Path != "/v1/transit/sign/web-bot-auth" ||
+		if r.Method != "PUT" || r.URL.Path != "/v1/transit/sign/web-bot-auth" ||
 			body.Input != base64.StdEncoding.EncodeToString([]byte("msg")) || body.KeyVersion != 3 {
 			t.Errorf("bad request %s %s %s", r.Method, r.URL.Path, b)
 		}
@@ -328,34 +328,11 @@ func TestInvalidAuthorityNotSigned(t *testing.T) {
 	}
 }
 
-func TestTransitEscapesKey(t *testing.T) {
-	sock := unixServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.EscapedPath() != "/v1/transit/sign/a%2Fb" {
-			t.Errorf("path %q", r.URL.EscapedPath())
-		}
-		w.Write([]byte(`{"data":{"signature":"vault:v1:AA=="}}`))
-	}))
-	if _, err := mustTransit(
-		t,
-		"unix://"+sock,
-		"a/b",
-		1,
-	).Sign(context.Background(), []byte("m")); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestTransitBodyCap(t *testing.T) {
-	sock := unixServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"data":{"signature":"vault:v1:` + strings.Repeat("A", 70<<10) + `"}}`))
-	}))
-	if _, err := mustTransit(
-		t,
-		"unix://"+sock,
-		"k",
-		1,
-	).Sign(context.Background(), []byte("m")); err == nil {
-		t.Error("oversized response: want error")
+// The client joins the key into the path unescaped, so a name with a slash,
+// which Transit doesn't allow anyway, is refused before it names another path.
+func TestTransitRefusesAKeyWithASlash(t *testing.T) {
+	if _, err := NewTransit("http://127.0.0.1:1", "transit", "a/../b", 1, ""); err == nil {
+		t.Error("want error")
 	}
 }
 
@@ -401,8 +378,17 @@ func TestTransitSendsNoTokenWhenEmpty(t *testing.T) {
 		if _, ok := r.Header["X-Vault-Token"]; ok {
 			t.Error("X-Vault-Token sent without a token")
 		}
+		for _, name := range []string{"X-Vault-Namespace", "X-Vault-Wrap-Ttl"} {
+			if _, ok := r.Header[name]; ok {
+				t.Errorf("%s sent", name)
+			}
+		}
 		w.Write([]byte(`{"data":{"signature":"vault:v1:AA=="}}`))
 	}))
+	// The configuration decides, not the Vault client's environment.
+	t.Setenv("VAULT_TOKEN", "from-the-environment")
+	t.Setenv("VAULT_NAMESPACE", "from-the-environment")
+	t.Setenv("VAULT_WRAP_TTL", "5m")
 	if _, err := mustTransit(
 		t,
 		"unix://"+sock,
@@ -530,8 +516,7 @@ func TestTransitRereadsToken(t *testing.T) {
 	}
 
 	// An unchanged token isn't retried.
-	stale := "stale"
-	tr.token.Store(&stale)
+	tr.c.SetToken("stale")
 	seen = nil
 	tr.TokenSource = func() (string, error) { return "stale\n", nil }
 	if _, err := tr.Sign(context.Background(), []byte("m")); err == nil || len(seen) != 1 {

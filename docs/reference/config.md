@@ -248,8 +248,8 @@ key's thumbprint, and a [reload](#reload) with such a `keyid` keeps the running 
 The private key, in one of two formats:
 
 - PEM-encoded PKCS #8, as `openssl genpkey -algorithm ed25519` writes it;
-- a JWK with `"kty": "OKP"`, `"crv": "Ed25519"` and the private part `d`. If it has `x` too, `x` must be the public
-  key of `d`.
+- a JWK with `"kty": "OKP"`, `"crv": "Ed25519"`, the public part `x` and the private part `d`, as
+  [RFC 8037](https://www.rfc-editor.org/rfc/rfc8037) defines it. `x` must be the public key of `d`.
 
 ### `signing_key.transit`
 

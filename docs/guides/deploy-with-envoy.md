@@ -16,7 +16,7 @@ belongs to the other's group:
 ```bash
 useradd --system --no-create-home --shell /usr/sbin/nologin crawl-signer
 useradd --system --no-create-home --shell /usr/sbin/nologin envoy
-install -o root -g root -m 0755 crawl-signer_1.1.0_linux_amd64 /usr/local/bin/crawl-signer
+install -o root -g root -m 0755 crawl-signer_1.2.0_linux_amd64 /usr/local/bin/crawl-signer
 ```
 
 `/etc/systemd/system/crawl-signer.service`:

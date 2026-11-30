@@ -280,7 +280,13 @@ func TestTransitSocketAddresses(t *testing.T) {
 	sock := unixServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(`{"data":{"signature":"vault:v1:AA=="}}`))
 	}))
-	for _, address := range []string{"unix://" + sock, "unix:" + sock, "unix://localhost" + sock} {
+	// A path is percent-decoded, as a URL's is.
+	link := filepath.Join(filepath.Dir(sock), "a%b")
+	if err := os.Symlink(sock, link); err != nil {
+		t.Fatal(err)
+	}
+	encoded := "unix://" + strings.ReplaceAll(link, "%", "%25")
+	for _, address := range []string{"unix://" + sock, "unix:" + sock, "unix://localhost" + sock, encoded} {
 		if _, err := mustTransit(
 			t,
 			address,

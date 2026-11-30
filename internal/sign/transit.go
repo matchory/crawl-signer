@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -53,46 +54,46 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 		return nil, errors.New("transit: the mount or the key's name doesn't name one path")
 	}
 
-	// The client takes a socket's path as what follows "unix://", so the
-	// other ways to write the URL are made that one.
-	if u, err := url.Parse(address); err == nil && u.Scheme == "unix" {
-		address = "unix://" + u.Path
-	}
-
 	// The token goes to the configured address only: no proxy from the
 	// environment, and no redirect, to which Go would copy X-Vault-Token.
 	// Go's client and Vault's each follow redirects, so both are told not to.
 	// Every call goes to one host, and Go keeps only 2 idle connections per
 	// host by default, so a burst of signatures would open and close many.
-	hc := &http.Client{
-		Transport: &http.Transport{
-			Proxy:               nil,
-			MaxIdleConnsPerHost: maxConns,
-			MaxConnsPerHost:     maxConns,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+	// A reload makes a new client, and the idle timeout closes what the one
+	// before it left open.
+	tr := &http.Transport{
+		Proxy:               nil,
+		MaxIdleConnsPerHost: maxConns,
+		MaxConnsPerHost:     maxConns,
+		IdleConnTimeout:     90 * time.Second,
+	}
+
+	// The socket is dialled here: the client takes a socket's path undecoded
+	// and only as what follows "unix://".
+	if u, err := url.Parse(address); err == nil && u.Scheme == "unix" {
+		socket := u.Path
+		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		}
+		address = "http://transit"
 	}
 
 	c, err := api.NewClient(&api.Config{
-		Address:          address,
-		HttpClient:       hc,
+		Address: address,
+		HttpClient: &http.Client{
+			Transport: capped{tr},
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		DisableRedirects: true,
-		// The Breaker and the Window decide when to call again. The client
-		// would close every idle connection after an answer it could have
-		// tried again, such as a 429, also when it doesn't.
+		// The Breaker and the Window decide when to call again.
 		MaxRetries: 0,
-		CheckRetry: func(context.Context, *http.Response, error) (bool, error) { return false, nil },
 	})
 	if err != nil {
 		// Also for a VAULT_* variable the client can't read, though none applies.
 		return nil, fmt.Errorf("transit client: %w", err)
 	}
-
-	// Only now: for a socket, the client sets the dialer on the transport
-	// it is given, and takes no other kind.
-	hc.Transport = capped{hc.Transport}
 
 	// The client takes a token, a namespace, headers and response wrapping
 	// from VAULT_TOKEN, VAULT_NAMESPACE, VAULT_HEADERS and VAULT_WRAP_TTL; the
@@ -113,7 +114,9 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 }
 
 // capped cuts every answer off at maxResponse, so a server that sends more
-// costs no more memory; what is cut off doesn't parse.
+// costs no more memory; what is cut off doesn't parse. It has no
+// CloseIdleConnections, which the client calls after every answer it could
+// have tried again, such as a 429: the connections kept for reuse stay.
 type capped struct{ http.RoundTripper }
 
 func (c capped) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -207,14 +210,15 @@ func (t *Transit) do(
 	ctx, cancel := context.WithTimeout(ctx, transitTimeout)
 	defer cancel()
 
-	used := t.c.Token()
 	resp, err := call(ctx)
 
 	if resp != nil && resp.StatusCode == http.StatusForbidden && t.TokenSource != nil {
 		// A 403 may mean the token expired and was renewed where it is read
-		// from: read it again and, if it changed, try once more.
+		// from: read it again and, if it isn't the one in use, try once
+		// more. Another call may have put it in use meanwhile; then the 403
+		// stands, or was the old token's and the next call succeeds.
 		fresh, rerr := t.TokenSource()
-		if fresh = strings.TrimSpace(fresh); rerr == nil && fresh != used {
+		if fresh = strings.TrimSpace(fresh); rerr == nil && fresh != t.c.Token() {
 			resp.Body.Close()
 			t.c.SetToken(fresh)
 			resp, err = call(ctx)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -661,5 +662,26 @@ func TestTransitKeepsItsConnectionAfterA429(t *testing.T) {
 	}
 	if n := conns.Load(); n != 1 {
 		t.Errorf("%d connections for three calls, want 1", n)
+	}
+}
+
+// VAULT_SKIP_VERIFY doesn't turn off the check of Transit's certificate: a
+// server whose certificate nothing vouches for gets no request.
+func TestTransitVerifiesTheCertificateWhateverTheEnvironment(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("request sent, token %q", r.Header.Get("X-Vault-Token"))
+	}))
+	defer srv.Close()
+	// The server logs the handshake the client breaks off.
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	t.Setenv("VAULT_SKIP_VERIFY", "true")
+
+	tr, err := NewTransit(srv.URL, "transit", "k", 1, "s.token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Sign(context.Background(), []byte("m")); err == nil ||
+		!strings.Contains(err.Error(), "certificate") {
+		t.Errorf("Sign = %v, want a certificate error", err)
 	}
 }

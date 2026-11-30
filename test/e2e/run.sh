@@ -354,8 +354,14 @@ run_checks() {
   check "nothing is sent while crawl-signer is down" bash -c "[[ ${status} =~ ^5 ]]"
 }
 
-# rejected: the firewall's reject rules counted a packet.
-rejected() { compose exec -T firewall nft list table inet crawl_gateway | grep -q 'counter packets [1-9].* reject'; }
+# rejected: the firewall's reject rules counted a packet. The listing is read
+# whole first: grep -q leaves at its first match, and with pipefail a
+# listing still being written then fails the pipeline.
+rejected() {
+  local rules
+  rules=$(compose exec -T firewall nft list table inet crawl_gateway) &&
+    grep -q 'counter packets [1-9].* reject' <<<"${rules}"
+}
 
 # check_envoy: crawl-signer's own check of the running Envoy's configuration.
 check_envoy() {

@@ -106,8 +106,9 @@ A [reload](../reference/config.md#reload) keeps the robots.txt cache and each or
 [forgets](../explanation/limitations.md#restarts). After each one, check the log: `crawl-signer reloaded its keys`
 names the `keyid` now signing, and `reload failed; the running keys stay` gives the reason nothing changed.
 
-Where nothing can send the signal, set
-[`reload_interval_seconds`](../reference/config.md#reload_interval_seconds): crawl-signer then reloads by itself when
+Where nothing can send the signal, such as a container image without a shell, or where a secret manager replaces the
+key file on its own schedule, set
+[`reload_interval_seconds`](../reference/config.md#reload_interval_seconds). crawl-signer then reloads by itself when
 the configuration file or a key file changes.
 
 A reload reads files again, not the environment, so restart instead when the key is in an environment variable. When

@@ -73,13 +73,12 @@ is no way to flush the cache other than restarting crawl-signer.
 ## Configuration and keys
 
 crawl-signer reads its configuration at startup. A [reload](../reference/config.md#reload) reads `signing_key` and
-`published_keys` again, so a key rotation needs no restart; every other setting does. A reload happens on `SIGHUP`, or
-by itself when a file changes if you set [`reload_interval_seconds`](../reference/config.md#reload_interval_seconds).
-Two instances behind one Envoy cluster would avoid that, but each would pace the same origins on its own, which breaks
-Crawl-delay (E6).
+`published_keys` again, so a key rotation needs no restart; every other setting does. Two instances behind one Envoy
+cluster would avoid that, but each would pace the same origins on its own, which breaks Crawl-delay (E6).
 
-A reload can't change a key held in an environment variable: a running process keeps the environment it was started
-with.
+A reload happens on `SIGHUP`, or by itself when a file changes if you set
+[`reload_interval_seconds`](../reference/config.md#reload_interval_seconds). It can't change a key held in an
+environment variable: a running process keeps the environment it was started with.
 
 ## Restarts
 

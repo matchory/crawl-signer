@@ -368,10 +368,12 @@ run_reload_checks() {
   check "the directory still lists both keys, each signing it" directory_lists 2
   check "Cloudflare's validator still accepts it" cloudflare_validates_directory
 }
-# reloaded: crawl-signer logged that it reloaded its keys.
+# reloaded: crawl-signer logged that it reloaded its keys. The log is read
+# whole first, as rejected reads its listing.
 reloaded() {
+  local logs
   for _ in $(seq 20); do
-    compose logs --no-color signer 2>/dev/null | grep -q 'reloaded its keys' && return
+    logs=$(compose logs --no-color signer 2>/dev/null) && grep -q 'reloaded its keys' <<<"${logs}" && return
     sleep 0.5
   done
   return 1

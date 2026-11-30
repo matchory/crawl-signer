@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -219,9 +220,6 @@ func started(
 	return conn, path, reload
 }
 
-// signed sends a request for example.com over conn and returns the headers
-// crawl-signer sets and the keyid in its metadata, after checking that the
-// signature verifies with pub.
 // answer sends a request for example.com over conn and returns crawl-signer's
 // answer to its headers.
 func answer(t *testing.T, conn *grpc.ClientConn) *extprocv3.ProcessingResponse {
@@ -251,6 +249,9 @@ func answer(t *testing.T, conn *grpc.ClientConn) *extprocv3.ProcessingResponse {
 	return resp
 }
 
+// signed sends a request for example.com over conn and returns the headers
+// crawl-signer sets and the keyid in its metadata, after checking that the
+// signature verifies with pub.
 func signed(
 	t *testing.T,
 	conn *grpc.ClientConn,
@@ -362,6 +363,42 @@ func TestReloadOnChange(t *testing.T) {
 	time.Sleep(20 * reloadUnit)
 	if _, got := signed(t, conn, pub); got != want {
 		t.Errorf("keyid %q after the file became no key, want %q", got, want)
+	}
+}
+
+// A file that changes while a reload reads the files is found at the next
+// tick: the reload saw the file from before, or half of it.
+func TestReloadFindsAChangeDuringIt(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key")
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(key, []byte(testKey), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{
+  "listen": "/nonexistent",
+  "user_agent": "ExampleBot/1.0",
+  "signature_agent": "https://bot.example.com",
+  "skip_robots_txt": true,
+  "signing_key": {"private_key": {"filename": "`+key+`"}}
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := &reloader{path: path, cfg: cfg, count: func(bool) {}}
+	r.build = func(config.Config) (keyed, error) {
+		if err := os.WriteFile(key, []byte("another key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return keyed{}, errors.New("half a key")
+	}
+	r.reload()
+	if fingerprint(path, r.cfg) == r.seen {
+		t.Error("a file that changed during a reload counts as seen")
 	}
 }
 

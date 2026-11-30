@@ -191,9 +191,9 @@ asks for a day still gets requests after an hour, and can ask again.
 How often crawl-signer looks at the configuration file and the private key files it names. When one of them has
 changed, it [reloads](#reload) the keys, as on `SIGHUP`. At most `86400` (a day).
 
-Use it where nothing can send the signal, such as a container image without a shell, or where a secret manager
-replaces the key file on its own schedule. A change that can't be applied is logged once and tried again when a file
-changes again. Only files are looked at: a Transit key's version changes when the configuration file does.
+A change that can't be applied is logged once and tried again when a file changes again. Only files are looked at: a
+Transit key's version changes when the configuration file does.
+[Rotate the key](../guides/choose-a-signing-key.md#rotate-the-key) says when to set it.
 
 ## `scheme_header`
 

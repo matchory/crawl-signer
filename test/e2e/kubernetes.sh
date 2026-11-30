@@ -70,9 +70,13 @@ eventually() {
 }
 # rotated: crawl-signer reloaded its keys, in the pod that was started first.
 # The kubelet takes a minute or two to bring a changed Secret to the pod.
+# The log is read whole first: grep -q leaves at its first match, and with
+# pipefail a log still being written then fails the pipeline.
 rotated() {
+  local logs
   for _ in $(seq 90); do
-    if k logs deployment/crawl-gateway --container crawl-signer 2>/dev/null | grep -q 'reloaded its keys'; then
+    if logs=$(k logs deployment/crawl-gateway --container crawl-signer 2>/dev/null) &&
+      grep -q 'reloaded its keys' <<<"${logs}"; then
       [[ $(k get pods --selector app=crawl-gateway \
         --output jsonpath='{.items[*].status.containerStatuses[*].restartCount}') == "0 0" ]]
       return

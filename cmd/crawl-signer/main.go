@@ -199,6 +199,9 @@ type keyed struct {
 // run serves until ctx ends, then stops gracefully. A signal on reload
 // makes it read the keys again.
 func run(ctx context.Context, path string, reload <-chan os.Signal) error {
+	// Before the files are read, so a change while crawl-signer starts is
+	// found at the first tick.
+	seen := fingerprint(path, config.Config{})
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err
@@ -268,8 +271,9 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	}
 	slog.Info("crawl-signer started", "version", version, "listen", cfg.Listen, "keyid", k.keyid)
 
-	r := &reloader{path: path, cfg: cfg, build: build, srv: srv, dir: dir, count: m.Reload}
-	r.seen = fingerprint(path, cfg)
+	r := &reloader{
+		path: path, cfg: cfg, build: build, srv: srv, dir: dir, count: m.Reload, seen: seen,
+	}
 	var tick <-chan time.Time
 	if cfg.ReloadIntervalSeconds > 0 {
 		t := time.NewTicker(time.Duration(cfg.ReloadIntervalSeconds) * reloadUnit)
@@ -402,12 +406,14 @@ type reloader struct {
 	srv   *swapServer
 	dir   *swapDirectory
 	count func(ok bool)
-	// seen is the fingerprint of the files at the last reload, so a tick
-	// reloads once per change, also when the change can't be applied.
+	// seen is the fingerprint of the files just before the last reload read
+	// them, so a tick reloads once per change, also when the change can't be
+	// applied, and again when a file changed during the reload.
 	seen [sha256.Size]byte
 }
 
 func (r *reloader) reload() {
+	seen := fingerprint(r.path, r.cfg)
 	k, ok := reloaded(r.path, r.cfg, r.build)
 	r.count(ok)
 	if ok {
@@ -415,7 +421,7 @@ func (r *reloader) reload() {
 		r.srv.cur.Store(k.srv)
 		r.dir.cur.Store(k.dir)
 	}
-	r.seen = fingerprint(r.path, r.cfg)
+	r.seen = seen
 }
 
 // fingerprint is a digest of what a reload reads from files: the

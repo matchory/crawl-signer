@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `examples/front-envoy.yaml` and the guide "Run several gateways": an Envoy
+  that sends each origin to one of several gateways by a consistent hash of
+  its host, so one gateway can stop without stopping the crawl and each
+  origin's `Crawl-delay` still holds. The end-to-end test runs it in front of
+  two gateways.
+- `examples/kubernetes.yaml` and the guide "Deploy on Kubernetes": the
+  gateway as one pod, with network policies in place of the host firewall
+  and the listener restriction.
+
+### Changed
+
+- `examples/envoy.yaml` removes the header `x-crawl-shard`, the hash key of
+  `examples/front-envoy.yaml`, before a request leaves. Add it to your
+  routes' `request_headers_to_remove` before you put a front Envoy before a
+  gateway.
+
 ## [1.1.0] - 2026-11-30
 
 ### Added

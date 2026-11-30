@@ -1,0 +1,131 @@
+# Several crawl gateways behind one address: this Envoy sends every request
+# for an origin to the same gateway, chosen by a hash of the host, so one
+# crawl-signer answers for each origin and its Crawl-delay holds (E6).
+# docs/guides/run-several-gateways.md explains it.
+#
+# Each gateway is Envoy with envoy.yaml and its own crawl-signer. This Envoy
+# only chooses among them: it checks and signs nothing.
+#
+# The end-to-end test runs this file unchanged.
+
+overload_manager:
+  resource_monitors:
+  - name: envoy.resource_monitors.global_downstream_max_connections
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.resource_monitors.downstream_connections.v3.DownstreamConnectionsConfig
+      max_active_downstream_connections: 16384
+
+admin:
+  address:
+    pipe: { path: /run/envoy/admin.sock, mode: 384 }
+
+static_resources:
+  listeners:
+  - name: callers
+    address:
+      # Loopback only. To accept callers from other hosts, restrict who can
+      # connect first: this is an open proxy otherwise.
+      socket_address: { address: 127.0.0.1, port_value: 3128 }
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: callers
+          codec_type: HTTP1
+          http_protocol_options:
+            allow_absolute_url: true
+          use_remote_address: true
+          generate_request_id: false
+          server_header_transformation: PASS_THROUGH
+          # The gateways see this Envoy as their caller, so who sent what is
+          # recorded here, with the gateway that answered.
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                json_format:
+                  time: "%START_TIME%"
+                  caller_address: "%DOWNSTREAM_REMOTE_ADDRESS%"
+                  method: "%REQ(:METHOD)%"
+                  authority: "%REQ(:AUTHORITY)%"
+                  path: "%REQ(:PATH)%"
+                  response_code: "%RESPONSE_CODE%"
+                  response_flags: "%RESPONSE_FLAGS%"
+                  gateway: "%UPSTREAM_HOST%"
+                  refusal: "%RESP(x-crawl-gateway-refusal)%"
+          route_config:
+            name: gateways
+            virtual_hosts:
+            - name: any
+              domains: ["*"]
+              routes:
+              - match: { prefix: / }
+                route:
+                  cluster: gateways
+                  # The gateway's route has the timeout; a second one here
+                  # would only cut a slow origin short.
+                  timeout: 0s
+                  # The key the Lua filter below sets. It can't be removed
+                  # here: Envoy removes a route's headers before it hashes.
+                  # The gateways' routes remove it.
+                  hash_policy:
+                  - header: { header_name: x-crawl-shard }
+          http_filters:
+          # One key per origin, however a caller writes it: crawl-signer
+          # counts Example.COM, example.com:443 and example.com. as one
+          # origin, so they must reach one gateway. The key is the host in
+          # lowercase, without a port or a trailing dot; it is coarser than
+          # an origin, which only puts more on one gateway.
+          - name: envoy.filters.http.lua
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+              default_source_code:
+                inline_string: |
+                  function envoy_on_request(handle)
+                    local host = handle:headers():get(":authority") or ""
+                    host = host:lower():gsub(":%d+$", "")
+                    host = host:gsub("%.$", "")
+                    handle:headers():replace("x-crawl-shard", host)
+                  end
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+              suppress_envoy_headers: true
+
+  clusters:
+  - name: gateways
+    type: STRICT_DNS
+    connect_timeout: 1s
+    # A consistent hash: when a gateway leaves, only its origins move.
+    lb_policy: MAGLEV
+    circuit_breakers:
+      thresholds:
+      - max_connections: 16384
+        max_pending_requests: 16384
+        max_requests: 16384
+        # A request another gateway already answered for must not be sent
+        # again through a second one.
+        max_retries: 0
+    # A gateway that stops answering is left out, and its origins go to the
+    # others, which know nothing of their pacing: as after a restart, the
+    # first request to each goes through.
+    health_checks:
+    - timeout: 1s
+      interval: 2s
+      # Without requests, Envoy otherwise checks once a minute.
+      no_traffic_interval: 2s
+      unhealthy_threshold: 2
+      healthy_threshold: 2
+      tcp_health_check: {}
+    load_assignment:
+      cluster_name: gateways
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address: { address: gateway-1.example.internal, port_value: 3128 }
+        - endpoint:
+            address:
+              socket_address: { address: gateway-2.example.internal, port_value: 3128 }

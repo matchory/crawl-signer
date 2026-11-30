@@ -191,11 +191,11 @@ asks for a day still gets requests after an hour, and can ask again.
 How often crawl-signer looks at the configuration file and the private key files it names. When one of them has
 changed, it [reloads](#reload) the keys, as on `SIGHUP`. At most `86400` (a day).
 
-A reload that fails is tried again at every interval until one succeeds, since its cause, such as a Transit that
-didn't answer, may pass. It is logged once per cause, and each try counts in
-[`crawl_signer_reloads_total`](metrics.md). Only files are looked at: a Transit key's version changes when the
-configuration file does.
-[Rotate the key](../guides/choose-a-signing-key.md#rotate-the-key) says when to set it.
+A reload that fails is tried again at every interval until one succeeds. crawl-signer logs why once, and counts
+every try in [`crawl_signer_reloads_total`](metrics.md).
+
+crawl-signer looks at files only. To sign with another version of a Transit key, change `version` in the
+configuration file. [Rotate the key](../guides/choose-a-signing-key.md#rotate-the-key) says when to set this.
 
 ## `scheme_header`
 

@@ -129,18 +129,49 @@ Service, that `-check-envoy` passes inside the pod, that a pod without the label
 for a web server inside the cluster is refused as `robots-unavailable`, though the caller reaches that server
 directly. The last two fail on a cluster that doesn't enforce `NetworkPolicy`.
 
+## Load test
+
+```bash
+make load                                  # with a private key
+E2E_LOAD=transit test/e2e/run.sh           # with a Transit key in OpenBao
+```
+
+It starts the end-to-end test's containers and runs `test/e2e/load` in Envoy's network namespace: a number of
+connections, each sending one `GET` after another for 10 seconds, first through the gateway and then straight to
+the test origin over TLS. All requests are for one page of one host. After the first, crawl-signer has the host's
+robots.txt and signature cached, so the test measures Envoy, the `ext_proc` stream and crawl-signer's decision, and
+no signing key.
+
+One run on a laptop with an Apple M3 Pro, with Envoy 1.40.2, crawl-signer, the origin and the load generator sharing
+12 cores in Docker's Linux VM:
+
+| Connections | Through the gateway | p50 | p99 | Straight to the origin | p50 | p99 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1,800 requests/s | 0.41 ms | 2.4 ms | 11,300 requests/s | 0.06 ms | 0.60 ms |
+| 16 | 7,300 requests/s | 1.8 ms | 7.5 ms | 38,300 requests/s | 0.20 ms | 4.3 ms |
+| 64 | 13,200 requests/s | 4.2 ms | 14 ms | 49,300 requests/s | 0.68 ms | 7.7 ms |
+| 256 | 17,600 requests/s | 13 ms | 51 ms | 72,100 requests/s | 1.8 ms | 20 ms |
+
+No request failed. Two runs on this machine differ by up to half, and a run with a Transit key is within that
+difference: a cached signature costs no call to Transit. Read the table as an order of magnitude. The gateway adds
+about 0.35 ms to a request at one connection, and one gateway answers several thousand requests per second.
+
+`BenchmarkDecide` measures crawl-signer's own part of that, one decision without Envoy:
+
+```bash
+go test -run='^$' -bench=BenchmarkDecide ./internal/extproc/
+```
+
 ## What no test covers
 
-- Cloudflare's service itself. The test runs Cloudflare's published verifier and validator, but not the checks
-  Cloudflare's network adds, such as which `Signature-Agent` form it accepts.
-- Throughput and latency through Envoy. `BenchmarkDecide` measures crawl-signer's own part, one decision with a
-  local key and a robots.txt that answers at once; the gRPC stream, Envoy, a Transit round trip and the origin
-  aren't in it:
-
-  ```bash
-  go test -run='^$' -bench=BenchmarkDecide ./internal/extproc/
-  ```
-
+- Cloudflare's service itself. The test runs Cloudflare's published verifier and validator, not Cloudflare's
+  network. [Become a verified bot](guides/become-a-verified-bot.md#check-it-works) shows the endpoint that asks the
+  network itself; a request from the example gateway with an unregistered key gets its `401` there, the answer for
+  a well-formed signature with an unknown key.
+- Throughput and latency in CI, or on hardware like yours. The [load test](#load-test) is run by hand, and its
+  numbers are one machine's.
+- A crawl of many origins under load. The load test asks for one host, so every request finds its robots.txt and
+  its signature cached.
 - A request from a pod to an origin on the internet. The Kubernetes test has no public origin inside its cluster,
   so it shows that the egress policy keeps the gateway from internal addresses, not that it lets public ones
   through. That was checked by hand, with the commands of [Deploy on Kubernetes](guides/deploy-on-kubernetes.md).

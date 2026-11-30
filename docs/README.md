@@ -23,6 +23,7 @@
 | Know what crawl-signer guarantees, and what it assumes | [Guarantees](reference/guarantees.md) |
 | Know what it doesn't do | [Limitations](explanation/limitations.md) |
 | Run or add tests | [Testing](testing.md) |
+| Know how much a gateway handles | [Load test](testing.md#load-test) |
 | Cut a release | [Releasing](releasing.md) |
 
 Pages are written by the [style guide](STYLE.md).

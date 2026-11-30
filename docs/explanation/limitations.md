@@ -18,6 +18,9 @@ request's `ext_proc` call to an instance chosen by the request's origin, so make
   hash of its host: [Run several gateways](../guides/run-several-gateways.md). One gateway can then stop without
   stopping the crawl; its origins move to the others, which start their pacing empty.
 
+One gateway answers several thousand requests per second on a laptop: [Load test](../testing.md#load-test) has the
+numbers and how they were measured.
+
 To limit rates beyond what sites ask, keep them in your crawlers' scheduler, or add Envoy's
 [local rate limit](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/local_rate_limit_filter)
 filter.

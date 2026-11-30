@@ -127,6 +127,14 @@ services:
     entrypoint: ["sleep", "infinity"]
     network_mode: service:envoy
 
+  # test/e2e/load, as many callers on the gateway host, for E2E_LOAD.
+  load:
+    image: ${ALPINE_IMAGE}
+    entrypoint: ["sleep", "infinity"]
+    network_mode: service:envoy
+    volumes:
+      - ${WORK}:/e2e:ro
+
   # nft in Envoy's network namespace: run.sh loads examples/firewall.nft
   # there, so the rules apply to Envoy's container and never to the host.
   firewall:

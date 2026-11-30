@@ -118,7 +118,6 @@ logged() {
 }
 
 build() {
-  local arch
   case $(docker info --format '{{.Architecture}}') in
   x86_64 | amd64) arch=amd64 ;;
   aarch64 | arm64) arch=arm64 ;;
@@ -385,8 +384,35 @@ run_firewall_checks() {
     'select(.authority == "norobots.test" and .path == "/robots.txt" and .response_flags == "UF")'
 }
 
+# run_load: requests per second and latency through the gateway, and for
+# comparison straight to the origin, which verifies each signature itself.
+# One host, so its robots.txt and signature are cached after the first
+# request: what is measured is Envoy, the ext_proc stream and crawl-signer's
+# decision.
+run_load() {
+  (cd "${root}" && CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -o "${WORK}/load" ./test/e2e/load)
+  compose up --detach load >/dev/null
+  local c
+  for c in 1 16 64 256; do
+    echo "through the gateway: $(compose exec -T load /e2e/load -c "${c}" -d "${E2E_LOAD_SECONDS:-10}s" \
+      -proxy http://127.0.0.1:3128 -url http://origin.test/page)"
+    echo "straight to the origin: $(compose exec -T load /e2e/load -c "${c}" -d "${E2E_LOAD_SECONDS:-10}s" \
+      -ca /e2e/ca.crt -url https://origin.test/page)"
+  done
+}
+
 build
 certificates
+
+# E2E_LOAD=file, transit or vault measures instead of testing.
+if [[ -n ${E2E_LOAD:-} ]]; then
+  echo "Envoy ${ENVOY_VERSION}, load, signing key: ${E2E_LOAD}"
+  "setup_${E2E_LOAD}"
+  start
+  run_load
+  compose down --volumes --timeout 1 >/dev/null 2>&1
+  exit 0
+fi
 for key in file transit vault; do
   echo "Envoy ${ENVOY_VERSION}, signing key: ${key}"
   "setup_${key}"

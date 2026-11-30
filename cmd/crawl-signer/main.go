@@ -116,9 +116,12 @@ func checkEnvoy(path, source string, out io.Writer) error {
 		fmt.Fprintln(out, f)
 	}
 	if len(findings) > 0 {
-		return fmt.Errorf("the Envoy configuration doesn't meet E1: %d findings", len(findings))
+		return fmt.Errorf(
+			"the Envoy configuration lacks what crawl-signer relies on: %d findings",
+			len(findings),
+		)
 	}
-	fmt.Fprintln(out, "Envoy's static configuration meets E1")
+	fmt.Fprintln(out, "Envoy's static configuration has everything crawl-signer relies on")
 
 	return nil
 }

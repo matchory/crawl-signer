@@ -43,8 +43,8 @@ Add the wildcard record to the DNS your callers use, and make the `callers` list
 [Let callers on other hosts in](deploy-with-envoy.md#4-let-callers-on-other-hosts-in) applies unchanged, since
 whoever reaches the listener sends requests under your bot's name.
 
-For `https://` URLs, the listener must also terminate TLS, with a certificate your callers accept for every name
-under the suffix. How is yours to decide, and crawl-signer has no part in it. Know one thing before you choose: a
+For `https://` URLs, the listener must also terminate TLS, with a certificate your callers accept for every name under
+the suffix. How you do that is up to you; crawl-signer has no part in it. One thing to know before you choose: a
 wildcard certificate for `*.egress.internal` covers one label, so it matches `example.egress.internal` and not
 `www.example.com.egress.internal`.
 
@@ -61,18 +61,16 @@ journalctl -u envoy -n 2 -o cat
 
 The first prints the origin's status, `200`. The second prints `x-crawl-gateway-refusal: target`. Envoy's access log
 shows both under the names without the suffix, `example.com` and `10.0.0.1`. Then run
-[`-check-envoy`](../reference/envoy-interface.md#check-a-running-envoy): it still finds the configuration to meet
-E1.
+[`-check-envoy`](../reference/envoy-interface.md#check-a-running-envoy): it still passes.
 
 ## What it doesn't do
 
 - **Browsers still don't work.** A page's links, scripts and images name the real hosts, so a browser fetches them
-  directly, past the gateway, and the page's own origin is the suffixed name, which breaks its cookies and
-  cross-origin rules.
-- **A redirect leaves the suffix.** An origin's `Location: https://www.example.com/next` reaches the caller as it
-  is. A caller that follows redirects must add the suffix to the new URL itself.
-- **The scheme to the origin is still the scheme header's.** `https://` or `http://` in the caller's URL says how
+  directly, past the gateway. The page's own origin is the suffixed name, which breaks its cookies and cross-origin
+  rules.
+- **A redirect leaves the suffix.** An origin's `Location: https://www.example.com/next` reaches the caller as it is.
+  A caller that follows redirects must add the suffix to the new URL itself.
+- **The scheme header still chooses the scheme to the origin.** `https://` or `http://` in the caller's URL says how
   it reaches the gateway. The gateway fetches over https unless the caller sets
   [`scheme_header`](../reference/config.md#scheme_header) to `http`.
-- **An origin whose name ends in the suffix can't be crawled** through this listener: its name loses the suffix
-  too.
+- **An origin whose name ends in the suffix can't be crawled** through this listener: its name loses the suffix too.

@@ -2,14 +2,16 @@
 // files that differ by host and answers every other request with what it
 // received, including whether the request's Web Bot Auth signature verifies.
 //
-// It verifies signatures with its own code, not crawl-signer's, the way a
-// site that checks them would: the test then shows that crawl-signer's
-// signatures verify, not that its code agrees with itself.
+// It verifies signatures with another implementation of RFC 9421 than
+// crawl-signer's, github.com/yaronf/httpsign, the way a site that checks them
+// would: the test then shows that crawl-signer's signatures verify, not that
+// its code agrees with itself.
 package main
 
 import (
+	"crypto"
 	"crypto/ed25519"
-	"crypto/sha256"
+	_ "crypto/sha256" // registers crypto.SHA256, which the thumbprint hashes with
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -23,10 +25,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/yaronf/httpsign"
 )
 
 const robots = `User-agent: *
@@ -36,12 +39,6 @@ User-agent: ExampleBot
 Disallow: /private
 Allow: /
 `
-
-// The parameters crawl-signer must sign with, in its order. The agent
-// component has a key parameter in the dictionary form only.
-var input = regexp.MustCompile(
-	`^sig1=\("@authority" ("signature-agent"(?:;key="sig1")?)\);created=(\d+);expires=(\d+);keyid="([^"]+)";alg="ed25519";tag="web-bot-auth"$`,
-)
 
 type answer struct {
 	Host      string              `json:"host"`
@@ -93,7 +90,12 @@ func main() {
 			log.Fatal(err)
 		}
 
-		fmt.Println(jwkThumbprint(pub))
+		keyid, err := jwkThumbprint(pub)
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		fmt.Println(keyid)
 
 		return
 	}
@@ -187,67 +189,51 @@ func handler(site http.Handler, publicKey func() ed25519.PublicKey) http.Handler
 }
 
 // verify checks the request's signature as RFC 9421 and the Web Bot Auth
-// draft describe it.
+// draft describe it: by this key, under its thumbprint as keyid, tagged
+// web-bot-auth, not expired, and covering @authority and Signature-Agent.
 func verify(r *http.Request, pub ed25519.PublicKey) error {
 	if len(pub) != ed25519.PublicKeySize {
 		return errors.New("no public key")
 	}
 
-	agent := r.Header.Get("Signature-Agent")
-	sigInput := r.Header.Get("Signature-Input")
-	sigHeader := r.Header.Get("Signature")
-
-	if agent == "" || sigInput == "" || sigHeader == "" {
-		return errors.New("missing signature headers")
-	}
-
-	m := input.FindStringSubmatch(sigInput)
-	if m == nil {
-		return fmt.Errorf("unexpected Signature-Input %q", sigInput)
-	}
-
-	component := m[1]
-	created, _ := strconv.ParseInt(m[2], 10, 64)
-	expires, _ := strconv.ParseInt(m[3], 10, 64)
-
-	now := time.Now().Unix()
-	if created > now+5 || now >= expires || expires-created > 24*3600 {
-		return fmt.Errorf(
-			"outside its validity: created %d, expires %d, now %d",
-			created,
-			expires,
-			now,
-		)
-	}
-
-	if m[4] != jwkThumbprint(pub) {
-		return fmt.Errorf("keyid %s is not the key's thumbprint", m[4])
-	}
-
-	agentValue, err := coveredAgent(agent, component)
+	keyid, err := jwkThumbprint(pub)
 	if err != nil {
 		return err
 	}
 
-	params := strings.TrimPrefix(sigInput, "sig1=")
-	base := `"@authority": ` + strings.ToLower(r.Host) + "\n" +
-		component + ": " + agentValue + "\n" +
-		`"@signature-params": ` + params
+	// Signature-Agent is an sf-string, or, in the dictionary form, its
+	// member sig1 is, and the signature covers that member.
+	fields := httpsign.Headers("@authority")
 
-	if !strings.HasPrefix(sigHeader, "sig1=:") || !strings.HasSuffix(sigHeader, ":") {
-		return fmt.Errorf("unexpected Signature %q", sigHeader)
+	agent := r.Header.Get("Signature-Agent")
+	if member, ok := strings.CutPrefix(agent, "sig1="); ok {
+		agent = member
+		fields.AddDictHeader("signature-agent", "sig1")
+	} else {
+		fields.AddHeader("signature-agent")
 	}
 
-	sig, err := base64.StdEncoding.DecodeString(sigHeader[len("sig1=:") : len(sigHeader)-1])
+	if !strings.HasPrefix(agent, `"https://`) || !strings.HasSuffix(agent, `"`) {
+		return fmt.Errorf("unexpected Signature-Agent %q", r.Header.Get("Signature-Agent"))
+	}
+
+	// The library checks expires only when there is one, and the draft
+	// requires one.
+	if !strings.Contains(r.Header.Get("Signature-Input"), ";expires=") {
+		return errors.New("the signature has no expires parameter")
+	}
+
+	verifier, err := httpsign.NewEd25519Verifier(pub, httpsign.NewVerifyConfig().
+		SetKeyID(keyid).
+		SetAllowedAlgs([]string{"ed25519"}).
+		SetAllowedTags([]string{"web-bot-auth"}).
+		SetNotNewerThan(5*time.Second).
+		SetNotOlderThan(24*time.Hour), fields)
 	if err != nil {
-		return fmt.Errorf("signature: %w", err)
+		return err
 	}
 
-	if !ed25519.Verify(pub, []byte(base), sig) {
-		return errors.New("does not verify")
-	}
-
-	return nil
+	return httpsign.VerifyRequest("sig1", *verifier, r)
 }
 
 func genKey(dir string) error {
@@ -276,33 +262,17 @@ func genKey(dir string) error {
 	)
 }
 
-func jwkThumbprint(pub []byte) string {
-	sum := sha256.Sum256(
-		[]byte(
-			`{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`,
-		),
-	)
-
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-// coveredAgent returns the value of Signature-Agent the signature covers:
-// either the whole header is an sf-string, or, in the dictionary form, the
-// member sig1 is.
-func coveredAgent(header, component string) (string, error) {
-	v := header
-	if strings.HasSuffix(component, `;key="sig1"`) {
-		member, ok := strings.CutPrefix(header, "sig1=")
-		if !ok {
-			return "", fmt.Errorf("signed as a dictionary, but Signature-Agent is %q", header)
-		}
-
-		v = member
+// jwkThumbprint is the RFC 7638 thumbprint of an Ed25519 public key.
+func jwkThumbprint(pub ed25519.PublicKey) (string, error) {
+	key, err := jwk.Import[jwk.Key](pub)
+	if err != nil {
+		return "", err
 	}
 
-	if !strings.HasPrefix(v, `"https://`) || !strings.HasSuffix(v, `"`) {
-		return "", fmt.Errorf("unexpected Signature-Agent %q", header)
+	sum, err := key.Thumbprint(crypto.SHA256)
+	if err != nil {
+		return "", err
 	}
 
-	return v, nil
+	return base64.RawURLEncoding.EncodeToString(sum), nil
 }

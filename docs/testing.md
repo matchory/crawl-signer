@@ -77,7 +77,7 @@ origin for Docker's architecture, then starts, from `test/e2e/compose.yaml`:
 | --- | --- |
 | `envoy` | Envoy with `examples/envoy.yaml`, unchanged, trusting a CA the test creates |
 | `signer` | crawl-signer |
-| `origin` | `test/e2e/origin`: one site under several names with different robots.txt answers, which verifies every request's signature with its own code and answers with what it received. As `bot.example.com`, it is the bot's own site, forwarding the key directory to crawl-signer |
+| `origin` | `test/e2e/origin`: one site under several names with different robots.txt answers, which verifies every request's signature with [httpsign](https://github.com/yaronf/httpsign), an implementation of RFC 9421 that is not crawl-signer's, and answers with what it received. As `bot.example.com`, it is the bot's own site, forwarding the key directory to crawl-signer |
 | `openbao`, `vault` | OpenBao and Vault in dev mode, for the Transit key |
 | `cloudflare` | Cloudflare's verifiers, built from crates.io in `test/e2e/cloudflare`: `wba-verify` checks a request's signature with the `web-bot-auth` crate, and `http-signature-directory` checks the key directory |
 | `client` | `curl`, in Envoy's network namespace, as a caller on the gateway host |

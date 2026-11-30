@@ -48,7 +48,7 @@ services:
     build:
       context: ../..
     user: "0:0"
-    command: ["-config", "/e2e/signer.json"]
+    command: ["-config", "${SIGNER_CONFIG}"]
     environment:
       BAO_TOKEN: root
     volumes:
@@ -76,6 +76,19 @@ services:
     image: ${CURL_IMAGE}
     entrypoint: ["sleep", "infinity"]
     network_mode: service:envoy
+
+  # nft in Envoy's network namespace: run.sh loads examples/firewall.nft
+  # there, so the rules apply to Envoy's container and never to the host.
+  firewall:
+    build:
+      context: firewall
+      args:
+        ALPINE_IMAGE: ${ALPINE_IMAGE}
+    entrypoint: ["sleep", "infinity"]
+    network_mode: service:envoy
+    cap_add: [NET_ADMIN]
+    volumes:
+      - ../../examples/firewall.nft:/firewall.nft:ro
 
   # Cloudflare's verifiers, built from crates.io.
   cloudflare:

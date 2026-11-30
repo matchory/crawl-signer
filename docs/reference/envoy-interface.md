@@ -23,6 +23,35 @@ the circuit breakers of the crawl-signer cluster and of both forward proxy clust
 requests, and the DNS cache's `dns_cache_circuit_breaker`, as `examples/envoy.yaml` does; past them a crawl gets a
 `500`.
 
+## Check a running Envoy
+
+`crawl-signer -config <file> -check-envoy <source>` reads the configuration a running Envoy reports and compares it
+with [E1](guarantees.md#environment-properties). `<source>` is Envoy's admin socket, or a file with the answer of its
+`/config_dump`, for an admin interface on a TCP port or another host:
+
+```bash
+curl -sS http://127.0.0.1:9901/config_dump >dump.json
+crawl-signer -config /etc/crawl-signer/config.json -check-envoy dump.json
+```
+
+It exits `0` when it finds no difference, and otherwise prints one line per finding and exits `1`. A finding is any
+of these, for each listener:
+
+- a filter chain without an HTTP connection manager;
+- no `ext_proc` filter, one after the dynamic forward proxy filter, or one that is disabled or has
+  `failure_mode_allow`, `observability_mode` or `disable_immediate_response` set, or `request_header_mode: SKIP`;
+- a route, virtual host or route configuration with its own configuration for the `ext_proc` filter;
+- a route to a cluster without TLS that doesn't require [`scheme_header`](config.md#scheme_header) to be exactly
+  `http`, and a route whose cluster isn't a static one or is chosen by a header or a plugin;
+- the `crawl.internal` metadata on a listener that isn't a Unix socket, on more than one listener, or on none
+  unless [`skip_robots_txt`](config.md#skip_robots_txt) is set;
+- no access log with the caller's address (`DOWNSTREAM_REMOTE_ADDRESS` or `DOWNSTREAM_DIRECT_REMOTE_ADDRESS`) and
+  the `crawl` metadata, or an `ext_proc` filter that doesn't receive the `crawl` namespace.
+
+It reads the static configuration only. Listeners or routes Envoy got from a management server are a finding, not
+checked: they can change after the check. It doesn't check the other rows of
+[What Envoy must send](#what-envoy-must-send), the headers a route removes, or E2 to E6.
+
 ## Request headers crawl-signer reads
 
 | Header | Meaning |

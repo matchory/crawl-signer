@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -158,10 +160,12 @@ func TestDirectoryKeys(t *testing.T) {
 	}
 }
 
-// run wires the parts together: a request through its socket comes back
-// with a signature that verifies against the key the keyid names, and the
-// health service answers.
-func TestRunServes(t *testing.T) {
+// started runs crawl-signer with a configuration that has signingKey as its
+// signing_key and returns a connection to its socket, the config's path and
+// the channel a reload is asked on. A send on it returns once run has taken
+// it, so a second send returns once the first reload is done.
+func started(t *testing.T, signingKey string) (*grpc.ClientConn, string, chan<- os.Signal) {
+	t.Helper()
 	// os.MkdirTemp, not t.TempDir: macOS limits a socket path to 104 bytes.
 	dir, err := os.MkdirTemp("", "run") //nolint:usetesting // see above
 	if err != nil {
@@ -170,7 +174,6 @@ func TestRunServes(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "s")
 	path := filepath.Join(dir, "config.json")
-	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
 	if err := os.WriteFile(path, []byte(`{
   "listen": "`+sock+`",
   "envoy_socket": "/nonexistent",
@@ -178,14 +181,15 @@ func TestRunServes(t *testing.T) {
   "signature_agent": "https://bot.example.com",
   "robots_agent": "ExampleBot",
   "skip_robots_txt": true,
-  "signing_key": {"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}
+  "signing_key": `+signingKey+`
 }`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, path) }()
+	reload := make(chan os.Signal)
+	go func() { done <- run(ctx, path, reload) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -193,27 +197,34 @@ func TestRunServes(t *testing.T) {
 		}
 	})
 
-	var conn *grpc.ClientConn
 	for range 100 {
 		if _, err := os.Stat(sock); err == nil {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	conn, err = grpc.NewClient(
+	conn, err := grpc.NewClient(
 		"unix://"+sock,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	t.Cleanup(func() { conn.Close() })
 
-	if err := healthcheck(path); err != nil {
-		t.Errorf("healthcheck: %v", err)
-	}
+	return conn, path, reload
+}
 
-	stream, err := extprocv3.NewExternalProcessorClient(conn).Process(ctx)
+// signed sends a request for example.com over conn and returns the headers
+// crawl-signer sets and the keyid in its metadata, after checking that the
+// signature verifies with pub.
+func signed(
+	t *testing.T,
+	conn *grpc.ClientConn,
+	pub ed25519.PublicKey,
+) (map[string]string, string) {
+	t.Helper()
+	stream, err := extprocv3.NewExternalProcessorClient(conn).Process(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,28 +249,112 @@ func TestRunServes(t *testing.T) {
 	for _, h := range resp.GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders() {
 		set[h.GetHeader().GetKey()] = string(h.GetHeader().GetRawValue())
 	}
-	if set["user-agent"] != "ExampleBot/1.0" || set["signature"] == "" {
+	if set["signature"] == "" {
 		t.Fatalf("set %v (response %v)", set, resp)
 	}
 	md := resp.GetDynamicMetadata().GetFields()["crawl"].GetStructValue().GetFields()
-	if got := md["keyid"].GetStringValue(); got != testKeyID {
-		t.Errorf("keyid %q, want %q", got, testKeyID)
-	}
+	keyid := md["keyid"].GetStringValue()
 
 	input := strings.TrimPrefix(set["signature-input"], "sig1=")
 	created, expires := params(t, input)
 	base, _ := sign.Base(
 		"example.com",
 		sign.Agent{URL: "https://bot.example.com"},
-		testKeyID,
+		keyid,
 		created,
 		expires,
 	)
 	sig, err := base64.StdEncoding.DecodeString(
 		strings.Trim(strings.TrimPrefix(set["signature"], "sig1="), ":"),
 	)
-	if err != nil || !ed25519.Verify(testPublic(t), []byte(base), sig) {
-		t.Errorf("signature %q doesn't verify (%v)", set["signature"], err)
+	if err != nil || !ed25519.Verify(pub, []byte(base), sig) {
+		t.Errorf("signature %q doesn't verify with keyid %s (%v)", set["signature"], keyid, err)
+	}
+
+	return set, keyid
+}
+
+// run wires the parts together: a request through its socket comes back
+// with a signature that verifies against the key the keyid names, and the
+// health service answers.
+func TestRunServes(t *testing.T) {
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	conn, path, _ := started(
+		t,
+		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
+	)
+
+	if err := healthcheck(path); err != nil {
+		t.Errorf("healthcheck: %v", err)
+	}
+
+	set, keyid := signed(t, conn, testPublic(t))
+	if set["user-agent"] != "ExampleBot/1.0" {
+		t.Errorf("set %v", set)
+	}
+	if keyid != testKeyID {
+		t.Errorf("keyid %q, want %q", keyid, testKeyID)
+	}
+}
+
+// Guards: I3
+// A reload signs with the key the configuration names now, under its keyid.
+// A key that can't be opened, or a keyid that isn't its thumbprint, leaves
+// the running key in place.
+func TestReload(t *testing.T) {
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	conn, path, reload := started(
+		t,
+		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
+	)
+	if _, keyid := signed(t, conn, testPublic(t)); keyid != testKeyID {
+		t.Fatalf("keyid %q before the reload", keyid)
+	}
+
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	jwk := `{"kty":"OKP","crv":"Ed25519","d":"` + base64.RawURLEncoding.EncodeToString(
+		priv.Seed(),
+	) + `"}`
+	want := sign.Thumbprint(pub)
+
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", jwk)
+	reload <- syscall.SIGHUP
+	reload <- syscall.SIGHUP
+	if _, keyid := signed(t, conn, pub); keyid != want {
+		t.Fatalf("keyid %q after the reload, want %q", keyid, want)
+	}
+
+	// Neither a key that is no key, nor a configuration that doesn't parse,
+	// nor a keyid that names another key replaces the running one. Each
+	// state fails on its own, so a reload that overlaps the next doesn't
+	// matter; the last send returns once the one before it is done.
+	config, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", "nope")
+	reload <- syscall.SIGHUP
+	reload <- syscall.SIGHUP
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reload <- syscall.SIGHUP
+	reload <- syscall.SIGHUP
+	mismatched := strings.Replace(
+		string(config),
+		`"signing_key": {`,
+		`"signing_key": {"keyid": "`+want+`", `,
+		1,
+	)
+	if err := os.WriteFile(path, []byte(mismatched), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	reload <- syscall.SIGHUP
+	reload <- syscall.SIGHUP
+	reload <- syscall.SIGHUP
+	if _, keyid := signed(t, conn, pub); keyid != want {
+		t.Errorf("keyid %q after reloads that failed, want %q", keyid, want)
 	}
 }
 
@@ -290,4 +385,65 @@ func testPublic(t *testing.T) ed25519.PublicKey {
 		t.Fatal(err)
 	}
 	return k.Public()
+}
+
+// -check-envoy reads the dump from a file or from Envoy's admin socket, and
+// fails when the configuration doesn't meet E1.
+func TestCheckEnvoy(t *testing.T) {
+	// os.MkdirTemp, not t.TempDir: macOS limits a socket path to 104 bytes.
+	dir, err := os.MkdirTemp("", "check") //nolint:usetesting // see above
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{
+  "listen": "/nonexistent",
+  "envoy_socket": "/nonexistent",
+  "user_agent": "ExampleBot/1.0",
+  "signature_agent": "https://bot.example.com",
+  "robots_agent": "ExampleBot",
+  "robots_cache_bytes": 1048576,
+  "signing_key": {"private_key": {"inline_string": "unread"}}
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	file := filepath.Join("..", "..", "internal", "envoycheck", "testdata", "config_dump.json")
+	dump, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := checkEnvoy(path, file, &out); err != nil {
+		t.Errorf("the example's dump from a file: %v\n%s", err, out.String())
+	}
+
+	sock := filepath.Join(dir, "admin.sock")
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := strings.Replace(
+		string(dump),
+		`"processing_mode": {`,
+		`"failure_mode_allow": true, "processing_mode": {`,
+		1,
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/config_dump", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(broken))
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+	go srv.Serve(lis)
+	t.Cleanup(func() { srv.Close() })
+
+	out.Reset()
+	if err := checkEnvoy(path, sock, &out); err == nil ||
+		!strings.Contains(out.String(), "failure_mode_allow: true") {
+		t.Errorf("a dump with failure_mode_allow from a socket: %v\n%s", err, out.String())
+	}
+	if err := checkEnvoy(path, filepath.Join(dir, "missing"), &out); err == nil {
+		t.Error("no error for a source that doesn't exist")
+	}
 }

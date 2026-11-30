@@ -103,8 +103,8 @@ Relies on: E1.
 Envoy forwards a request only after crawl-signer has answered for it, and crawl-signer lets a request through only
 after the rules (C3) and robots.txt (C1) allowed it and it has a signature for it. When it can't decide, it refuses:
 
-- the signing key gives no signature within 2 seconds, or failed less than 5 seconds ago, and no unexpired signature
-  for the authority is cached: `503 signing`;
+- the signing key gives no signature within 2 seconds, or failed less than 5 seconds ago for the authority or less
+  than a second ago for any, and no unexpired signature for the authority is cached: `503 signing`;
 - robots.txt can't be fetched and no usable copy is cached: `503 robots-unavailable`;
 - crawl-signer itself doesn't answer: Envoy refuses the request (E1).
 
@@ -133,8 +133,9 @@ a request leaves with a signature valid for at least 10 more seconds. While the 
 signature is still sent until it expires, with less time left, as I1 says.
 
 The `keyid` is the signing key's RFC 7638 thumbprint. For a private key crawl-signer computes it; a Transit key's
-public part is read from Transit at startup. A configured `keyid` that differs from the thumbprint stops crawl-signer
-at startup, so the signatures and the published key directory can't name different keys.
+public part is read from Transit at startup and on a [reload](config.md#reload). A configured `keyid` that differs
+from the thumbprint stops crawl-signer at startup, and a reload with one keeps the running key, so the signatures and
+the published key directory can't name different keys.
 
 ### I4: The key directory signs nothing a requester chooses
 
@@ -163,9 +164,9 @@ Envoy's to record, from the connection (E1).
 
 | ID | Property | Ensured by |
 | --- | --- | --- |
-| E1 | Envoy runs with an equivalent of `examples/envoy.yaml`: `ext_proc` with `failure_mode_allow: false` before the forward proxy, routes that choose the plain-http cluster by the scheme header crawl-signer reads, `crawl.internal` listener metadata only on the internal listener, and an access log with the caller's address and the `crawl` metadata | operator |
+| E1 | Envoy runs with an equivalent of `examples/envoy.yaml`: `ext_proc` with `failure_mode_allow: false` before the forward proxy, routes that choose the plain-http cluster by the scheme header crawl-signer reads, `crawl.internal` listener metadata only on the internal listener, and an access log with the caller's address and the `crawl` metadata | operator; [`-check-envoy`](envoy-interface.md#check-a-running-envoy) checks a running Envoy |
 | E2 | Only crawl-signer can connect to Envoy's internal listener, and only Envoy to crawl-signer's socket | operator, file permissions |
-| E3 | The host's firewall stops Envoy from connecting to internal addresses, and stops everything but Envoy from sending from the gateway's published addresses | operator |
+| E3 | The host's firewall stops Envoy from connecting to internal addresses, and stops everything but Envoy from sending from the gateway's published addresses | operator; `examples/firewall.nft` has the first part |
 | E4 | Only crawl-signer can read the private key, or use the Transit key, and only to sign and to read its public part | operator, OpenBao or Vault policy |
 | E5 | Only intended callers can reach the callers' listener | operator |
 | E6 | One crawl-signer instance answers for the requests to an origin; each instance paces only what it lets through | operator |

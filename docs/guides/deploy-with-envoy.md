@@ -37,6 +37,7 @@ RuntimeDirectoryMode=2750
 ExecStartPre=+/usr/bin/chgrp envoy /run/crawl-signer
 LoadCredential=key.pem:/etc/crawl-signer/key.pem
 ExecStart=/usr/local/bin/crawl-signer -config /etc/crawl-signer/config.json
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=1s
 UMask=0007
@@ -91,38 +92,33 @@ Check a changed file before Envoy loads it:
 envoy --mode validate -c /etc/envoy/envoy.yaml
 ```
 
+Once Envoy runs, crawl-signer checks those four parts in the configuration Envoy reports on its admin socket:
+
+```bash
+sudo crawl-signer -config /etc/crawl-signer/config.json -check-envoy /run/envoy/admin.sock
+```
+
+It prints `Envoy's static configuration meets E1` and exits `0`, or one line per difference and exits `1`.
+[Envoy interface](../reference/envoy-interface.md#check-a-running-envoy) lists what it reads. Run it after every
+change to Envoy's configuration.
+
 ## 3. Restrict what Envoy can reach
 
 crawl-signer refuses internal addresses written in a URL, but a public name can resolve to an internal address. The
-host's firewall must stop Envoy from connecting to them (E3). This nftables table, loaded on its own so it leaves other
-rules alone, lets Envoy's user connect only to public addresses on ports 80 and 443:
+host's firewall must stop Envoy from connecting to them (E3).
+[`examples/firewall.nft`](../../examples/firewall.nft) is an nftables table that lets Envoy's user connect only to
+public addresses on ports 80 and 443. It is a table of its own, so it leaves other rules alone:
 
-```text
-table inet crawl_gateway {
-  set internal4 {
-    type ipv4_addr; flags interval
-    elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
-                 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 }
-  }
-  set internal6 {
-    type ipv6_addr; flags interval
-    elements = { ::/96, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64, 2001::/32, 2002::/16,
-                 fc00::/7, fe80::/10, fec0::/10, ff00::/8 }
-  }
-  chain output {
-    type filter hook output priority 0; policy accept;
-    meta skuid "envoy" oifname "lo" accept
-    meta skuid "envoy" ip daddr @internal4 counter reject
-    meta skuid "envoy" ip6 daddr @internal6 counter reject
-    meta skuid "envoy" udp dport 53 accept
-    meta skuid "envoy" tcp dport { 80, 443 } accept
-    meta skuid "envoy" counter drop
-  }
-}
+```bash
+install -m 0644 firewall.nft /etc/nftables.d/crawl-gateway.nft
+nft -f /etc/nftables.d/crawl-gateway.nft
 ```
 
+`nft -f` applies it until the next boot. To keep it, add `include "/etc/nftables.d/crawl-gateway.nft"` to the file
+your distribution's nftables service loads, `/etc/nftables.conf` on Debian and Ubuntu.
+
 DNS goes to the resolver in `/etc/resolv.conf`; if that is on a private address, add an `accept` for it before the
-`reject` rules.
+`reject` rules, where the file's comment shows one.
 
 To send from addresses only the gateway uses, add them to the host, give both forward proxy clusters an
 [`upstream_bind_config`](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/cluster.proto#envoy-v3-api-field-config-cluster-v3-cluster-upstream-bind-config)

@@ -2,7 +2,7 @@
 # End-to-end test: Envoy with examples/envoy.yaml, crawl-signer, an origin
 # that verifies signatures with its own code, Cloudflare's verifiers, and
 # OpenBao and Vault for Transit. Runs with a private key file, a Transit key
-# in OpenBao and one in Vault.
+# in OpenBao and one in Vault, then once with examples/firewall.nft loaded.
 #
 # Needs Docker with Compose, jq, openssl and Go.
 # ENVOY_VERSION, OPENBAO_VERSION and VAULT_VERSION choose the versions;
@@ -126,7 +126,7 @@ build() {
   esac
   (cd "${root}" && make build GOARCH="${arch}" >/dev/null)
   (cd "${root}" && CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -o "${WORK}/origin" ./test/e2e/origin)
-  compose build cloudflare signer >/dev/null
+  compose build cloudflare signer firewall >/dev/null
 }
 
 # Named-curve keys and SHA-256: LibreSSL, macOS's openssl, otherwise writes
@@ -145,16 +145,20 @@ certificates() {
 }
 
 # signer_config SIGNING_KEY_JSON [PUBLISHED_KEYS_JSON]: writes
-# crawl-signer's configuration. It replaces the file rather than rewriting
-# it: Docker Desktop's file sharing can show a container the cached size of
-# a file rewritten in place, which an earlier run read.
+# crawl-signer's configuration, to a file of its own name each time, which
+# SIGNER_CONFIG names for compose.yaml. Docker's file sharing on macOS can
+# show a container the cached size of a file an earlier run read under the
+# same name, replaced or rewritten, and crawl-signer then reads half a file.
+configs=0
 signer_config() {
   local published=""
   if [[ -n ${2:-} ]]; then
     published=",
   \"published_keys\": $2"
   fi
-  cat >"${WORK}/signer.json.new" <<EOF
+  configs=$((configs + 1))
+  export SIGNER_CONFIG="/e2e/signer-${configs}.json"
+  cat >"${WORK}/signer-${configs}.json" <<EOF
 {
   "listen": "/run/crawl-signer/grpc.sock",
   "envoy_socket": "/run/envoy/internal.sock",
@@ -168,7 +172,6 @@ signer_config() {
   "signing_key": $1${published}
 }
 EOF
-  mv -f "${WORK}/signer.json.new" "${WORK}/signer.json"
 }
 
 # setup_file: a private key in a file, as a secret manager would deliver it,
@@ -342,12 +345,44 @@ run_checks() {
   check "metrics count verdicts" bash -c \
     'docker compose --file compose.yaml exec -T client curl -sS http://signer:9100/metrics |
       grep -q "^crawl_signer_requests_total{verdict=\"robots\"} [1-9]"'
-  check "the health check passes" compose exec -T signer /crawl-signer -config /e2e/signer.json -healthcheck
+  check "the health check passes" compose exec -T signer /crawl-signer -config "${SIGNER_CONFIG}" -healthcheck
+  check "crawl-signer finds Envoy's configuration to meet E1" check_envoy
 
   # Guards: I1
   compose stop signer >/dev/null
   fetch http://origin.test/page
   check "nothing is sent while crawl-signer is down" bash -c "[[ ${status} =~ ^5 ]]"
+}
+
+# rejected: the firewall's reject rules counted a packet. The listing is read
+# whole first: grep -q leaves at its first match, and with pipefail a
+# listing still being written then fails the pipeline.
+rejected() {
+  local rules
+  rules=$(compose exec -T firewall nft list table inet crawl_gateway) &&
+    grep -q 'counter packets [1-9].* reject' <<<"${rules}"
+}
+
+# check_envoy: crawl-signer's own check of the running Envoy's configuration.
+check_envoy() {
+  compose exec -T signer /crawl-signer -config "${SIGNER_CONFIG}" -check-envoy /run/envoy/admin.sock >/dev/null
+}
+
+# run_firewall_checks: examples/firewall.nft, loaded into Envoy's network
+# namespace. Every origin of this test has a private address, as a public
+# name that resolves to an internal address has, so the rules must stop
+# Envoy from connecting to one. The request after loading them goes to a
+# name Envoy holds no connection to: one it has open would stall instead of
+# failing.
+run_firewall_checks() {
+  fetch http://origin.test/page
+  check "without the firewall, Envoy connects to a name with a private address" is "${status}" 200
+  check "the firewall rules load" compose exec -T firewall nft -f /firewall.nft
+  fetch http://norobots.test/page
+  check "with it, not even the robots.txt fetch leaves" refused 503 robots-unavailable
+  check "the firewall rejected Envoy's connection" rejected
+  check "Envoy's access log shows the connection failed" logged \
+    'select(.authority == "norobots.test" and .path == "/robots.txt" and .response_flags == "UF")'
 }
 
 build
@@ -359,6 +394,13 @@ for key in file transit vault; do
   run_checks
   compose down --volumes --timeout 1 >/dev/null 2>&1
 done
+
+echo "Envoy ${ENVOY_VERSION}, firewall"
+setup_file
+start
+compose up --detach firewall >/dev/null
+run_firewall_checks
+compose down --volumes --timeout 1 >/dev/null 2>&1
 
 if [[ ${failed} -ne 0 ]]; then
   echo "end-to-end test failed" >&2

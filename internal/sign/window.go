@@ -1,6 +1,7 @@
 package sign
 
 import (
+	"errors"
 	"sync"
 
 	"golang.org/x/sync/singleflight"
@@ -68,7 +69,11 @@ func (w *Window[V]) Get(key string, now int64, mint func() (V, int64, error)) (V
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if err != nil {
-			w.failed[key] = failure{at: now, err: err}
+			// A paused mint called nothing, so it costs nothing to try
+			// again: the Breaker's own, shorter pause applies.
+			if !errors.Is(err, ErrPaused) {
+				w.failed[key] = failure{at: now, err: err}
+			}
 			return nil, err
 		}
 		delete(w.failed, key)

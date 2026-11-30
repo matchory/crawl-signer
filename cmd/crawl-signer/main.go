@@ -9,12 +9,15 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -29,6 +32,7 @@ import (
 
 	"github.com/matchory/crawl-signer/internal/config"
 	"github.com/matchory/crawl-signer/internal/directory"
+	"github.com/matchory/crawl-signer/internal/envoycheck"
 	"github.com/matchory/crawl-signer/internal/extproc"
 	"github.com/matchory/crawl-signer/internal/metrics"
 	"github.com/matchory/crawl-signer/internal/robots"
@@ -41,13 +45,21 @@ func main() {
 	path := flag.String("config", "", "path to the JSON config file")
 	check := flag.Bool("healthcheck", false,
 		"ask the running crawl-signer whether it serves, and exit 0 if it does")
+	envoy := flag.String("check-envoy", "",
+		"check a running Envoy's configuration, from its admin socket or a saved /config_dump, "+
+			"against what crawl-signer relies on, and exit 0 if it meets it")
 	flag.Parse()
 	var err error
-	if *check {
+	switch {
+	case *check:
 		err = healthcheck(*path)
-	} else {
+	case *envoy != "":
+		err = checkEnvoy(*path, *envoy, os.Stdout)
+	default:
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-		err = run(ctx, *path)
+		reload := make(chan os.Signal, 1)
+		signal.Notify(reload, syscall.SIGHUP)
+		err = run(ctx, *path, reload)
 		stop()
 	}
 	if err != nil {
@@ -81,8 +93,108 @@ func healthcheck(path string) error {
 	return nil
 }
 
-// run serves until ctx ends, then stops gracefully.
-func run(ctx context.Context, path string) error {
+// checkEnvoy prints where the configuration of the Envoy at source, its
+// admin socket or a file with its /config_dump, differs from what the
+// guarantees rely on (E1), for the crawl-signer that path configures.
+func checkEnvoy(path, source string, out io.Writer) error {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	dump, err := configDump(source)
+	if err != nil {
+		return err
+	}
+	findings, err := envoycheck.Check(dump, envoycheck.Options{
+		SchemeHeader: cfg.SchemeHeader,
+		Robots:       !cfg.SkipRobotsTxt,
+	})
+	if err != nil {
+		return err
+	}
+	for _, f := range findings {
+		fmt.Fprintln(out, f)
+	}
+	if len(findings) > 0 {
+		return fmt.Errorf("the Envoy configuration doesn't meet E1: %d findings", len(findings))
+	}
+	fmt.Fprintln(out, "Envoy's static configuration meets E1")
+
+	return nil
+}
+
+// configDump reads Envoy's /config_dump from its admin socket, or from a
+// file it was saved to.
+func configDump(source string) ([]byte, error) {
+	fi, err := os.Stat(source)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Mode()&os.ModeSocket == 0 {
+		return os.ReadFile(source)
+	}
+
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", source)
+			},
+		},
+	}
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodGet,
+		"http://envoy/config_dump",
+		http.NoBody,
+	)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the Envoy admin interface answered %s", resp.Status)
+	}
+
+	return io.ReadAll(resp.Body)
+}
+
+// swapServer hands each new stream to the current Server, which a reload
+// replaces. A stream in flight keeps the one it started with.
+type swapServer struct {
+	extprocv3.UnimplementedExternalProcessorServer
+
+	cur atomic.Pointer[extproc.Server]
+}
+
+func (s *swapServer) Process(stream extprocv3.ExternalProcessor_ProcessServer) error {
+	return s.cur.Load().Process(stream)
+}
+
+// swapDirectory serves the current key directory, which a reload replaces.
+type swapDirectory struct {
+	cur atomic.Pointer[directory.Directory]
+}
+
+func (s *swapDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.cur.Load().ServeHTTP(w, r)
+}
+
+// keyed is what depends on the keys, and a reload builds again: the Server
+// that signs with the signing key, and the key directory.
+type keyed struct {
+	srv   *extproc.Server
+	dir   *directory.Directory // nil without directory_listen
+	keyid string
+}
+
+// run serves until ctx ends, then stops gracefully. A signal on reload
+// makes it read the keys again.
+func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err
@@ -96,18 +208,6 @@ func run(ctx context.Context, path string) error {
 	m := metrics.New(reg)
 	m.BuildInfo(version)
 
-	backend, pub, keyid, err := signingBackend(ctx, cfg.SigningKey)
-	if err != nil {
-		return err
-	}
-	backend = logged(m.Backend(backend), "signing_key")
-
-	signer := sign.NewSigner(
-		backend,
-		sign.Agent{URL: cfg.SignatureAgent},
-		keyid,
-		time.Now,
-	)
 	cache := robots.NewCache(
 		m.Fetcher(&robots.HTTPFetcher{
 			Socket:        cfg.EnvoySocket,
@@ -126,27 +226,17 @@ func run(ctx context.Context, path string) error {
 	)
 	m.Cache(cache)
 
-	srv := extproc.New(extproc.Options{
-		KeyID:                keyid,
-		UserAgent:            cfg.UserAgent,
-		From:                 cfg.From,
-		SchemeHeader:         cfg.SchemeHeader,
-		RefusalHeader:        cfg.RefusalHeader,
-		SkipRobotsTxt:        cfg.SkipRobotsTxt,
-		AllowInternalTargets: cfg.AllowInternalTargets,
-	}, cache, pacer, signer)
-	srv.Count = m.Verdict
-
-	if err := os.Remove(cfg.Listen); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	lis, err := (&net.ListenConfig{}).Listen(ctx, "unix", cfg.Listen)
+	build := func(cfg config.Config) (keyed, error) { return withKeys(ctx, cfg, m, cache, pacer) }
+	k, err := build(cfg)
 	if err != nil {
 		return err
 	}
-	// Envoy connects as another user that shares the socket's group.
-	//nolint:gosec // G302: a socket needs write permission to be connected to.
-	if err := os.Chmod(cfg.Listen, 0o660); err != nil {
+	srv, dir := &swapServer{}, &swapDirectory{}
+	srv.cur.Store(k.srv)
+	dir.cur.Store(k.dir)
+
+	lis, err := listen(ctx, cfg.Listen)
+	if err != nil {
 		return err
 	}
 
@@ -161,16 +251,7 @@ func run(ctx context.Context, path string) error {
 
 	var dirSrv *http.Server
 	if cfg.DirectoryListen != "" {
-		dirSrv, err = directoryServer(
-			ctx,
-			cfg,
-			directory.Key{Backend: backend, Public: pub},
-			m,
-		)
-		if err != nil {
-			g.Stop()
-			return err
-		}
+		dirSrv = httpServer(cfg.DirectoryListen, dir)
 		go func() { errc <- fmt.Errorf("directory: %w", dirSrv.ListenAndServe()) }()
 	}
 
@@ -181,13 +262,22 @@ func run(ctx context.Context, path string) error {
 		metricsSrv = httpServer(cfg.MetricsListen, mux)
 		go func() { errc <- fmt.Errorf("metrics: %w", metricsSrv.ListenAndServe()) }()
 	}
-	slog.Info("crawl-signer started", "version", version, "listen", cfg.Listen, "keyid", keyid)
+	slog.Info("crawl-signer started", "version", version, "listen", cfg.Listen, "keyid", k.keyid)
 
-	select {
-	case err := <-errc:
-		g.Stop()
-		return err
-	case <-ctx.Done():
+	for serving := true; serving; {
+		select {
+		case err := <-errc:
+			g.Stop()
+			return err
+		case <-reload:
+			if k, ok := reloaded(path, cfg, build); ok {
+				cfg.SigningKey, cfg.PublishedKeys = k.cfg.SigningKey, k.cfg.PublishedKeys
+				srv.cur.Store(k.srv)
+				dir.cur.Store(k.dir)
+			}
+		case <-ctx.Done():
+			serving = false
+		}
 	}
 	slog.Info("crawl-signer stopping")
 	hs.Shutdown()
@@ -208,25 +298,110 @@ func run(ctx context.Context, path string) error {
 	return nil
 }
 
-// directoryServer returns the key directory's server on directory_listen,
-// listing the signing key and the published keys.
-func directoryServer(
+// listen returns a listener on the Unix socket at path, replacing a socket
+// an earlier run left there.
+func listen(ctx context.Context, path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	lis, err := (&net.ListenConfig{}).Listen(ctx, "unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// Envoy connects as another user that shares the socket's group.
+	//nolint:gosec // G302: a socket needs write permission to be connected to.
+	if err := os.Chmod(path, 0o660); err != nil {
+		return nil, err
+	}
+
+	return lis, nil
+}
+
+// withKeys opens cfg's signing key and published keys and returns what
+// signs and publishes with them. The cache and the pacer stay: what
+// crawl-signer knows about origins doesn't depend on the key.
+func withKeys(
 	ctx context.Context,
 	cfg config.Config,
-	signing directory.Key,
 	m *metrics.Metrics,
-) (*http.Server, error) {
-	keys, err := directoryKeys(ctx, signing, cfg.PublishedKeys, m)
+	cache *robots.Cache,
+	pacer *robots.Pacer,
+) (keyed, error) {
+	backend, pub, keyid, err := signingBackend(ctx, cfg.SigningKey)
 	if err != nil {
-		return nil, err
+		return keyed{}, err
+	}
+	backend = sign.Breaker(logged(m.Backend(backend), "signing_key"), time.Now)
+
+	k := keyed{keyid: keyid}
+	if cfg.DirectoryListen != "" {
+		keys, err := directoryKeys(
+			ctx,
+			directory.Key{Backend: backend, Public: pub},
+			cfg.PublishedKeys,
+			m,
+		)
+		if err != nil {
+			return keyed{}, err
+		}
+
+		if k.dir, err = directory.New(keys, cfg.SignatureAgent, time.Now); err != nil {
+			return keyed{}, err
+		}
 	}
 
-	d, err := directory.New(keys, cfg.SignatureAgent, time.Now)
+	k.srv = extproc.New(extproc.Options{
+		KeyID:                keyid,
+		UserAgent:            cfg.UserAgent,
+		From:                 cfg.From,
+		SchemeHeader:         cfg.SchemeHeader,
+		RefusalHeader:        cfg.RefusalHeader,
+		SkipRobotsTxt:        cfg.SkipRobotsTxt,
+		AllowInternalTargets: cfg.AllowInternalTargets,
+	}, cache, pacer, sign.NewSigner(backend, sign.Agent{URL: cfg.SignatureAgent}, keyid, time.Now))
+	k.srv.Count = m.Verdict
+
+	return k, nil
+}
+
+// reloadedKeys is the result of a reload: the keys, and the configuration
+// they came from.
+type reloadedKeys struct {
+	keyed
+
+	cfg config.Config
+}
+
+// reloaded reads the configuration at path again and opens its signing_key
+// and published_keys. Only those apply: every other setting stays as cfg,
+// the running configuration, has it. When the file or a key is no good, it
+// logs why and reports false, and the running keys stay.
+func reloaded(
+	path string,
+	cfg config.Config,
+	build func(config.Config) (keyed, error),
+) (reloadedKeys, bool) {
+	next, err := config.Load(path)
 	if err != nil {
-		return nil, err
+		slog.Error("reload failed; the running keys stay", "err", err)
+		return reloadedKeys{}, false
 	}
 
-	return httpServer(cfg.DirectoryListen, d), nil
+	rest := next
+	rest.SigningKey, rest.PublishedKeys = cfg.SigningKey, cfg.PublishedKeys
+	if !reflect.DeepEqual(rest, cfg) {
+		slog.Warn("a reload applies signing_key and published_keys only; restart for other changes")
+	}
+
+	cfg.SigningKey, cfg.PublishedKeys = next.SigningKey, next.PublishedKeys
+	k, err := build(cfg)
+	if err != nil {
+		slog.Error("reload failed; the running keys stay", "err", err)
+		return reloadedKeys{}, false
+	}
+	slog.Info("crawl-signer reloaded its keys", "keyid", k.keyid)
+
+	return reloadedKeys{keyed: k, cfg: cfg}, true
 }
 
 // httpServer serves the metrics or the key directory: small answers to GET,

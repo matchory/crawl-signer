@@ -12,6 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `crawl_signer_robots_fetches_in_flight` and
   `crawl_signer_robots_fetches_limit` show how close a crawl is to the 256
   robots.txt fetches that run at once.
+- `SIGHUP` makes crawl-signer read its configuration again and apply
+  `signing_key` and `published_keys` without a restart, so a key rotation
+  keeps the robots.txt cache and each origin's pacing. Other changed settings
+  are logged and wait for a restart. A file that doesn't parse, a key that
+  can't be opened or a `keyid` that isn't the key's thumbprint keeps the
+  running keys.
+- `crawl-signer -check-envoy <admin socket or config dump>` compares a
+  running Envoy's static configuration with what the guarantees rely on
+  (E1): the `ext_proc` filter and its failure mode, the routes that choose
+  plain http, the internal listener's mark and the access log. It prints
+  each difference and exits `1` if there is one.
+- `examples/firewall.nft` is the nftables table of the deployment guide as a
+  file, and the end-to-end test loads it: a name that resolves to an internal
+  address is stopped at the firewall.
 
 ### Changed
 
@@ -29,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before, so its group was skipped for the `*` group.
 - At most 64 calls to Transit run at once; more wait for a connection within
   their 2 seconds.
+- After a call to the signing key fails, crawl-signer calls it for no
+  authority for a second, then with one call at a time until one succeeds.
+  Meanwhile a request to an authority without a cached signature is refused
+  as `signing` at once. Before, each new authority waited out its own call
+  to a key that was down, up to 2 seconds each.
 
 ### Fixed
 

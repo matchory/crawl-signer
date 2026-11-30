@@ -51,7 +51,9 @@ crawl-signer doesn't.
 | Any client, with `https://` URLs | No: the client opens a `CONNECT` tunnel, refused as `method` |
 | Headless browsers (Playwright, Puppeteer, Selenium) | No: pages load `https://` resources, which a browser always tunnels |
 
-Rewrite `https://` to `http://` before a URL reaches your HTTP client; the gateway still fetches it over https. To
+Rewrite `https://` to `http://` before a URL reaches your HTTP client; the gateway still fetches it over https. For
+a client that can't use a proxy, or must be given an `https://` URL, the gateway can take the origin's name with a
+suffix instead: [Take requests by hostname suffix](../guides/take-requests-by-hostname-suffix.md). To
 fetch an origin over plain http, set the [scheme header](../reference/config.md#scheme_header) to `http`.
 
 ## Replay

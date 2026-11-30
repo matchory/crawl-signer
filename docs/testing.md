@@ -96,7 +96,11 @@ A fourth run puts `examples/front-envoy.yaml`, unchanged, in front of two gatewa
 opened to it. It checks that every spelling of a host with a `Crawl-delay` reaches the gateway that paces it, that
 both gateways answer for some of 20 hosts, and that one answers for all of them once the other has stopped.
 
-A fifth run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
+A fifth run adds `examples/suffix.lua`, unchanged, before `ext_proc`. It checks that a request for a name with the
+suffix reaches the origin under the name without it, with a signature for that name, and that robots.txt and the
+refusal of internal addresses apply to that name.
+
+A sixth run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
 private address, as a public name that resolves to an internal address has, so a request that went through before
 must now end at the firewall: the robots.txt fetch for a name not asked for before fails to connect, the request is
 refused as `robots-unavailable`, and the table's reject counter has counted the connection. The rules reach Envoy's

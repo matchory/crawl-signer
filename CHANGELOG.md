@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its host, so one gateway can stop without stopping the crawl and each
   origin's `Crawl-delay` still holds. The end-to-end test runs it in front of
   two gateways.
+- `examples/suffix.lua` and the guide "Take requests by hostname suffix": an
+  Envoy Lua filter that lets a caller name an origin as
+  `www.example.com.egress.internal`, for clients that can't use a proxy or
+  must be given an `https://` URL. crawl-signer checks and signs for the name
+  without the suffix. DNS and TLS for the suffix are the operator's.
 - `examples/kubernetes.yaml` and the guide "Deploy on Kubernetes": the
   gateway as one pod, with network policies in place of the host firewall
   and the listener restriction.

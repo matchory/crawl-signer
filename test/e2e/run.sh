@@ -465,6 +465,58 @@ run_front_checks
 compose down --volumes --timeout 1 >/dev/null 2>&1
 unset ENVOY_CONFIG
 
+# fetch_suffixed HOST PATH: sends a request for HOST, a name with the suffix,
+# straight to Envoy's listener, as a caller whose DNS resolves the suffix to
+# the gateway does, not as to a proxy.
+fetch_suffixed() {
+  local out
+  out=$(compose exec -T client curl -sS --max-time 20 --connect-to "::127.0.0.1:3128" \
+    -w '\n%{http_code}|%header{x-crawl-gateway-refusal}|%header{retry-after}' "http://$1$2" || true)
+  body=$(sed '$d' <<<"${out}")
+  IFS='|' read -r status refusal retry_after <<<"$(tail -n 1 <<<"${out}")"
+  refusal=${refusal:-} retry_after=${retry_after:-}
+}
+
+# run_suffix_checks: examples/suffix.lua before ext_proc. crawl-signer must
+# see, check and sign for the name without the suffix.
+run_suffix_checks() {
+  # Guards: I3
+  # The origin verifies the signature against the Host it received.
+  fetch_suffixed origin.test.egress.internal /page
+  check "a request for a suffixed hostname reaches the origin over https" body_is '.tls == true'
+  check "the origin receives the name without the suffix" body_is '.host == "origin.test"'
+  check "the signature covers that name" body_is '.signature == "valid"'
+  fetch_suffixed ORIGIN.test.EGRESS.internal. /page
+  check "the suffix is found in any case and with a trailing dot" body_is '.signature == "valid"'
+
+  # Guards: C1, C3
+  fetch_suffixed origin.test.egress.internal /private
+  check "robots.txt of the real name applies" refused 403 robots
+  fetch_suffixed 127.0.0.1.egress.internal /page
+  check "an internal address under the suffix is refused" refused 403 target
+
+  fetch http://origin.test/page
+  check "a request without the suffix still goes through" body_is '.signature == "valid"'
+  check "the access log names the origin, not the suffixed name" logged \
+    'select(.authority == "origin.test" and .path == "/private" and .verdict == "robots")'
+}
+
+echo "Envoy ${ENVOY_VERSION}, hostname suffix"
+setup_file
+awk '/^          - name: envoy.filters.http.ext_proc$/ {
+  print "          - name: envoy.filters.http.lua"
+  print "            typed_config:"
+  print "              \"@type\": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua"
+  print "              default_source_code:"
+  print "                filename: /etc/envoy/suffix.lua"
+} { print }' "${root}/examples/envoy.yaml" >"${WORK}/suffix.yaml"
+export ENVOY_CONFIG="${WORK}/suffix.yaml"
+start
+run_suffix_checks
+check "crawl-signer finds this configuration to meet E1 too" check_envoy
+compose down --volumes --timeout 1 >/dev/null 2>&1
+unset ENVOY_CONFIG
+
 echo "Envoy ${ENVOY_VERSION}, firewall"
 setup_file
 start

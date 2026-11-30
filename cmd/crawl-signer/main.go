@@ -46,6 +46,8 @@ func main() {
 	path := flag.String("config", "", "path to the JSON config file")
 	check := flag.Bool("healthcheck", false,
 		"ask the running crawl-signer whether it serves, and exit 0 if it does")
+	socket := flag.String("socket", "",
+		"with -healthcheck, the socket to ask, instead of the one the config file names as listen")
 	envoy := flag.String("check-envoy", "",
 		"check a running Envoy's configuration, from its admin socket or a saved /config_dump, "+
 			"against what crawl-signer relies on, and exit 0 if it meets it")
@@ -53,7 +55,7 @@ func main() {
 	var err error
 	switch {
 	case *check:
-		err = healthcheck(*path)
+		err = healthcheck(*path, *socket)
 	case *envoy != "":
 		err = checkEnvoy(*path, *envoy, os.Stdout)
 	default:
@@ -69,14 +71,20 @@ func main() {
 	}
 }
 
-// healthcheck asks the crawl-signer that path configures, over its socket,
-// whether it serves: a probe for a container without a shell.
-func healthcheck(path string) error {
-	cfg, err := config.Load(path)
-	if err != nil {
-		return err
+// healthcheck asks the crawl-signer that listens on socket, or the one that
+// path configures, whether it serves: a probe for a container without a
+// shell. With socket it reads no file, so a configuration that was changed
+// and no longer parses doesn't fail the probe of a crawl-signer that still
+// serves with the one it started with.
+func healthcheck(path, socket string) error {
+	if socket == "" {
+		cfg, err := config.Load(path)
+		if err != nil {
+			return err
+		}
+		socket = cfg.Listen
 	}
-	conn, err := grpc.NewClient("unix://"+cfg.Listen,
+	conn, err := grpc.NewClient("unix://"+socket,
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return err
@@ -374,7 +382,8 @@ var reloadUnit = time.Second
 
 // serve waits until ctx ends, and returns nil, or until a server fails, and
 // returns why. Meanwhile it reloads the keys on a signal, and on a tick when
-// a file changed.
+// a file changed or the last reload failed: what failed it, such as a
+// Transit that didn't answer, may have passed.
 func serve(
 	ctx context.Context,
 	errc <-chan error,
@@ -387,10 +396,10 @@ func serve(
 		case err := <-errc:
 			return err
 		case <-reload:
-			r.reload()
+			r.reload(false)
 		case <-tick:
-			if fingerprint(r.path, r.cfg) != r.seen {
-				r.reload()
+			if changed := fingerprint(r.path, r.cfg) != r.seen; changed || r.failure != "" {
+				r.reload(!changed)
 			}
 		case <-ctx.Done():
 			return nil
@@ -407,16 +416,27 @@ type reloader struct {
 	dir   *swapDirectory
 	count func(ok bool)
 	// seen is the fingerprint of the files just before the last reload read
-	// them, so a tick reloads once per change, also when the change can't be
-	// applied, and again when a file changed during the reload.
+	// them, so a tick finds a file that changed since, also during the
+	// reload.
 	seen [sha256.Size]byte
+	// failure is why the last reload failed, "" if it didn't.
+	failure string
 }
 
-func (r *reloader) reload() {
+// reload reads the keys again. A retry is a reload no change asked for: it
+// logs a failure only when the cause is another than last time, so a
+// configuration that stays broken is one line, not one per tick.
+func (r *reloader) reload(retry bool) {
 	seen := fingerprint(r.path, r.cfg)
-	k, ok := reloaded(r.path, r.cfg, r.build)
-	r.count(ok)
-	if ok {
+	k, err := reloaded(r.path, r.cfg, r.build)
+	r.count(err == nil)
+	if err != nil {
+		if !retry || err.Error() != r.failure {
+			slog.Error("reload failed; the running keys stay", "err", err)
+		}
+		r.failure = err.Error()
+	} else {
+		r.failure = ""
 		r.cfg.SigningKey, r.cfg.PublishedKeys = k.cfg.SigningKey, k.cfg.PublishedKeys
 		r.srv.cur.Store(k.srv)
 		r.dir.cur.Store(k.dir)
@@ -460,16 +480,15 @@ type reloadedKeys struct {
 // reloaded reads the configuration at path again and opens its signing_key
 // and published_keys. Only those apply: every other setting stays as cfg,
 // the running configuration, has it. When the file or a key is no good, it
-// logs why and reports false, and the running keys stay.
+// returns why, and the running keys stay.
 func reloaded(
 	path string,
 	cfg config.Config,
 	build func(config.Config) (keyed, error),
-) (reloadedKeys, bool) {
+) (reloadedKeys, error) {
 	next, err := config.Load(path)
 	if err != nil {
-		slog.Error("reload failed; the running keys stay", "err", err)
-		return reloadedKeys{}, false
+		return reloadedKeys{}, err
 	}
 
 	rest := next
@@ -481,12 +500,11 @@ func reloaded(
 	cfg.SigningKey, cfg.PublishedKeys = next.SigningKey, next.PublishedKeys
 	k, err := build(cfg)
 	if err != nil {
-		slog.Error("reload failed; the running keys stay", "err", err)
-		return reloadedKeys{}, false
+		return reloadedKeys{}, err
 	}
 	slog.Info("crawl-signer reloaded its keys", "keyid", k.keyid)
 
-	return reloadedKeys{keyed: k, cfg: cfg}, true
+	return reloadedKeys{keyed: k, cfg: cfg}, nil
 }
 
 // httpServer serves the metrics or the key directory: small answers to GET,

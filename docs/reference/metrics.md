@@ -34,4 +34,5 @@ decision time: a stream lasts until the origin answers.
 crawl-signer serves the gRPC health service (`grpc.health.v1.Health`) on its socket. It answers `SERVING` from the
 moment it accepts requests, which is after the signing key or Transit answered, and `NOT_SERVING` once it stops. For
 a container without a shell, `crawl-signer -config <file> -healthcheck` asks it and exits `0` when it serves, as
-`examples/compose.yaml` does.
+`examples/compose.yaml` does. It reads the file to find the socket, and so fails when the file no longer parses.
+`crawl-signer -healthcheck -socket <path>` asks the socket at `<path>` and reads no file.

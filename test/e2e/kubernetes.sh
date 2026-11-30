@@ -111,9 +111,17 @@ k create secret generic crawl-signer-key --from-file=key.pem="${WORK}/signing.pe
 # The guide's own command for Envoy's configuration.
 sed 's/address: 127.0.0.1, port_value: 3128/address: 0.0.0.0, port_value: 3128/' "${root}/examples/envoy.yaml" |
   k create configmap envoy --from-file=envoy.yaml=/dev/stdin >/dev/null
-# The example, with this checkout's crawl-signer in place of the release.
-sed "s|image: ghcr.io/matchory/crawl-signer:.*|image: ${image}|" "${root}/examples/kubernetes.yaml" |
-  k apply --filename - >/dev/null
+# The example, with this checkout's crawl-signer in place of the release, and
+# with what the guide adds for a release newer than the one the example
+# names: the reload by itself, and probes that ask the socket.
+sed -e "s|image: ghcr.io/matchory/crawl-signer:.*|image: ${image}|" \
+  -e 's|"robots_cache_bytes": 67108864,|& "reload_interval_seconds": 30,|' \
+  -e 's|"-config", "/etc/crawl-signer/config.json", "-healthcheck"|"-healthcheck", "-socket", "/run/crawl-signer/grpc.sock"|' \
+  "${root}/examples/kubernetes.yaml" >"${WORK}/kubernetes.yaml"
+# The example changing must not leave the test without either.
+grep -q '"reload_interval_seconds": 30' "${WORK}/kubernetes.yaml"
+[[ $(grep -c '"-socket", "/run/crawl-signer/grpc.sock"' "${WORK}/kubernetes.yaml") == 2 ]]
+k apply --filename "${WORK}/kubernetes.yaml" >/dev/null
 check "the gateway's pod becomes ready" ready
 
 k run caller --image="${CURL_IMAGE}" --labels='crawl-gateway/caller=true' --command -- sleep infinity >/dev/null

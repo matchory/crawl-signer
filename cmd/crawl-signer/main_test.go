@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -298,8 +299,24 @@ func TestRunServes(t *testing.T) {
 		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
 	)
 
-	if err := healthcheck(path); err != nil {
+	if err := healthcheck(path, ""); err != nil {
 		t.Errorf("healthcheck: %v", err)
+	}
+
+	// With the socket named, the probe reads no file: a configuration that
+	// was changed and no longer parses doesn't fail it.
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := healthcheck(path, cfg.Listen); err != nil {
+		t.Errorf("healthcheck by socket: %v", err)
+	}
+	if err := healthcheck(path, ""); err == nil {
+		t.Error("healthcheck by a configuration that doesn't parse: want error")
 	}
 
 	set, keyid := signed(t, conn, testPublic(t))
@@ -396,9 +413,56 @@ func TestReloadFindsAChangeDuringIt(t *testing.T) {
 		}
 		return keyed{}, errors.New("half a key")
 	}
-	r.reload()
+	r.reload(false)
 	if fingerprint(path, r.cfg) == r.seen {
 		t.Error("a file that changed during a reload counts as seen")
+	}
+}
+
+// A reload that failed is tried again at the next tick, without a file
+// changing: what failed it, such as a Transit that didn't answer, may have
+// passed. Once it succeeds, a tick reloads only for a change again.
+func TestTickRetriesAFailedReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{
+  "listen": "/nonexistent",
+  "user_agent": "ExampleBot/1.0",
+  "signature_agent": "https://bot.example.com",
+  "skip_robots_txt": true,
+  "signing_key": {"private_key": {"inline_string": "a key"}}
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	builds, counted := 0, []bool{}
+	r := &reloader{
+		path: path, cfg: cfg, srv: &swapServer{}, dir: &swapDirectory{},
+		count: func(ok bool) { counted = append(counted, ok) },
+		build: func(config.Config) (keyed, error) {
+			if builds++; builds == 1 {
+				return keyed{}, errors.New("transit: no answer")
+			}
+			return keyed{}, nil
+		},
+	}
+	r.reload(false)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	tick, done := make(chan time.Time), make(chan error)
+	go func() { done <- serve(ctx, nil, nil, tick, r) }()
+	// Three ticks: the second is taken once the first is done with.
+	for range 3 {
+		tick <- time.Time{}
+	}
+	cancel()
+	<-done
+
+	if builds != 2 || !slices.Equal(counted, []bool{false, true}) {
+		t.Errorf("%d reloads, counted %v; want the failed one and one retry", builds, counted)
 	}
 }
 

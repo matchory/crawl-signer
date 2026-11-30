@@ -12,8 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `reload_interval_seconds` makes crawl-signer look at its configuration
   file and its key files that often, and reload the keys when one changed.
   It is for where nothing can send `SIGHUP`, such as a container without a
-  shell: `examples/kubernetes.yaml` sets it, so a changed Secret needs no new
-  pod. The default, `0`, keeps reloads to `SIGHUP`.
+  shell: on Kubernetes, a changed Secret then needs no new pod. A reload that
+  fails is tried again at every interval until one succeeds. The default,
+  `0`, keeps reloads to `SIGHUP`.
+- `-healthcheck -socket <path>` asks the socket at `<path>` and reads no
+  configuration file, so a probe keeps passing when the file is changed into
+  one that doesn't parse while crawl-signer still serves.
 - `crawl_signer_reloads_total` counts reloads of the keys as `ok` or
   `error`, so a failed rotation can raise an alert.
 

@@ -3,14 +3,16 @@ package sign
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
-	"crypto/sha256"
+	_ "crypto/sha256" // registers crypto.SHA256, which Thumbprint hashes with
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+
+	"github.com/go-jose/go-jose/v4"
 )
 
 // LocalKey signs with an Ed25519 private key held in memory.
@@ -20,7 +22,7 @@ type LocalKey struct {
 
 // NewLocalKey parses an Ed25519 private key: PEM-encoded PKCS #8, as
 // "openssl genpkey -algorithm ed25519" writes it, or a JWK with kty "OKP",
-// crv "Ed25519" and the private part d.
+// crv "Ed25519", the public part x and the private part d.
 func NewLocalKey(b []byte) (*LocalKey, error) {
 	b = bytes.TrimSpace(b)
 	if bytes.HasPrefix(b, []byte("{")) {
@@ -46,35 +48,19 @@ func NewLocalKey(b []byte) (*LocalKey, error) {
 }
 
 func parseJWK(b []byte) (*LocalKey, error) {
-	var jwk struct {
-		Kty string `json:"kty"`
-		Crv string `json:"crv"`
-		D   string `json:"d"`
-		X   string `json:"x"`
-	}
-	if err := json.Unmarshal(b, &jwk); err != nil {
+	var jwk jose.JSONWebKey
+	if err := jwk.UnmarshalJSON(b); err != nil {
 		return nil, fmt.Errorf("signing key: JWK: %w", err)
 	}
 
-	if jwk.Kty != "OKP" || jwk.Crv != "Ed25519" {
-		return nil, fmt.Errorf(
-			"signing key: JWK is kty %q crv %q, not OKP Ed25519",
-			jwk.Kty,
-			jwk.Crv,
+	priv, ok := jwk.Key.(ed25519.PrivateKey)
+	if !ok {
+		return nil, errors.New(
+			"signing key: JWK is not an Ed25519 private key: kty OKP, crv Ed25519, with d",
 		)
 	}
 
-	seed, err := base64.RawURLEncoding.DecodeString(jwk.D)
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, errors.New("signing key: JWK has no valid private part d")
-	}
-
-	l := &LocalKey{key: ed25519.NewKeyFromSeed(seed)}
-	if jwk.X != "" && jwk.X != base64.RawURLEncoding.EncodeToString(l.Public()) {
-		return nil, errors.New("signing key: JWK's x is not the public key of its d")
-	}
-
-	return l, nil
+	return &LocalKey{key: priv}, nil
 }
 
 // Sign implements Backend. It never fails.
@@ -90,14 +76,13 @@ func (l *LocalKey) Public() ed25519.PublicKey {
 }
 
 // Thumbprint is the RFC 7638 JWK thumbprint of an Ed25519 public key, which
-// Web Bot Auth uses as the keyid.
-func Thumbprint(pub ed25519.PublicKey) string {
-	// RFC 7638 section 3.2: the required members in lexicographic order,
-	// without whitespace.
-	canonical := `{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(
-		pub,
-	) + `"}`
-	sum := sha256.Sum256([]byte(canonical))
+// Web Bot Auth uses as the keyid. A key of another length, or one of the
+// few weak points no key pair has, is an error.
+func Thumbprint(pub ed25519.PublicKey) (string, error) {
+	sum, err := (&jose.JSONWebKey{Key: pub}).Thumbprint(crypto.SHA256)
+	if err != nil {
+		return "", fmt.Errorf("public key: %w", err)
+	}
 
-	return base64.RawURLEncoding.EncodeToString(sum[:])
+	return base64.RawURLEncoding.EncodeToString(sum), nil
 }

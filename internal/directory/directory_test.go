@@ -87,7 +87,7 @@ func TestServesSignedDirectory(t *testing.T) {
 		t.Errorf("Cache-Control %q", h.Get("Cache-Control"))
 	}
 
-	keyid := sign.Thumbprint(pub)
+	keyid := thumbprint(t, pub)
 	params := `("@authority";req "content-digest");created=1795425007;expires=1795428607;keyid="` +
 		keyid + `";alg="ed25519";tag="http-message-signatures-directory"`
 	if got := h.Get("Signature-Input"); got != "sig1="+params {
@@ -217,7 +217,7 @@ func TestPublishedKeys(t *testing.T) {
 	for i, pub := range []ed25519.PublicKey{pub1, pub2} {
 		label := "sig" + string(rune('1'+i))
 		params := strings.TrimPrefix(inputs[i], label+"=")
-		if !strings.Contains(params, `keyid="`+sign.Thumbprint(pub)+`"`) {
+		if !strings.Contains(params, `keyid="`+thumbprint(t, pub)+`"`) {
 			t.Errorf("%s: params %q", label, params)
 		}
 		base := "\"@authority\";req: bot.example.com\n\"content-digest\": " + h.Get(
@@ -242,4 +242,14 @@ func TestPublishedKeys(t *testing.T) {
 	if _, err := New(nil, "https://bot.example.com", time.Now); err == nil {
 		t.Error("New without a key")
 	}
+}
+
+// thumbprint is pub's keyid.
+func thumbprint(t *testing.T, pub ed25519.PublicKey) string {
+	t.Helper()
+	keyid, err := sign.Thumbprint(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keyid
 }

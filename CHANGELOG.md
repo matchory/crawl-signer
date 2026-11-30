@@ -16,11 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - crawl-signer talks to Transit through the
   [Vault API client](https://pkg.go.dev/github.com/hashicorp/vault/api)
   instead of its own. It signs with `PUT`, which Transit treats as `POST`,
-  and sends `X-Vault-Request: true`. A key name with a slash stops startup.
-  The client's `VAULT_*` environment variables don't apply, except that an
-  invalid one stops startup: the configuration file alone says where Transit
-  is and which token to send. An answer from Transit is no longer cut off at
-  64 KiB.
+  and sends `X-Vault-Request: true`. A mount or a key name that doesn't name
+  one path, such as a key with a slash or `..`, stops startup. The client's
+  `VAULT_*` environment variables don't apply, except that an invalid one
+  stops startup: the configuration file alone says where Transit is and
+  which token to send.
 
 ## [1.2.0] - 2026-11-30
 

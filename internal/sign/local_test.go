@@ -48,7 +48,7 @@ func TestNewLocalKeyRefuses(t *testing.T) {
 		"public PEM":     string(pub),
 		"bad PKCS8":      "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
 		"JWK wrong kty":  `{"kty":"EC","crv":"P-256","d":"AA"}`,
-		"JWK short d":    `{"kty":"OKP","crv":"Ed25519","d":"AAAA"}`,
+		"JWK short d":    `{"kty":"OKP","crv":"Ed25519","d":"AAAA","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}`,
 		"JWK without x":  `{"kty":"OKP","crv":"Ed25519","d":"n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU"}`,
 		"JWK public":     `{"kty":"OKP","crv":"Ed25519","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}`,
 		"JWK x mismatch": strings.Replace(rfcJWK, `"x":"J`, `"x":"K`, 1),

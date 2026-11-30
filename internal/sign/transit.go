@@ -4,9 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +18,10 @@ import (
 	"github.com/hashicorp/vault/api"
 )
 
-const transitTimeout = 2 * time.Second
+const (
+	transitTimeout = 2 * time.Second
+	maxResponse    = 64 << 10
+)
 
 // Transit signs with an OpenBao or Vault Transit key. The private key stays
 // in the server; crawl-signer only sends what it needs signed.
@@ -39,9 +46,17 @@ const maxConns = 64
 // NewTransit returns a Transit client. address is unix:///path or an http(s)
 // URL; token may be empty when a proxy in front of the server adds it.
 func NewTransit(address, mount, key string, version int, token string) (*Transit, error) {
-	// The client joins the path unescaped, so a slash would name another path.
-	if strings.Contains(key, "/") {
-		return nil, errors.New("transit key: the name contains a slash")
+	// The client joins the path unescaped and resolves its dot segments, so
+	// a slash, "." or ".." would name another path.
+	prefix := strings.Trim(mount, "/")
+	if p := "/" + prefix + "/sign/" + key; strings.Contains(key, "/") || path.Clean(p) != p {
+		return nil, errors.New("transit: the mount or the key's name doesn't name one path")
+	}
+
+	// The client takes a socket's path as what follows "unix://", so the
+	// other ways to write the URL are made that one.
+	if u, err := url.Parse(address); err == nil && u.Scheme == "unix" {
+		address = "unix://" + u.Path
 	}
 
 	// The token goes to the configured address only: no proxy from the
@@ -49,34 +64,45 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 	// Go's client and Vault's each follow redirects, so both are told not to.
 	// Every call goes to one host, and Go keeps only 2 idle connections per
 	// host by default, so a burst of signatures would open and close many.
-	c, err := api.NewClient(&api.Config{
-		Address: address,
-		HttpClient: &http.Client{
-			Transport: &http.Transport{
-				Proxy:               nil,
-				MaxIdleConnsPerHost: maxConns,
-				MaxConnsPerHost:     maxConns,
-			},
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
+	hc := &http.Client{
+		Transport: &http.Transport{
+			Proxy:               nil,
+			MaxIdleConnsPerHost: maxConns,
+			MaxConnsPerHost:     maxConns,
 		},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	c, err := api.NewClient(&api.Config{
+		Address:          address,
+		HttpClient:       hc,
 		DisableRedirects: true,
-		// The Breaker and the Window decide when to call again.
+		// The Breaker and the Window decide when to call again. The client
+		// would close every idle connection after an answer it could have
+		// tried again, such as a 429, also when it doesn't.
 		MaxRetries: 0,
+		CheckRetry: func(context.Context, *http.Response, error) (bool, error) { return false, nil },
 	})
 	if err != nil {
-		return nil, fmt.Errorf("transit address: %w", err)
+		// Also for a VAULT_* variable the client can't read, though none applies.
+		return nil, fmt.Errorf("transit client: %w", err)
 	}
+
+	// Only now: for a socket, the client sets the dialer on the transport
+	// it is given, and takes no other kind.
+	hc.Transport = capped{hc.Transport}
 
 	// The client takes a token, a namespace, headers and response wrapping
 	// from VAULT_TOKEN, VAULT_NAMESPACE, VAULT_HEADERS and VAULT_WRAP_TTL; the
 	// configuration alone decides.
 	c.SetToken(token)
-	c.SetHeaders(http.Header{api.RequestHeaderName: {"true"}})
+	c.SetHeaders(http.Header{
+		api.RequestHeaderName: {"true"},
+		"Content-Type":        {"application/json"},
+	})
 	c.SetWrappingLookupFunc(func(string, string) string { return "" })
-
-	prefix := strings.Trim(mount, "/")
 
 	return &Transit{
 		c:       c,
@@ -86,22 +112,47 @@ func NewTransit(address, mount, key string, version int, token string) (*Transit
 	}, nil
 }
 
+// capped cuts every answer off at maxResponse, so a server that sends more
+// costs no more memory; what is cut off doesn't parse.
+type capped struct{ http.RoundTripper }
+
+func (c capped) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.RoundTripper.RoundTrip(r)
+	if err == nil {
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(resp.Body, maxResponse), resp.Body}
+	}
+
+	return resp, err
+}
+
 // Sign implements Backend.
 func (t *Transit) Sign(ctx context.Context, msg []byte) ([]byte, error) {
-	s, err := t.do(ctx, func(ctx context.Context) (*api.Secret, error) {
-		return t.c.Logical().WriteWithContext(ctx, t.sign, map[string]any{
-			"input":       base64.StdEncoding.EncodeToString(msg),
-			"key_version": t.version,
-		})
+	body, err := json.Marshal(map[string]any{
+		"input":       base64.StdEncoding.EncodeToString(msg),
+		"key_version": t.version,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var out struct {
+		Data struct {
+			Signature string `json:"signature"`
+		} `json:"data"`
+	}
+
+	err = t.do(ctx, &out, func(ctx context.Context) (*api.Response, error) {
+		return t.c.Logical().WriteRawWithContext(ctx, t.sign, body)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("transit sign: %w", err)
 	}
 
 	// "vault:v<N>:<base64>"
-	sig, _ := s.Data["signature"].(string)
-
-	parts := strings.SplitN(sig, ":", 3)
+	parts := strings.SplitN(out.Data.Signature, ":", 3)
 	if len(parts) != 3 {
 		return nil, errors.New("transit sign: malformed signature")
 	}
@@ -112,27 +163,32 @@ func (t *Transit) Sign(ctx context.Context, msg []byte) ([]byte, error) {
 // PublicKey reads the public key of the configured key version, which needs
 // read access to the key in addition to sign.
 func (t *Transit) PublicKey(ctx context.Context) (ed25519.PublicKey, error) {
-	s, err := t.do(ctx, func(ctx context.Context) (*api.Secret, error) {
-		return t.c.Logical().ReadWithContext(ctx, t.keys)
+	var out struct {
+		Data struct {
+			Type string `json:"type"`
+			Keys map[string]struct {
+				PublicKey string `json:"public_key"`
+			} `json:"keys"`
+		} `json:"data"`
+	}
+
+	err := t.do(ctx, &out, func(ctx context.Context) (*api.Response, error) {
+		return t.c.Logical().ReadRawWithContext(ctx, t.keys)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("transit key: %w", err)
 	}
 
-	if typ, _ := s.Data["type"].(string); typ != "ed25519" {
-		return nil, fmt.Errorf("transit key: type %q, not ed25519", typ)
+	if out.Data.Type != "ed25519" {
+		return nil, fmt.Errorf("transit key: type %q, not ed25519", out.Data.Type)
 	}
 
-	keys, _ := s.Data["keys"].(map[string]any)
-
-	k, ok := keys[strconv.Itoa(t.version)].(map[string]any)
+	k, ok := out.Data.Keys[strconv.Itoa(t.version)]
 	if !ok {
 		return nil, fmt.Errorf("transit key: no version %d", t.version)
 	}
 
-	encoded, _ := k["public_key"].(string)
-
-	pub, err := base64.StdEncoding.DecodeString(encoded)
+	pub, err := base64.StdEncoding.DecodeString(k.PublicKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		return nil, errors.New("transit key: malformed public key")
 	}
@@ -140,39 +196,46 @@ func (t *Transit) PublicKey(ctx context.Context) (ed25519.PublicKey, error) {
 	return ed25519.PublicKey(pub), nil
 }
 
-// do makes one call to Transit within transitTimeout and returns its answer.
+// do makes one call to Transit within transitTimeout and decodes its answer
+// into out. Only a 2xx is an answer: the client would read a redirect's body
+// as one. The body is not part of an error: a server can echo the request.
 func (t *Transit) do(
 	ctx context.Context,
-	call func(context.Context) (*api.Secret, error),
-) (*api.Secret, error) {
+	out any,
+	call func(context.Context) (*api.Response, error),
+) error {
 	ctx, cancel := context.WithTimeout(ctx, transitTimeout)
 	defer cancel()
 
 	used := t.c.Token()
-	s, err := call(ctx)
+	resp, err := call(ctx)
 
-	var status *api.ResponseError
-	if errors.As(err, &status) && status.StatusCode == http.StatusForbidden &&
-		t.TokenSource != nil {
+	if resp != nil && resp.StatusCode == http.StatusForbidden && t.TokenSource != nil {
 		// A 403 may mean the token expired and was renewed where it is read
 		// from: read it again and, if it changed, try once more.
 		fresh, rerr := t.TokenSource()
 		if fresh = strings.TrimSpace(fresh); rerr == nil && fresh != used {
+			resp.Body.Close()
 			t.c.SetToken(fresh)
-			s, err = call(ctx)
+			resp, err = call(ctx)
 		}
 	}
 
-	switch {
-	case errors.As(err, &status):
-		// The body is not part of the error: a server can echo the request.
-		return nil, fmt.Errorf("status %d", status.StatusCode)
-	case err != nil:
-		return nil, err
-	case s == nil:
-		// The client reads a 404, or an answer without a body, as no secret.
-		return nil, errors.New("not found, or an empty answer")
+	if resp != nil {
+		defer resp.Body.Close()
+
+		if resp.StatusCode/100 != 2 {
+			return fmt.Errorf("status %d", resp.StatusCode)
+		}
 	}
 
-	return s, nil
+	if err != nil {
+		return err
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode: %w", err)
+	}
+
+	return nil
 }

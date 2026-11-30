@@ -230,6 +230,7 @@ func TestTransitWire(t *testing.T) {
 		}
 		json.Unmarshal(b, &body)
 		if r.Method != "PUT" || r.URL.Path != "/v1/transit/sign/web-bot-auth" ||
+			r.Header.Get("Content-Type") != "application/json" ||
 			body.Input != base64.StdEncoding.EncodeToString([]byte("msg")) || body.KeyVersion != 3 {
 			t.Errorf("bad request %s %s %s", r.Method, r.URL.Path, b)
 		}
@@ -260,6 +261,47 @@ func TestTransitStatusError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "503") ||
 		strings.Contains(err.Error(), "secret-detail") {
 		t.Errorf("err = %v", err)
+	}
+
+	// Nor does a 200 put its text into the error.
+	sock = unixServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"errors":["secret-detail"],"request_id":"x"}`))
+	}))
+	_, err = mustTransit(t, "unix://"+sock, "k", 1).Sign(context.Background(), []byte("m"))
+	if err == nil || strings.Contains(err.Error(), "secret-detail") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Every way to write a socket's URL that the configuration accepts reaches
+// the socket.
+func TestTransitSocketAddresses(t *testing.T) {
+	sock := unixServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"data":{"signature":"vault:v1:AA=="}}`))
+	}))
+	for _, address := range []string{"unix://" + sock, "unix:" + sock, "unix://localhost" + sock} {
+		if _, err := mustTransit(
+			t,
+			address,
+			"k",
+			1,
+		).Sign(context.Background(), []byte("m")); err != nil {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
+
+func TestTransitBodyCap(t *testing.T) {
+	sock := unixServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"data":{"signature":"vault:v1:` + strings.Repeat("A", 70<<10) + `"}}`))
+	}))
+	if _, err := mustTransit(
+		t,
+		"unix://"+sock,
+		"k",
+		1,
+	).Sign(context.Background(), []byte("m")); err == nil {
+		t.Error("oversized response: want error")
 	}
 }
 
@@ -328,11 +370,21 @@ func TestInvalidAuthorityNotSigned(t *testing.T) {
 	}
 }
 
-// The client joins the key into the path unescaped, so a name with a slash,
-// which Transit doesn't allow anyway, is refused before it names another path.
-func TestTransitRefusesAKeyWithASlash(t *testing.T) {
-	if _, err := NewTransit("http://127.0.0.1:1", "transit", "a/../b", 1, ""); err == nil {
-		t.Error("want error")
+// The client joins the mount and the key into the path unescaped and
+// resolves dot segments, so a name with a slash or of dots, which Transit
+// doesn't allow anyway, is refused before it names another path.
+func TestTransitRefusesAKeyThatNamesAnotherPath(t *testing.T) {
+	for _, k := range [][2]string{
+		{"transit", "a/../b"},
+		{"transit", ".."},
+		{"transit", "."},
+		{"transit", ""},
+		{"..", "k"},
+		{"a/../b", "k"},
+	} {
+		if _, err := NewTransit("http://127.0.0.1:1", k[0], k[1], 1, ""); err == nil {
+			t.Errorf("mount %q, key %q: want error", k[0], k[1])
+		}
 	}
 }
 
@@ -378,7 +430,7 @@ func TestTransitSendsNoTokenWhenEmpty(t *testing.T) {
 		if _, ok := r.Header["X-Vault-Token"]; ok {
 			t.Error("X-Vault-Token sent without a token")
 		}
-		for _, name := range []string{"X-Vault-Namespace", "X-Vault-Wrap-Ttl"} {
+		for _, name := range []string{"X-Vault-Namespace", "X-Vault-Wrap-Ttl", "X-From-The-Environment"} {
 			if _, ok := r.Header[name]; ok {
 				t.Errorf("%s sent", name)
 			}
@@ -389,6 +441,7 @@ func TestTransitSendsNoTokenWhenEmpty(t *testing.T) {
 	t.Setenv("VAULT_TOKEN", "from-the-environment")
 	t.Setenv("VAULT_NAMESPACE", "from-the-environment")
 	t.Setenv("VAULT_WRAP_TTL", "5m")
+	t.Setenv("VAULT_HEADERS", `{"X-From-The-Environment": "1"}`)
 	if _, err := mustTransit(
 		t,
 		"unix://"+sock,
@@ -445,28 +498,41 @@ func TestTransitPublicKey(t *testing.T) {
 }
 
 // The token goes only to the configured address: a redirect isn't followed,
-// and no proxy from the environment is used.
+// also one that carries an answer, and no proxy or address from the
+// environment is used.
 func TestTransitStaysOnItsAddress(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		t.Errorf("redirect followed, token %q", r.Header.Get("X-Vault-Token"))
 	}))
 	defer other.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+		w.Header().Set("Location", other.URL+r.URL.Path)
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		pub, _, _ := ed25519.GenerateKey(nil)
+		if r.Method == http.MethodGet {
+			w.Write([]byte(keyJSON("ed25519", 1, pub)))
+		} else {
+			w.Write([]byte(`{"data":{"signature":"vault:v1:AA=="}}`))
+		}
 	}))
 	defer srv.Close()
-	t.Setenv("HTTP_PROXY", other.URL)
-	t.Setenv("HTTPS_PROXY", other.URL)
+	for _, name := range []string{
+		"HTTP_PROXY", "HTTPS_PROXY", "VAULT_ADDR", "VAULT_AGENT_ADDR", "VAULT_PROXY_ADDR", "VAULT_HTTP_PROXY",
+	} {
+		t.Setenv(name, other.URL)
+	}
 
 	tr, err := NewTransit(srv.URL, "transit", "k", 1, "s.token")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tr.Sign(context.Background(), []byte("m")); err == nil {
-		t.Error("Sign through a redirect: want error")
+	if _, err := tr.Sign(context.Background(), []byte("m")); err == nil ||
+		!strings.Contains(err.Error(), "307") {
+		t.Errorf("Sign through a redirect: %v, want status 307", err)
 	}
-	if _, err := tr.PublicKey(context.Background()); err == nil {
-		t.Error("PublicKey through a redirect: want error")
+	if _, err := tr.PublicKey(context.Background()); err == nil ||
+		!strings.Contains(err.Error(), "307") {
+		t.Errorf("PublicKey through a redirect: %v, want status 307", err)
 	}
 }
 
@@ -559,5 +625,41 @@ func TestTransitBoundsConnections(t *testing.T) {
 
 	if m := most.Load(); m > maxConns {
 		t.Errorf("%d calls at once, want at most %d", m, maxConns)
+	}
+}
+
+// An answer that says to slow down doesn't cost the connection: the next
+// call goes over the one that is open, not over a new one to a server that
+// just asked for less.
+func TestTransitKeepsItsConnectionAfterA429(t *testing.T) {
+	var calls, conns atomic.Int32
+	srv := httptest.NewUnstartedServer(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if calls.Add(1) == 2 {
+				http.Error(w, "slow down", http.StatusTooManyRequests)
+				return
+			}
+			w.Write([]byte(`{"data":{"signature":"vault:v1:AA=="}}`))
+		}),
+	)
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	tr, err := NewTransit(srv.URL, "transit", "k", 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, err := tr.Sign(context.Background(), []byte("m")); (err != nil) != (i == 1) {
+			t.Errorf("call %d: %v", i+1, err)
+		}
+	}
+	if n := conns.Load(); n != 1 {
+		t.Errorf("%d connections for three calls, want 1", n)
 	}
 }

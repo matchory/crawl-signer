@@ -1,6 +1,6 @@
 # Testing
 
-crawl-signer has four kinds of test. Each answers a different question, and CI runs all of them.
+crawl-signer has five kinds of test. Each answers a different question, and CI runs all of them.
 
 | Kind | Where | Runs | Answers |
 | --- | --- | --- | --- |
@@ -8,6 +8,7 @@ crawl-signer has four kinds of test. Each answers a different question, and CI r
 | Fuzz | `fuzz_test.go` in `rules`, `authority`, `sign`, `robots` and `extproc` | weekly, 10 minutes per target | Does any input make crawl-signer accept what it must refuse, sign what it mustn't, or crash? |
 | Guarantee check | `guarantees_test.go` | `make test`, on every push | Does every guarantee in [Guarantees](reference/guarantees.md) have a test that proves it? |
 | End-to-end | `test/e2e/run.sh` | `make e2e`, on every pull request | Do Envoy, crawl-signer and a signing key together send what a verifier accepts, and refuse what they should? |
+| Kubernetes | `test/e2e/kubernetes.sh` | `make e2e-kubernetes`, on every pull request | Does `examples/kubernetes.yaml` start, and do its network policies keep strangers out and the gateway from internal addresses? |
 
 ## Unit tests
 
@@ -112,6 +113,22 @@ pinned the same way, and `test/e2e/cloudflare/Cargo.lock` pins their dependencie
 Envoy's two latest minors.
 `E2E_PAUSE=600` keeps the containers running for ten minutes after a failure.
 
+## Kubernetes test
+
+```bash
+make e2e-kubernetes
+```
+
+It needs Docker, `kubectl`, Go and [kind](https://kind.sigs.k8s.io), and CI runs it on every pull request. It
+creates a kind cluster, applies `examples/kubernetes.yaml` with the crawl-signer of the checkout in place of the
+released image, and deletes the cluster afterwards. `KUBE_CONTEXT=<context> make e2e-kubernetes` uses a cluster you
+already have, whose nodes must see your Docker's images, and removes only its namespace.
+
+It checks that the pod becomes ready, that a labelled caller gets crawl-signer's refusal of a `POST` through the
+Service, that `-check-envoy` passes inside the pod, that a pod without the label can't connect, and that a request
+for a web server inside the cluster is refused as `robots-unavailable`, though the caller reaches that server
+directly. The last two fail on a cluster that doesn't enforce `NetworkPolicy`.
+
 ## What no test covers
 
 - Cloudflare's service itself. The test runs Cloudflare's published verifier and validator, but not the checks
@@ -124,7 +141,8 @@ Envoy's two latest minors.
   go test -run='^$' -bench=BenchmarkDecide ./internal/extproc/
   ```
 
-- `examples/kubernetes.yaml`. It was applied by hand to a cluster that enforces `NetworkPolicy`, with the checks of
-  [Deploy on Kubernetes](guides/deploy-on-kubernetes.md); CI checks only that it is valid YAML.
+- A request from a pod to an origin on the internet. The Kubernetes test has no public origin inside its cluster,
+  so it shows that the egress policy keeps the gateway from internal addresses, not that it lets public ones
+  through. That was checked by hand, with the commands of [Deploy on Kubernetes](guides/deploy-on-kubernetes.md).
 - The systemd units in [Deploy with Envoy](guides/deploy-with-envoy.md), and the firewall table on a host: the test
   loads it in a container, where Envoy runs as root and `envoy` names that user.

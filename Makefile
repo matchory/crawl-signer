@@ -7,7 +7,7 @@ VERSION ?=
 # The version ci.yml lints with: another one reads .golangci.toml differently.
 GOLANGCI_LINT_VERSION := 2.14.0
 
-.PHONY: build test lint vuln e2e
+.PHONY: build test lint vuln e2e e2e-kubernetes
 
 # The flags of a release build, so a local build has the release's checksum.
 build:
@@ -30,3 +30,7 @@ vuln:
 # Needs Docker: see docs/testing.md.
 e2e:
 	test/e2e/run.sh
+
+# Needs Docker, kubectl and kind: see docs/testing.md.
+e2e-kubernetes:
+	test/e2e/kubernetes.sh

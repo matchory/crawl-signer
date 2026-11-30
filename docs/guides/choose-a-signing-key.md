@@ -106,6 +106,10 @@ A [reload](../reference/config.md#reload) keeps the robots.txt cache and each or
 [forgets](../explanation/limitations.md#restarts). After each one, check the log: `crawl-signer reloaded its keys`
 names the `keyid` now signing, and `reload failed; the running keys stay` gives the reason nothing changed.
 
+Where nothing can send the signal, set
+[`reload_interval_seconds`](../reference/config.md#reload_interval_seconds): crawl-signer then reloads by itself when
+the configuration file or a key file changes.
+
 A reload reads files again, not the environment, so restart instead when the key is in an environment variable. When
 systemd hands the key over with `LoadCredential`, it copies the file when the service starts, and a reload reads that
 copy. From systemd 260, `RefreshOnReload=credentials` in the unit makes `systemctl reload` copy the file again; it

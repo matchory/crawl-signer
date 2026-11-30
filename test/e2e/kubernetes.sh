@@ -68,6 +68,19 @@ eventually() {
   done
   return 1
 }
+# rotated: crawl-signer reloaded its keys, in the pod that was started first.
+# The kubelet takes a minute or two to bring a changed Secret to the pod.
+rotated() {
+  for _ in $(seq 90); do
+    if k logs deployment/crawl-gateway --container crawl-signer 2>/dev/null | grep -q 'reloaded its keys'; then
+      [[ $(k get pods --selector app=crawl-gateway \
+        --output jsonpath='{.items[*].status.containerStatuses[*].restartCount}') == "0 0" ]]
+      return
+    fi
+    sleep 2
+  done
+  return 1
+}
 ready() { k rollout status deployment/crawl-gateway --timeout=180s >/dev/null; }
 check_envoy() {
   k exec deployment/crawl-gateway --container crawl-signer -- \
@@ -118,6 +131,13 @@ check "the caller reaches the web server directly" \
   bash -c "[[ \$(kubectl --context '${context}' --namespace crawl-gateway exec caller -- curl -sS --max-time 5 http://web/) == hello ]]"
 check "the gateway can't reach it: an address inside the cluster" \
   answers "503 robots-unavailable" caller --header 'X-Crawl-Scheme: http' http://web.crawl-gateway.svc.cluster.local/
+
+# A rotation: the Secret gets another key, and nothing is restarted.
+mkdir "${WORK}/next"
+(cd "${root}" && go run ./test/e2e/origin -genkey "${WORK}/next")
+k create secret generic crawl-signer-key --from-file=key.pem="${WORK}/next/signing.pem" \
+  --dry-run=client --output yaml | k apply --filename - >/dev/null 2>&1
+check "a changed Secret reaches crawl-signer, which reloads without a restart" rotated
 
 if [[ ${failed} -ne 0 ]]; then
   echo "Kubernetes test failed" >&2

@@ -106,9 +106,11 @@ Delete `caller`, `stranger`, `web` and the `web` Service when you're done.
   crawl-signers would each pace the same origins. A rollout or a node failure refuses requests until the new pod is
   ready, and forgets the pacing, as any [restart](../explanation/limitations.md#restarts) does. For more than one pod,
   give each its own Deployment and Service and put [a front Envoy](run-several-gateways.md) before them.
-- **A new key needs a new pod.** The image has no shell to send `SIGHUP` from, so you can't
-  [reload](../reference/config.md#reload) the keys. Change the Secret, then run
-  `kubectl -n crawl-gateway rollout restart deployment/crawl-gateway`.
+- **A new key needs no signal.** The image has no shell to send `SIGHUP` from, so the example sets
+  [`reload_interval_seconds`](../reference/config.md#reload_interval_seconds) to 30. Change the Secret, and the
+  kubelet brings the new file to the pod within a minute or two. crawl-signer then
+  [reloads](../reference/config.md#reload) its keys, and the pod keeps running:
+  `kubectl -n crawl-gateway logs deployment/crawl-gateway -c crawl-signer` shows `crawl-signer reloaded its keys`.
 - **The policies filter the pod, not Envoy's user.** The same rules apply to crawl-signer's container, which needs no
   network access of its own unless it uses Transit.
 - **Requests leave from your nodes' addresses,** shared with everything else the cluster sends. Some verifiers ask for

@@ -105,6 +105,8 @@ func TestLoadRefuses(t *testing.T) {
 		{"max_crawl_delay_seconds", `"robots_cache_bytes"`, `"max_crawl_delay_seconds":-1,"robots_cache_bytes"`},
 		{"max_retry_after_seconds", `"robots_cache_bytes"`, `"max_retry_after_seconds":-1,"robots_cache_bytes"`},
 		{"max_crawl_delay_seconds huge", `"robots_cache_bytes"`, `"max_crawl_delay_seconds":86401,"robots_cache_bytes"`},
+		{"reload_interval_seconds", `"robots_cache_bytes"`, `"reload_interval_seconds":-1,"robots_cache_bytes"`},
+		{"reload_interval_seconds huge", `"robots_cache_bytes"`, `"reload_interval_seconds":86401,"robots_cache_bytes"`},
 		{"max_retry_after_seconds huge", `"robots_cache_bytes"`, `"max_retry_after_seconds":10000000000,"robots_cache_bytes"`},
 		{"no key", `"keyid":"kid","transit":{"address":"unix:///run/bao.sock","key":"web-bot-auth","version":2}`, `"keyid":"kid"`},
 		{"both keys", `"version":2}`, `"version":2},"private_key":{"filename":"k"}`},

@@ -23,6 +23,7 @@ data:
       "signature_agent": "https://bot.example.com",
       "robots_agent": "ExampleBot",
       "robots_cache_bytes": 67108864,
+      "reload_interval_seconds": 30,
       "signing_key": { "private_key": { "filename": "/etc/crawl-signer/key/key.pem" } }
     }
 ---

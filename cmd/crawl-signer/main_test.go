@@ -164,7 +164,11 @@ func TestDirectoryKeys(t *testing.T) {
 // signing_key and returns a connection to its socket, the config's path and
 // the channel a reload is asked on. A send on it returns once run has taken
 // it, so a second send returns once the first reload is done.
-func started(t *testing.T, signingKey string) (*grpc.ClientConn, string, chan<- os.Signal) {
+func started(
+	t *testing.T,
+	signingKey string,
+	extra ...string,
+) (*grpc.ClientConn, string, chan<- os.Signal) {
 	t.Helper()
 	// os.MkdirTemp, not t.TempDir: macOS limits a socket path to 104 bytes.
 	dir, err := os.MkdirTemp("", "run") //nolint:usetesting // see above
@@ -181,7 +185,7 @@ func started(t *testing.T, signingKey string) (*grpc.ClientConn, string, chan<- 
   "signature_agent": "https://bot.example.com",
   "robots_agent": "ExampleBot",
   "skip_robots_txt": true,
-  "signing_key": `+signingKey+`
+  "signing_key": `+signingKey+strings.Join(extra, "")+`
 }`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -218,11 +222,9 @@ func started(t *testing.T, signingKey string) (*grpc.ClientConn, string, chan<- 
 // signed sends a request for example.com over conn and returns the headers
 // crawl-signer sets and the keyid in its metadata, after checking that the
 // signature verifies with pub.
-func signed(
-	t *testing.T,
-	conn *grpc.ClientConn,
-	pub ed25519.PublicKey,
-) (map[string]string, string) {
+// answer sends a request for example.com over conn and returns crawl-signer's
+// answer to its headers.
+func answer(t *testing.T, conn *grpc.ClientConn) *extprocv3.ProcessingResponse {
 	t.Helper()
 	stream, err := extprocv3.NewExternalProcessorClient(conn).Process(t.Context())
 	if err != nil {
@@ -245,6 +247,17 @@ func signed(
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	return resp
+}
+
+func signed(
+	t *testing.T,
+	conn *grpc.ClientConn,
+	pub ed25519.PublicKey,
+) (map[string]string, string) {
+	t.Helper()
+	resp := answer(t, conn)
 	set := map[string]string{}
 	for _, h := range resp.GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders() {
 		set[h.GetHeader().GetKey()] = string(h.GetHeader().GetRawValue())
@@ -294,6 +307,61 @@ func TestRunServes(t *testing.T) {
 	}
 	if keyid != testKeyID {
 		t.Errorf("keyid %q, want %q", keyid, testKeyID)
+	}
+}
+
+// With reload_interval_seconds, a key file that changed is found and its key
+// signs, without a signal; a file that is no key leaves the running key.
+func TestReloadOnChange(t *testing.T) {
+	reloadUnit = 10 * time.Millisecond
+	t.Cleanup(func() { reloadUnit = time.Second })
+
+	key := filepath.Join(t.TempDir(), "key")
+	write := func(content string) {
+		t.Helper()
+		// Replaced, not rewritten, so no reload reads half a file.
+		if err := os.WriteFile(key+".new", []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(key+".new", key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(testKey)
+	conn, _, _ := started(
+		t,
+		`{"private_key": {"filename": "`+key+`"}}`,
+		`, "reload_interval_seconds": 1`,
+	)
+	if _, keyid := signed(t, conn, testPublic(t)); keyid != testKeyID {
+		t.Fatalf("keyid %q before the change", keyid)
+	}
+
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	write(
+		`{"kty":"OKP","crv":"Ed25519","d":"` + base64.RawURLEncoding.EncodeToString(
+			priv.Seed(),
+		) + `"}`,
+	)
+	want := sign.Thumbprint(pub)
+	keyid := func() string {
+		md := answer(t, conn).GetDynamicMetadata().GetFields()["crawl"].GetStructValue().GetFields()
+		return md["keyid"].GetStringValue()
+	}
+	for range 200 {
+		if keyid() == want {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, got := signed(t, conn, pub); got != want {
+		t.Fatalf("keyid %q after the file changed, want %q", got, want)
+	}
+
+	write("nope")
+	time.Sleep(20 * reloadUnit)
+	if _, got := signed(t, conn, pub); got != want {
+		t.Errorf("keyid %q after the file became no key, want %q", got, want)
 	}
 }
 

@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -267,20 +268,17 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	}
 	slog.Info("crawl-signer started", "version", version, "listen", cfg.Listen, "keyid", k.keyid)
 
-	for serving := true; serving; {
-		select {
-		case err := <-errc:
-			g.Stop()
-			return err
-		case <-reload:
-			if k, ok := reloaded(path, cfg, build); ok {
-				cfg.SigningKey, cfg.PublishedKeys = k.cfg.SigningKey, k.cfg.PublishedKeys
-				srv.cur.Store(k.srv)
-				dir.cur.Store(k.dir)
-			}
-		case <-ctx.Done():
-			serving = false
-		}
+	r := &reloader{path: path, cfg: cfg, build: build, srv: srv, dir: dir, count: m.Reload}
+	r.seen = fingerprint(path, cfg)
+	var tick <-chan time.Time
+	if cfg.ReloadIntervalSeconds > 0 {
+		t := time.NewTicker(time.Duration(cfg.ReloadIntervalSeconds) * reloadUnit)
+		defer t.Stop()
+		tick = t.C
+	}
+	if err := serve(ctx, errc, reload, tick, r); err != nil {
+		g.Stop()
+		return err
 	}
 	slog.Info("crawl-signer stopping")
 	hs.Shutdown()
@@ -365,6 +363,84 @@ func withKeys(
 	k.srv.Count = m.Verdict
 
 	return k, nil
+}
+
+// reloadUnit is the unit of reload_interval_seconds; tests shorten it.
+var reloadUnit = time.Second
+
+// serve waits until ctx ends, and returns nil, or until a server fails, and
+// returns why. Meanwhile it reloads the keys on a signal, and on a tick when
+// a file changed.
+func serve(
+	ctx context.Context,
+	errc <-chan error,
+	reload <-chan os.Signal,
+	tick <-chan time.Time,
+	r *reloader,
+) error {
+	for {
+		select {
+		case err := <-errc:
+			return err
+		case <-reload:
+			r.reload()
+		case <-tick:
+			if fingerprint(r.path, r.cfg) != r.seen {
+				r.reload()
+			}
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+// reloader replaces the keys of a running crawl-signer.
+type reloader struct {
+	path  string
+	cfg   config.Config
+	build func(config.Config) (keyed, error)
+	srv   *swapServer
+	dir   *swapDirectory
+	count func(ok bool)
+	// seen is the fingerprint of the files at the last reload, so a tick
+	// reloads once per change, also when the change can't be applied.
+	seen [sha256.Size]byte
+}
+
+func (r *reloader) reload() {
+	k, ok := reloaded(r.path, r.cfg, r.build)
+	r.count(ok)
+	if ok {
+		r.cfg.SigningKey, r.cfg.PublishedKeys = k.cfg.SigningKey, k.cfg.PublishedKeys
+		r.srv.cur.Store(k.srv)
+		r.dir.cur.Store(k.dir)
+	}
+	r.seen = fingerprint(r.path, r.cfg)
+}
+
+// fingerprint is a digest of what a reload reads from files: the
+// configuration at path and the private keys it names, or those cfg names
+// while the file doesn't parse. A file that can't be read counts as its
+// error, so one that appears later is a change.
+func fingerprint(path string, cfg config.Config) [sha256.Size]byte {
+	if next, err := config.Load(path); err == nil {
+		cfg = next
+	}
+	names := []string{path}
+	for _, k := range append([]config.SigningKey{cfg.SigningKey}, cfg.PublishedKeys...) {
+		if k.PrivateKey != nil && k.PrivateKey.Filename != "" {
+			names = append(names, k.PrivateKey.Filename)
+		}
+	}
+
+	h := sha256.New()
+	for _, name := range names {
+		b, err := os.ReadFile(name)
+		fmt.Fprintf(h, "%s\x00%d\x00%v\x00", name, len(b), err)
+		h.Write(b)
+	}
+
+	return [sha256.Size]byte(h.Sum(nil))
 }
 
 // reloadedKeys is the result of a reload: the keys, and the configuration

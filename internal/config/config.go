@@ -40,6 +40,10 @@ type Config struct {
 	// AllowInternalTargets lets through literal internal addresses.
 	AllowInternalTargets bool       `json:"allow_internal_targets"`
 	SigningKey           SigningKey `json:"signing_key"`
+	// ReloadIntervalSeconds is how often crawl-signer looks for a changed
+	// configuration or key file, and reloads the keys when it finds one.
+	// Zero never looks: a reload then needs SIGHUP.
+	ReloadIntervalSeconds int `json:"reload_interval_seconds"`
 	// PublishedKeys are listed in the key directory beside SigningKey, and
 	// sign it, but sign no request: the next key before a rotation, or the
 	// last one after it.
@@ -86,8 +90,9 @@ const DefaultMaxCrawlDelaySeconds = 60
 const DefaultMaxRetryAfterSeconds = 3600
 
 const (
-	maxCrawlDelaySeconds = 24 * 60 * 60
-	maxRetryAfterSeconds = 7 * 24 * 60 * 60
+	maxCrawlDelaySeconds     = 24 * 60 * 60
+	maxRetryAfterSeconds     = 7 * 24 * 60 * 60
+	maxReloadIntervalSeconds = 24 * 60 * 60
 )
 
 // The headers' names when none are configured.
@@ -231,10 +236,19 @@ func (c Config) validate() error {
 		return err
 	}
 
-	return c.validatePublishedKeys()
+	return c.validateReloads()
 }
 
-func (c Config) validatePublishedKeys() error {
+// validateReloads checks what a reload reads again: how often to look, and
+// the published keys.
+func (c Config) validateReloads() error {
+	if c.ReloadIntervalSeconds < 0 || c.ReloadIntervalSeconds > maxReloadIntervalSeconds {
+		return fmt.Errorf(
+			"config: reload_interval_seconds must be between 0 and %d",
+			maxReloadIntervalSeconds,
+		)
+	}
+
 	if len(c.PublishedKeys) > 0 && c.DirectoryListen == "" {
 		return errors.New("config: published_keys needs directory_listen")
 	}

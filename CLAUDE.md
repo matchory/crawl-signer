@@ -40,6 +40,7 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 | `internal/sign` | Signature bases (`Params`), the `Window` that caches and refreshes signatures, and the `Backend`s: `LocalKey` and `Transit` |
 | `internal/directory` | The signed key directory `directory_listen` serves |
 | `internal/extproc` | The ext_proc server: one verdict per request, header mutation, dynamic metadata |
+| `internal/envoycheck` | `-check-envoy`: Envoy's `/config_dump` against E1; standard library only |
 | `internal/metrics` | Prometheus metrics, as decorators around the fetcher and the backend |
 | `internal/config` | The JSON config; `DataSource` mirrors Envoy's (filename / environment_variable / inline_string) |
 | `cmd/crawl-signer` | Wiring; `signingBackend` picks the key and resolves the keyid |
@@ -69,7 +70,8 @@ robots.txt, so a held origin gets no fetch) → `robots.Check` (skipped for inte
   injected (`now func() time.Time`); timeouts tests shorten are package variables.
 - A test that proves a guarantee carries `// Guards: C<n>` or `I<n>` (Go), or `# Guards: …` before a `check` block
   (end-to-end). `guarantees_test.go` fails if a guarantee has none or a marker marks no test.
-- `examples/envoy.yaml` is what the end-to-end test runs. Change Envoy behaviour there, then in the docs.
+- `examples/envoy.yaml` is what the end-to-end test runs. Change Envoy behaviour there, then in the docs. What E1
+  asks of it, `internal/envoycheck` checks: change both together.
 
 ## Standards
 

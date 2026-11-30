@@ -58,8 +58,9 @@ origin's delay.
 
 ### `signing`
 
-The signing key gave no signature within 2 seconds. With Transit, check that the address in
-[`signing_key.transit`](../reference/config.md#signing_keytransit) answers and that the token can sign:
+The signing key gave no signature within 2 seconds, or failed a moment ago and isn't called again yet. With Transit,
+check that the address in [`signing_key.transit`](../reference/config.md#signing_keytransit) answers and that the
+token can sign:
 
 ```bash
 curl -sS --unix-socket /run/crawl-signer-bao/bao.sock -X POST \

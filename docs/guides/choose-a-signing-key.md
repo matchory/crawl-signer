@@ -96,18 +96,26 @@ A new key must be in your key directory before crawl-signer signs with it, becau
 signature's `keyid` there:
 
 1. Create the new key: a new file, or `bao write -f transit/keys/web-bot-auth/rotate`.
-2. List it in [`published_keys`](../reference/config.md#published_keys) and restart crawl-signer. The directory now
-   lists both keys, each signing it, and requests are still signed with the old one. Wait until verifiers have the new
-   key; Cloudflare asks you to contact them for a key rotation.
-3. Swap them: the new key becomes `signing_key`, the old one moves to `published_keys`. Restart crawl-signer.
-4. Once no signature with the old `keyid` is valid, 60 seconds later, remove it from `published_keys` and restart.
+2. List it in [`published_keys`](../reference/config.md#published_keys) and reload crawl-signer:
+   `systemctl reload crawl-signer`. The directory now lists both keys, each signing it, and requests are still signed
+   with the old one. Wait until verifiers have the new key; Cloudflare asks you to contact them for a key rotation.
+3. Swap them: the new key becomes `signing_key`, the old one moves to `published_keys`. Reload.
+4. Once no signature with the old `keyid` is valid, 60 seconds later, remove it from `published_keys` and reload.
+
+A [reload](../reference/config.md#reload) keeps the robots.txt cache and each origin's pacing, which a restart
+[forgets](../explanation/limitations.md#restarts). After each one, check the log: `crawl-signer reloaded its keys`
+names the `keyid` now signing, and `reload failed; the running keys stay` gives the reason nothing changed.
+
+A reload reads files again, not the environment. Restart instead when the key is in an environment variable, or when
+systemd hands it over with `LoadCredential`: systemd copies the file when the service starts, and a reload reads that
+copy unless your systemd refreshes credentials on reload (`RefreshOnReload=` in `systemd.service(5)`).
 
 crawl-signer needs each published key's private part, or its Transit version, because every key in the directory
 signs it, as the directory draft asks.
 
 ## Check it works
 
-crawl-signer logs the `keyid` it signs with at startup:
+crawl-signer logs the `keyid` it signs with at startup and after a reload:
 
 ```bash
 journalctl -u crawl-signer -n 5 -o cat | grep keyid

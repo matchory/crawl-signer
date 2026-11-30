@@ -80,6 +80,7 @@ origin for Docker's architecture, then starts, from `test/e2e/compose.yaml`:
 | `openbao`, `vault` | OpenBao and Vault in dev mode, for the Transit key |
 | `cloudflare` | Cloudflare's verifiers, built from crates.io in `test/e2e/cloudflare`: `wba-verify` checks a request's signature with the `web-bot-auth` crate, and `http-signature-directory` checks the key directory |
 | `client` | `curl`, in Envoy's network namespace, as a caller on the gateway host |
+| `firewall` | `nft`, in Envoy's network namespace, to load `examples/firewall.nft` there and nowhere else |
 
 It runs three times: with a private key file, with a Transit key in OpenBao and a token from the environment, and
 with a Transit key in Vault. Each run
@@ -88,7 +89,13 @@ accept, the configured identity and the caller's other headers, without those th
 validator accepts the key directory; that a caller can't replace the signature, the `User-Agent` or the scheme; that
 robots.txt is applied through a 404, a 503 and a redirect, and `Crawl-delay` with a 429; that the rules refuse a POST,
 a body, another port and internal addresses; that Envoy's access log and the metrics record the verdicts; and that
-nothing is sent once crawl-signer stops.
+nothing is sent once crawl-signer stops; and that `-check-envoy` finds no difference between the running Envoy and E1.
+
+A fourth run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
+private address, as a public name that resolves to an internal address has, so a request that went through before
+must now end at the firewall: the robots.txt fetch for a name not asked for before fails to connect, the request is
+refused as `robots-unavailable`, and the table's reject counter has counted the connection. The rules reach Envoy's
+container only, never the host that runs the test.
 
 `ENVOY_VERSION`, `OPENBAO_VERSION` and `VAULT_VERSION` choose the versions, and the script records the image digest
 of each: a new version needs its digest added to `run.sh`. The Rust image that builds Cloudflare's verifiers is
@@ -108,5 +115,5 @@ Envoy's two latest minors.
   go test -run='^$' -bench=BenchmarkDecide ./internal/extproc/
   ```
 
-- The host firewall and systemd units in [Deploy with Envoy](guides/deploy-with-envoy.md). The nftables table is
-  syntax-checked by hand, not in CI.
+- The systemd units in [Deploy with Envoy](guides/deploy-with-envoy.md), and the firewall table on a host: the test
+  loads it in a container, where Envoy runs as root and `envoy` names that user.

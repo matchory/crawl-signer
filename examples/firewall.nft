@@ -1,0 +1,39 @@
+#!/usr/sbin/nft -f
+# What Envoy may connect to: public addresses on ports 80 and 443, and
+# nothing else. crawl-signer refuses internal addresses written in a URL,
+# but a public name can resolve to an internal address; this stops Envoy
+# from connecting to one. docs/guides/deploy-with-envoy.md explains it.
+#
+# Load it with `nft -f firewall.nft`. It is a table of its own, so it leaves
+# other rules alone, and loading it again replaces it.
+#
+# "envoy" is the user Envoy runs as. The end-to-end test loads this file
+# unchanged.
+
+table inet crawl_gateway
+delete table inet crawl_gateway
+
+table inet crawl_gateway {
+  set internal4 {
+    type ipv4_addr; flags interval
+    elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+                 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 }
+  }
+  set internal6 {
+    type ipv6_addr; flags interval
+    elements = { ::/96, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64, 2001::/32, 2002::/16,
+                 fc00::/7, fe80::/10, fec0::/10, ff00::/8 }
+  }
+  chain output {
+    type filter hook output priority 0; policy accept;
+    meta skuid "envoy" oifname "lo" accept
+    # If the resolver in /etc/resolv.conf is on a private address, accept it
+    # here, before the rejects:
+    #   meta skuid "envoy" ip daddr 10.0.0.2 udp dport 53 accept
+    meta skuid "envoy" ip daddr @internal4 counter reject
+    meta skuid "envoy" ip6 daddr @internal6 counter reject
+    meta skuid "envoy" udp dport 53 accept
+    meta skuid "envoy" tcp dport { 80, 443 } accept
+    meta skuid "envoy" counter drop
+  }
+}

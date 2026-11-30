@@ -7,7 +7,7 @@ crawl-signer -config /etc/crawl-signer/config.json
 ```
 
 It refuses to start when a required field is missing, a value is invalid or the file has a field it doesn't know,
-and prints which. A change takes effect at the next start. Secrets are read once, at startup, too.
+and prints which. A change takes effect at the next start, except to the keys, which a [reload](#reload) applies.
 
 ```json
 {
@@ -26,6 +26,26 @@ and prints which. A change takes effect at the next start. Secrets are read once
   "signing_key": { "private_key": { "filename": "/run/credentials/crawl-signer.service/key.pem" } }
 }
 ```
+
+## Reload
+
+On `SIGHUP`, crawl-signer reads the file again and applies [`signing_key`](#signing_key) and
+[`published_keys`](#published_keys): it opens the keys, checks each `keyid`, and from then on signs requests and the
+key directory with them. The robots.txt cache and each origin's pacing stay, and no request is refused meanwhile.
+
+```bash
+systemctl reload crawl-signer    # or: kill -HUP <pid>, docker compose kill -s HUP crawl-signer
+```
+
+- Every other setting keeps the value crawl-signer started with. If one differs in the file, crawl-signer logs a
+  warning and applies the keys anyway.
+- If the file doesn't parse, a key can't be opened, Transit doesn't answer or a `keyid` isn't its key's thumbprint,
+  crawl-signer logs the error and keeps the running keys.
+- A secret in a file is read again. One in an `environment_variable` can't change while the process runs.
+- A signature made with the old key is no longer sent: the first request to each authority after a reload is signed
+  with the new one.
+
+crawl-signer logs `crawl-signer reloaded its keys` with the new `keyid`.
 
 ## `listen`
 
@@ -192,7 +212,7 @@ The Ed25519 key that signs requests: exactly one of `private_key` and `transit`.
 The `keyid` of each signature: the key's [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) JWK thumbprint, as Web
 Bot Auth requires. For a private key crawl-signer computes it. For a Transit key you must set it, and crawl-signer
 reads the key's public part at startup to check it. Either way, crawl-signer refuses to start if the `keyid` isn't the
-key's thumbprint.
+key's thumbprint, and a [reload](#reload) with such a `keyid` keeps the running key.
 
 ### `signing_key.private_key`
 

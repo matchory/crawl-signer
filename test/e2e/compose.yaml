@@ -66,6 +66,8 @@ services:
       # ENVOY_CONFIG replaces the example for the run with several gateways,
       # whose callers' listener another container must reach.
       - ${ENVOY_CONFIG:-../../examples/envoy.yaml}:/etc/envoy/envoy.yaml:ro
+      # Read only by the run whose configuration has the filter.
+      - ../../examples/suffix.lua:/etc/envoy/suffix.lua:ro
       # The test CA, which signed the origin's certificate, in place of the
       # system's.
       - ${WORK}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro

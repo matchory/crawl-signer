@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/matchory/crawl-signer/internal/authority"
 	"github.com/matchory/crawl-signer/internal/sign"
@@ -74,15 +77,19 @@ func New(keys []Key, agentURL string, now func() time.Time) (*Directory, error) 
 		return nil, fmt.Errorf("directory: invalid authority %q", u.Host)
 	}
 
-	jwks := make([]string, len(keys))
+	set := jose.JSONWebKeySet{Keys: make([]jose.JSONWebKey, len(keys))}
 	keyids := make([]string, len(keys))
 	for i, k := range keys {
-		jwks[i] = `{"kty":"OKP","crv":"Ed25519","x":"` +
-			base64.RawURLEncoding.EncodeToString(k.Public) + `"}`
-		keyids[i] = sign.Thumbprint(k.Public)
+		set.Keys[i] = jose.JSONWebKey{Key: k.Public}
+		if keyids[i], err = sign.Thumbprint(k.Public); err != nil {
+			return nil, fmt.Errorf("directory: %w", err)
+		}
 	}
 
-	body := []byte(`{"keys":[` + strings.Join(jwks, ",") + `]}`)
+	body, err := json.Marshal(set)
+	if err != nil {
+		return nil, fmt.Errorf("directory: %w", err)
+	}
 	sum := sha256.Sum256(body)
 
 	return &Directory{

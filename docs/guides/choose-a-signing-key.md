@@ -30,7 +30,8 @@ Then deliver it the way your platform delivers secrets. crawl-signer reads it fr
 | An environment variable: a container platform's secret injection, `op run`, `doppler run` | `{"private_key": {"environment_variable": "CRAWL_SIGNER_KEY"}}` |
 | Inline in the configuration, for tests | `{"private_key": {"inline_string": "-----BEGIN PRIVATE KEY-----\n..."}}` |
 
-The key may be PEM-encoded PKCS #8, as above, or a JWK with `d`. crawl-signer logs the key's `keyid` when it starts.
+The key may be PEM-encoded PKCS #8, as above, or a JWK with `x` and `d`. crawl-signer logs the key's `keyid` when it
+starts.
 
 Keep the file readable by crawl-signer's user alone. With systemd's `LoadCredential`, keep it readable by root
 alone: systemd hands crawl-signer a copy only it can read.

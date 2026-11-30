@@ -19,6 +19,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `crawl_signer_reloads_total` counts reloads of the keys as `ok` or
   `error`, so a failed rotation can raise an alert.
 
+### Changed
+
+- A JWK private key needs its public part `x`, as RFC 8037 requires. A JWK
+  with only `d` was accepted before and now stops startup.
+- A request to Transit is a `PUT`, which Transit treats like the `POST`
+  before, and carries `X-Vault-Request: true`.
+- A Transit `key` with a slash, or a `mount` or `key` of `.` or `..`, stops
+  startup.
+- With a Transit key, a `VAULT_*` environment variable whose value can't be
+  used, such as a `VAULT_CACERT` that names a missing file, stops startup.
+  crawl-signer still uses none of these variables.
+- crawl-signer uses the [Vault API client](https://pkg.go.dev/github.com/hashicorp/vault/api)
+  for Transit and [go-jose](https://github.com/go-jose/go-jose) for JWKs and
+  the `keyid`, in place of its own code.
+
 ## [1.2.0] - 2026-11-30
 
 ### Added

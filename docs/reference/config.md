@@ -268,20 +268,19 @@ key's thumbprint, and a [reload](#reload) with such a `keyid` keeps the running 
 The private key, in one of two formats:
 
 - PEM-encoded PKCS #8, as `openssl genpkey -algorithm ed25519` writes it;
-- a JWK with `"kty": "OKP"`, `"crv": "Ed25519"` and the private part `d`. If it has `x` too, `x` must be the public
-  key of `d`.
+- a JWK with `"kty": "OKP"`, `"crv": "Ed25519"`, the public part `x` and the private part `d`.
 
 ### `signing_key.transit`
 
 An [OpenBao](https://openbao.org) or Vault [Transit](https://openbao.org/docs/secrets/transit/) key of type
-`ed25519`. crawl-signer posts what it needs signed to `<address>/v1/<mount>/sign/<key>` and never sees the private
+`ed25519`. crawl-signer sends what it needs signed to `<address>/v1/<mount>/sign/<key>` and never sees the private
 key. A sign call times out after 2 seconds.
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `address` | `unix:///path` or `http(s)://host:port` | required | A local proxy's socket, or the server |
 | `mount` | string | `transit` | The Transit mount's path |
-| `key` | string | required | The key's name |
+| `key` | string | required | The key's name, without a slash |
 | `version` | integer ≥ 1 | required | The key version to sign with, so a rotation takes effect only when you change it |
 | `token` | [data source](#data-sources) | none | The token, sent as `X-Vault-Token`. Leave it out behind a proxy that adds the token, such as OpenBao Proxy or Vault Agent with `use_auto_auth_token` |
 
@@ -289,6 +288,9 @@ Leading and trailing whitespace is removed from the token. When Transit answers 
 again and, if it changed, retries once with the new one, so a token an agent renews in a file is picked up without a
 restart. For `https` addresses, crawl-signer trusts the system's CA
 certificates; set `SSL_CERT_FILE` in its environment to trust another.
+
+crawl-signer doesn't use the `VAULT_*` environment variables, such as `VAULT_ADDR` and `VAULT_TOKEN`. Set the
+address and the token here.
 
 ## `published_keys`
 

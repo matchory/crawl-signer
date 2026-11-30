@@ -91,7 +91,9 @@ In the Cloudflare dashboard, under **Manage Account** > **Configurations** > **B
 verification method **Request Signature**, and give your key directory's URL and the `User-Agent` your gateway sends.
 The submission's status is under **BotBase** > **Submission history**.
 
-Cloudflare verifies only the structured-string form of `Signature-Agent`, which crawl-signer sends.
+Cloudflare verifies only the structured-string form of `Signature-Agent`, which crawl-signer sends. Its
+[requirements](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/) say that a request
+in the dictionary form of later drafts fails verification.
 
 Cloudflare's verified bot policy also asks that the addresses a bot sends from are used by nothing else. Send from
 addresses only the gateway uses: [Deploy with Envoy](deploy-with-envoy.md#3-restrict-what-envoy-can-reach).
@@ -104,6 +106,19 @@ Two things must agree: the key in your directory, and the key crawl-signer signs
 http-signature-directory https://bot.example.com
 journalctl -u crawl-signer -o cat | grep keyid
 ```
+
+Cloudflare also runs an endpoint that says how its own network judges a signature. Send it a request through the
+gateway:
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' --proxy http://127.0.0.1:3128 http://crawltest.com/cdn-cgi/web-bot-auth
+```
+
+| Status | Meaning |
+| --- | --- |
+| `401` | The signature is well-formed, but Cloudflare doesn't know the key. Expect this before your bot is registered |
+| `200` | Cloudflare verified the signature with your registered key |
+| `400` | The signature is missing or malformed |
 
 The validator must report a valid proof for every key. The `keyid` crawl-signer logs at startup must be the
 thumbprint of one of them, computed as [Choose a signing key](choose-a-signing-key.md#a-transit-key) shows. Every

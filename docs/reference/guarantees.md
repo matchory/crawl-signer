@@ -6,8 +6,8 @@ headers name the gateway and nobody else. Each guarantee lists the [environment 
 it relies on, which you provide when you run it.
 
 The guarantees hold with the default configuration. Two switches give parts of them up, for operators who apply them
-elsewhere: [`skip_robots_txt`](config.md#skip_robots_txt) gives up C1 and the Crawl-delay part of C2, while the pause
-on `Retry-After` still holds, and [`allow_internal_targets`](config.md#allow_internal_targets) gives up the refusal of
+elsewhere. [`skip_robots_txt`](config.md#skip_robots_txt) gives up C1 and the Crawl-delay part of C2; the pause on
+`Retry-After` still holds. [`allow_internal_targets`](config.md#allow_internal_targets) gives up the refusal of
 internal addresses in C3, which then rests on E3 alone.
 
 A *caller* is a program that sends requests through the gateway. An *origin* is a site the gateway sends them to.
@@ -19,15 +19,15 @@ A *caller* is a program that sends requests through the gateway. An *origin* is 
 Relies on: E1.
 
 crawl-signer applies the group of the origin's robots.txt that names the configured product token, or the `*` group if
-none does, as RFC 9309 and Google's parser select them: a `User-agent` line names the letters, `_` and `-` it starts
+none does, as RFC 9309 and Google's parser select them. A `User-agent` line names the letters, `_` and `-` it starts
 with, so `ExampleBot/1.0` and `ExampleBot2` both name `ExampleBot`. robots.txt is fetched for the scheme and authority
 of each request, so `http://` and `https://`, and each host and port, have their own.
 
-A path and the patterns are compared after RFC 9309's percent-encoding normalisation: an encoded unreserved character
-is decoded, other escapes get uppercase hex, and a byte outside ASCII, or one a URI can't hold unencoded such as a
-space, a quote or a backtick, is encoded. The request path is also resolved as
-an origin would: dot segments are removed and repeated slashes merged. So `/%70rivate`, `/pub/../private` and
-`//private` all meet `Disallow: /private`. A group with more than 10,000 distinct rules disallows every path.
+A path and the patterns are compared after RFC 9309's percent-encoding normalisation. An encoded unreserved character
+is decoded, and other escapes get uppercase hex. A byte outside ASCII is encoded, and so is one a URI can't hold
+unencoded, such as a space, a quote or a backtick. The request path is also resolved as an origin would: dot segments
+are removed and repeated slashes merged. So `/%70rivate`, `/pub/../private` and `//private` all meet
+`Disallow: /private`. A group with more than 10,000 distinct rules disallows every path.
 
 - A 2xx answer's rules apply for its `Cache-Control: max-age`, held between 1 and 24 hours, or 24 hours without one.
 - A 4xx answer other than 429 means there are no rules, for 24 hours.
@@ -53,9 +53,9 @@ crawl-signer let through to the same origin is refused with `429 crawl-delay` an
 left, rounded up. A refused request doesn't move the next slot. crawl-signer holds no request back, so it queues
 nothing. crawl-signer's own robots.txt fetches (C4) aren't paced.
 
-crawl-signer keeps the time of the last request it let through per origin, apart from the robots.txt cache: a request
-before robots.txt was fetched, such as the first `/robots.txt`, counts, and an origin dropped from the cache keeps its
-pacing. The state is in memory and starts empty when crawl-signer starts.
+crawl-signer keeps the time of the last request it let through per origin, apart from the robots.txt cache. So a
+request before robots.txt was fetched, such as the first `/robots.txt`, counts, and an origin dropped from the cache
+keeps its pacing. The state is in memory and starts empty when crawl-signer starts.
 
 An origin that answers a request crawl-signer let through, its own robots.txt fetches included, with `429` or `503`
 and `Retry-After` (seconds or an HTTP date) is held for that long, capped at
@@ -82,8 +82,8 @@ The bot crawls the public web, so crawl-signer refuses:
   documentation, multicast or reserved range, including IPv4 written as one number, in hex or octal, or embedded in IPv6
   (IPv4-mapped, IPv4-compatible, NAT64, 6to4 and Teredo) (`403 target`).
 
-crawl-signer sees names, not the addresses they resolve to. A hostname that resolves to an internal address is E3's
-to stop.
+crawl-signer sees names, not the addresses they resolve to. Stopping a hostname that resolves to an internal address
+is left to the firewall (E3).
 
 ### C4: Only Envoy's configuration can exempt a request from robots.txt
 
@@ -103,8 +103,8 @@ Relies on: E1.
 Envoy forwards a request only after crawl-signer has answered for it, and crawl-signer lets a request through only
 after the rules (C3) and robots.txt (C1) allowed it and it has a signature for it. When it can't decide, it refuses:
 
-- the signing key gives no signature within 2 seconds, or failed less than 5 seconds ago for the authority or less
-  than a second ago for any, and no unexpired signature for the authority is cached: `503 signing`;
+- no unexpired signature for the authority is cached, and the signing key gives none within 2 seconds, or failed less
+  than 5 seconds ago for this authority, or less than a second ago for any: `503 signing`;
 - robots.txt can't be fetched and no usable copy is cached: `503 robots-unavailable`;
 - crawl-signer itself doesn't answer: Envoy refuses the request (E1).
 
@@ -147,18 +147,17 @@ nothing in the request goes into it. The tag `http-message-signatures-directory`
 signature, which carries `web-bot-auth`. A copy of the directory under another authority doesn't verify.
 
 The directory lists the signing key and the `published_keys`, and carries one signature per key, each with its own
-`keyid`; requests are signed only with the signing key. crawl-signer signs the directory at most once per 50 minutes,
-and while a key fails, tries again at most once per 5 seconds, so requests to the listener can't make it call a key
-more often. A signature is valid for an hour; without one, the
-listener answers `503`.
+`keyid`. Requests are signed only with the signing key. crawl-signer signs the directory at most once per 50 minutes.
+While a key fails, it tries again at most once per 5 seconds. Requests to the listener therefore can't make it call a
+key more often. A signature is valid for an hour; without one, the listener answers `503`.
 
 ### I5: Every verdict carries its reasons
 
 Relies on: E1.
 
 Every answer carries Envoy dynamic metadata in the `crawl` namespace: the verdict (`ok` or the refusal's reason), the
-robots.txt outcome and the `keyid`. Every verdict increments `crawl_signer_requests_total`. Who sent a request is
-Envoy's to record, from the connection (E1).
+robots.txt outcome and the `keyid`. Every verdict increments `crawl_signer_requests_total`. Envoy records who sent a
+request, from the connection (E1).
 
 ## Environment properties
 

@@ -34,8 +34,8 @@ curl -sS http://127.0.0.1:9901/config_dump >dump.json
 crawl-signer -config /etc/crawl-signer/config.json -check-envoy dump.json
 ```
 
-It exits `0` when it finds no difference, and otherwise prints one line per finding and exits `1`. A finding is any
-of these, for each listener:
+It prints `Envoy's static configuration has everything crawl-signer relies on` and exits `0` when it finds no
+difference, and otherwise prints one line per finding and exits `1`. A finding is any of these, for each listener:
 
 - a filter chain without an HTTP connection manager;
 - no `ext_proc` filter, one after the dynamic forward proxy filter, or one that is disabled or has
@@ -126,9 +126,9 @@ Every answer carries dynamic metadata in the namespace `crawl`, for the access l
 
 crawl-signer fetches robots.txt by sending `GET http://<host>/robots.txt` in absolute form to
 [`envoy_socket`](config.md#envoy_socket), with the scheme header set to `http` for a plain-http origin and left out
-otherwise; the listener's route must send a request without it over https. Envoy handles it like any request, so it
-is signed and leaves from the same addresses. A response with the refusal header is Envoy's refusal, not the origin's
-answer. It follows up to 5 redirects itself.
+otherwise. The listener's route must send a request without the header over https. Envoy handles it like any request,
+so it is signed and leaves from the same addresses. A response with the refusal header is Envoy's refusal, not the
+origin's answer. It follows up to 5 redirects itself.
 
 The listener must carry this metadata, and no other listener may:
 

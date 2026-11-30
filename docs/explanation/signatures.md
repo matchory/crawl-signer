@@ -55,12 +55,12 @@ requests for the same authority share one call to it.
 When the key can't be reached, crawl-signer reuses the cached signature for as long as it hasn't expired, then refuses
 with `signing`. After a failure it waits 5 seconds before calling the key again for that authority, so an outage costs
 one call per authority every 5 seconds, not one per request. Every call asks the same key, so a failed one also pauses
-the key for all authorities: for a second no call is made, then one at a time until one succeeds. An authority without
-a cached signature is refused at once meanwhile, where it would otherwise wait up to 2 seconds for its own call to
-fail, and a crawl of many new hosts adds no load to a key that is down. crawl-signer logs a warning when signing
-starts to fail and a line when it works again. At most 64 calls to Transit run at once; the rest wait for a connection
-within their 2 seconds, so a slow Transit isn't sent more the slower it gets. A Transit outage shorter than about 20
-seconds goes unnoticed by most authorities.
+the key for all authorities: for a second no call is made, then one at a time until one succeeds. Meanwhile an
+authority without a cached signature is refused at once, where it would otherwise wait up to 2 seconds for its own
+call to fail. A crawl of many new hosts then adds no load to a key that is down. crawl-signer logs a warning when
+signing starts to fail and a line when it works again. At most 64 calls to Transit run at once; the rest wait for a
+connection within their 2 seconds, so a slow Transit isn't sent more the slower it gets. A Transit outage shorter than
+about 20 seconds goes unnoticed by most authorities.
 
 ## The key ID
 

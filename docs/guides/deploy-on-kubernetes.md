@@ -37,14 +37,17 @@ kubectl -n crawl-gateway rollout status deployment/crawl-gateway
 
 The file holds:
 
-- A Deployment of one pod. Both containers run as the same unprivileged user and share two in-memory volumes for
-  their sockets, so each can open the other's and nothing outside the pod can (E2).
+- A Deployment of one pod. Both containers run as the same unprivileged user and share two in-memory volumes for their
+  sockets. Each can open the other's socket, and nothing outside the pod can.
 - A Service, `crawl-gateway.crawl-gateway.svc`, on port 3128.
-- A network policy that lets in only pods of the namespace with the label `crawl-gateway/caller: "true"` (E5).
-- A network policy that lets the pod reach the cluster's DNS and public addresses on ports 80 and 443 (E3).
+- A network policy that lets in only pods of the namespace with the label `crawl-gateway/caller: "true"`.
+- A network policy that lets the pod reach the cluster's DNS and public addresses on ports 80 and 443.
 
-For a Transit key, add an egress rule for your OpenBao or Vault to the second policy: its address is a private
-one, which the policy otherwise keeps the pod from.
+The shared sockets and the two policies provide what the guarantees assume of the environment:
+[E2, E5 and E3](../reference/guarantees.md#environment-properties).
+
+For a Transit key, add an egress rule for your OpenBao or Vault to the second policy. Its address is a private one,
+which the policy otherwise keeps the pod from.
 
 ## 3. Send a request
 
@@ -66,7 +69,7 @@ kubectl -n crawl-gateway exec deployment/crawl-gateway -c crawl-signer -- \
   /crawl-signer -config /etc/crawl-signer/config.json -check-envoy /run/envoy/admin.sock
 ```
 
-It prints `Envoy's static configuration meets E1`.
+It prints `Envoy's static configuration has everything crawl-signer relies on`.
 
 ## 4. Check the network policies
 
@@ -100,17 +103,16 @@ Delete `caller`, `stranger`, `web` and the `web` Service when you're done.
 ## What differs from a host
 
 - **One pod, and a gap when it is replaced.** The Deployment has `replicas: 1` and the `Recreate` strategy: two
-  crawl-signers would each pace the same origins (E6). A rollout or a node failure refuses requests until the new
-  pod is ready, and forgets the pacing, as any [restart](../explanation/limitations.md#restarts) does. For more
-  than one pod, give each its own Deployment and Service and put
-  [a front Envoy](run-several-gateways.md) before them.
-- **A new key needs a new pod.** The image has no shell to send `SIGHUP` from, so a
-  [reload](../reference/config.md#reload) isn't in reach: change the Secret and run
+  crawl-signers would each pace the same origins. A rollout or a node failure refuses requests until the new pod is
+  ready, and forgets the pacing, as any [restart](../explanation/limitations.md#restarts) does. For more than one pod,
+  give each its own Deployment and Service and put [a front Envoy](run-several-gateways.md) before them.
+- **A new key needs a new pod.** The image has no shell to send `SIGHUP` from, so you can't
+  [reload](../reference/config.md#reload) the keys. Change the Secret, then run
   `kubectl -n crawl-gateway rollout restart deployment/crawl-gateway`.
-- **The policies filter the pod, not Envoy's user.** crawl-signer's container is under the same rules, which it
-  needs nothing beyond.
-- **Requests leave from your nodes' addresses,** shared with everything else the cluster sends. Verifiers that ask
-  for addresses only your bot uses, as Cloudflare's verified bot policy does, need an egress gateway or a node
-  pool of the gateway's own.
+- **The policies filter the pod, not Envoy's user.** The same rules apply to crawl-signer's container, which needs no
+  network access of its own unless it uses Transit.
+- **Requests leave from your nodes' addresses,** shared with everything else the cluster sends. Some verifiers ask for
+  addresses only your bot uses; Cloudflare's verified bot policy does. For those, give the gateway an egress gateway
+  or a node pool of its own.
 - **The policies don't name IPv4-mapped IPv6 addresses,** which Kubernetes doesn't accept in a policy. crawl-signer
   refuses them when written in a URL, and no network delivers them.

@@ -2,9 +2,9 @@
 
 An [Envoy](https://www.envoyproxy.io) external processor that turns Envoy into a crawl gateway. Your crawlers send
 plain HTTP requests through it. Each request that leaves has been checked against fixed rules and the origin's
-robots.txt, and carries the crawler's identity: a `User-Agent`, and a
-[Web Bot Auth](https://datatracker.ietf.org/wg/webbotauth/about/) signature
-([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) that Cloudflare and other sites verify to recognise your bot.
+robots.txt. It carries the crawler's identity: a `User-Agent`, and a [Web Bot
+Auth](https://datatracker.ietf.org/wg/webbotauth/about/) signature ([RFC
+9421](https://www.rfc-editor.org/rfc/rfc9421)) that Cloudflare and other sites verify to recognise your bot.
 
 The crawlers never hold the signing key, and they can't change what they send as. One gateway gives every
 crawler the same identity, from addresses only the gateway uses.
@@ -27,8 +27,8 @@ For every request, in this order:
 - **robots.txt.** The origin's rules for your product token, per [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309)
   and Google's parser. If robots.txt can't be fetched and no copy is cached, the request is refused.
 - **Identity.** crawl-signer sets `User-Agent`, `From`, `Signature-Agent`, `Signature-Input` and `Signature`, and
-  leaves the caller's other headers alone. Which headers stay private, such as cookies, credentials and tracing
-  headers, is your route config's to say (`request_headers_to_remove`); the example removes the common ones.
+  leaves the caller's other headers alone. Your route config decides which headers stay private, such as cookies,
+  credentials and tracing headers, with `request_headers_to_remove`. The example removes the common ones.
 
 Callers send `http://` URLs, as to any HTTP proxy, and the gateway fetches them over https; `CONNECT` tunnels and
 headless browsers aren't supported ([why](docs/explanation/limitations.md#https-urls-and-browsers)).
@@ -86,8 +86,8 @@ and the [guarantees](docs/reference/guarantees.md) before callers on other hosts
 > [restrict what Envoy can reach](docs/guides/deploy-with-envoy.md#3-restrict-what-envoy-can-reach) before the
 > gateway fetches URLs you didn't choose.
 
-crawl-signer refuses a request that comes sooner than the origin's `Crawl-delay` allows, with `429` and
-`Retry-After`, but doesn't otherwise limit request rates; that's for your crawlers' scheduler.
+crawl-signer refuses a request that comes sooner than the origin's `Crawl-delay` allows, with `429` and `Retry-After`,
+but doesn't otherwise limit request rates. Your crawlers' scheduler has to.
 [Limitations](docs/explanation/limitations.md) lists the rest.
 
 ## Documentation

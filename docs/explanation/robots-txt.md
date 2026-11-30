@@ -34,9 +34,9 @@ RFC 9309 says what an answer means:
 | 4xx other than 429 | There are no rules: everything is allowed |
 | 429, 5xx, timeout, no connection | The origin is unreachable: everything is disallowed |
 
-The second row follows the RFC and Google, and has a cost: a site whose firewall answers your bot's robots.txt
-fetch with `403` is read as a site without rules, for 24 hours. crawl-signer can't tell the two apart; your crawlers
-see the same `403` on the pages and can stop there.
+The second row follows the RFC and Google, and has a cost. A site whose firewall answers your bot's robots.txt fetch
+with `403` is read as a site without rules, for 24 hours. crawl-signer can't tell the two apart; your crawlers see the
+same `403` on the pages and can stop there.
 
 The last row would make a short outage of an origin's robots.txt stop all crawling of it. So the last good copy
 keeps applying while fetches fail, for up to 30 days. A failed fetch is retried after 5 minutes, then 10, 20, 40, and
@@ -51,17 +51,17 @@ would let a site send your bot, signed, to a page of its choosing. Such a redire
 A copy is used for its `Cache-Control: max-age`, held between 1 and 24 hours, or for 24 hours without one. RFC 9309
 asks crawlers not to use a copy for longer than 24 hours.
 
-When a copy expires, the next request starts a fetch and is still decided by that copy, if it came from a 2xx answer at
-most 30 days ago; the fetched copy applies from the request after. Only a request whose origin has no such copy waits
-for the fetch, at most 10 seconds, then is refused with `503` while the fetch carries on, for up to 30 seconds, and
+When a copy expires, the next request starts a fetch and is still decided by that copy, if it came from a 2xx answer
+at most 30 days ago; the fetched copy applies from the request after. Only a request whose origin has no such copy
+waits for the fetch, at most 10 seconds. Then it is refused with `503`. The fetch carries on for up to 30 seconds and
 fills the cache for the next request. Concurrent requests for the same origin share one fetch, and at most 256 fetches
 run at once; a fetch that waits for one is crawl-signer's congestion, not the origin's failure, so it doesn't count as
 one. `crawl_signer_robots_fetches_in_flight` shows how many run.
 
 ## Crawl-delay
 
-`Crawl-delay` isn't in RFC 9309, but sites use it to ask for fewer requests. crawl-signer reads it from the same
-group as the rules, as seconds between requests, the way Bing and Yandex do, and caps it at
+`Crawl-delay` isn't in RFC 9309, but sites use it to ask for fewer requests. crawl-signer reads it from the same group
+as the rules, as seconds between requests, the way Bing and Yandex do. It caps the value at
 [`max_crawl_delay_seconds`](../reference/config.md#max_crawl_delay_seconds).
 
 crawl-signer keeps, per origin, the time the next request may go. A request that comes earlier is refused with
@@ -77,8 +77,8 @@ longer than the cap are forgotten. The time is in memory, and each instance keep
 
 A site can also ask for a pause in the moment: a `429` or `503` with `Retry-After`. crawl-signer holds the origin for
 that long, at most [`max_retry_after_seconds`](../reference/config.md#max_retry_after_seconds), and refuses requests
-to it the same way, as `429 retry-after`, before it looks at robots.txt: a paused origin isn't asked for its
-robots.txt either. One caller's `429` pauses every caller, since the site sees one bot.
+to it the same way, as `429 retry-after`. It does so before it looks at robots.txt, so a paused origin isn't asked for
+its robots.txt either. One caller's `429` pauses every caller, since the site sees one bot.
 
 ## How the fetch leaves
 

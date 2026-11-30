@@ -6,7 +6,7 @@ What crawl-signer doesn't do, and what to do about it.
 
 crawl-signer paces requests to an origin only by its `Crawl-delay`, capped at
 [`max_crawl_delay_seconds`](../reference/config.md#max_crawl_delay_seconds), and by the `Retry-After` of a `429` or
-`503`: a request that comes too soon is refused with `429` and a `Retry-After`, not held back. Your crawlers'
+`503`. A request that comes too soon is refused with `429` and a `Retry-After`, not held back. Your crawlers'
 scheduler retries it. An origin without either gets no limit, and neither does the gateway overall.
 
 The pacing is per crawl-signer instance and in memory, and a restart forgets it. Two instances in front of the same

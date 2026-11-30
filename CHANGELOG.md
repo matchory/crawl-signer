@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `-check-envoy` prints `Envoy's static configuration has everything
+  crawl-signer relies on` when it finds no difference, in place of a message
+  that named the guarantees' internal code E1.
 - `examples/envoy.yaml` removes the header `x-crawl-shard`, the hash key of
   `examples/front-envoy.yaml`, before a request leaves. Add it to your
   routes' `request_headers_to_remove` before you put a front Envoy before a

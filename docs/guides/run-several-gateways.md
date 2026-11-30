@@ -2,7 +2,7 @@
 
 At the end, two or more gateways share the crawl behind one address, and one of them can stop without stopping the
 crawl. An Envoy in front sends every request for an origin to the same gateway, so each origin still has one
-crawl-signer answering for it and its `Crawl-delay` holds (E6).
+crawl-signer answering for it and its `Crawl-delay` holds.
 
 You need each gateway deployed as [Deploy with Envoy](deploy-with-envoy.md) describes, and a host for the front
 Envoy: the callers' own host, or one beside the gateways.
@@ -10,10 +10,10 @@ Envoy: the callers' own host, or one beside the gateways.
 ## 1. Open each gateway to the front Envoy only
 
 A gateway from `examples/envoy.yaml` listens on `127.0.0.1:3128`. On each gateway, change the `callers` listener's
-address to the one the front Envoy reaches, and let only the front Envoy connect, with the network RBAC filter of
-[Let callers on other hosts in](deploy-with-envoy.md#4-let-callers-on-other-hosts-in) and its address as the only
-principal. Whoever else can connect to a gateway directly gets past the choice the front Envoy makes, and so past
-E6.
+address to the one the front Envoy reaches. Then let only the front Envoy connect: add the network RBAC filter of [Let
+callers on other hosts in](deploy-with-envoy.md#4-let-callers-on-other-hosts-in), with the front Envoy's address as
+the only principal. Anyone else who can connect to a gateway directly bypasses the front Envoy's choice, and two
+gateways could then answer for one origin.
 
 Give every gateway the same [`signing_key`](../reference/config.md#signing_key), so your key directory lists one key
 whichever gateway a request leaves from. Set [`directory_listen`](../reference/config.md#directory_listen) on one of
@@ -41,8 +41,8 @@ The gateways' routes remove `x-crawl-shard`, as `examples/envoy.yaml` does. The 
 route's headers before it computes the hash.
 
 The front Envoy checks and signs nothing, so it needs no crawl-signer. It is the address your callers use now, so
-what [E5](../reference/guarantees.md#environment-properties) asks applies to its listener: it listens on
-`127.0.0.1:3128` until you restrict who can connect.
+restrict who can reach its listener as you would a gateway's (environment property
+[E5](../reference/guarantees.md#environment-properties)). It listens on `127.0.0.1:3128` until you do.
 
 ## 3. Check it works
 
@@ -62,14 +62,14 @@ the same one. Over many hosts, every gateway appears.
 
 - **Who sent what is in the front Envoy's access log.** A gateway's own log records the front Envoy as its caller.
   Keep both: the front Envoy's has the caller and the gateway, the gateway's has the verdict.
-- **An origin's pacing moves with it, and starts empty.** When a gateway stops, the others take its origins without
-  knowing when each was last fetched or which pause it asked for, as after a
-  [restart](../explanation/limitations.md#restarts): the first request to each goes through. The same happens to
-  about one origin in n when you add an nth gateway, and when a stopped gateway comes back.
-- **Each gateway has its own robots.txt cache.** An origin's robots.txt is fetched by the gateway that answers for
-  it, and again by another after a move.
-- **Several front Envoys agree** while they have the same list of gateways and see the same ones as healthy: the
-  hash depends on nothing else. You can run one beside each caller. While they disagree, for the seconds one of
-  them takes to notice a stopped gateway, an origin can be fetched through two gateways.
-- **A request isn't retried through another gateway.** If its gateway stops before answering, the caller gets a
-  `503` from the front Envoy and sends it again.
+- **An origin's pacing moves with it, and starts empty.** When a gateway stops, the others take its origins. They
+  don't know when each was last fetched or which pause it asked for, so the first request to each goes through, as
+  after a [restart](../explanation/limitations.md#restarts). The same happens to about one origin in n when you add an
+  nth gateway, and when a stopped gateway comes back.
+- **Each gateway has its own robots.txt cache.** An origin's robots.txt is fetched by the gateway that answers for it,
+  and again by another after a move.
+- **Several front Envoys agree** while they have the same list of gateways and see the same ones as healthy. The hash
+  depends on nothing else, so you can run one beside each caller. One of them can take a few seconds longer than
+  another to notice a stopped gateway. During that time an origin can be fetched through two gateways.
+- **A request isn't retried through another gateway.** If its gateway stops before answering, the caller gets a `503`
+  from the front Envoy and sends it again.

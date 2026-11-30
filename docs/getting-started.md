@@ -1,5 +1,8 @@
 # Getting started
 
+New to Web Bot Auth, or not sure this is the right tool? Read
+[What crawl-signer is for](explanation/what-crawl-signer-is-for.md) first.
+
 By the end of this page, a request you send through Envoy reaches a site with your bot's `User-Agent` and a
 Web Bot Auth signature, and a request robots.txt disallows is refused.
 
@@ -13,7 +16,7 @@ and check them:
 
 ```bash
 version=1.1.0
-arch=$(dpkg --print-architecture 2>/dev/null || echo amd64)
+case $(uname -m) in aarch64 | arm64) arch=arm64 ;; *) arch=amd64 ;; esac
 curl -sSLO "https://github.com/matchory/crawl-signer/releases/download/v${version}/crawl-signer_${version}_linux_${arch}"
 curl -sSLO "https://github.com/matchory/crawl-signer/releases/download/v${version}/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS
@@ -104,6 +107,9 @@ The request went out over https, although you sent `http://`. Your `User-Agent` 
 config removed the cookie, and `Accept` stayed. The gateway's `User-Agent` and a signature for `httpbin.org` are
 there. Headers that httpbin's own load balancer adds, such as `X-Amzn-Trace-Id`, appear too.
 
+httpbin.org is someone else's free service and is sometimes slow or down. If it doesn't answer, use `httpbingo.org`
+in this step and the next: it answers the same way, with each header's value as a list.
+
 ## 6. Send a request robots.txt disallows
 
 httpbin.org's robots.txt disallows `/deny` for every bot:
@@ -122,6 +128,15 @@ The request never reached httpbin.org. Envoy's log shows both requests and their
 ```bash
 docker logs crawl-envoy 2>&1 | grep verdict | jq -c '{path, verdict, robots, response_code}'
 ```
+
+```json
+{"path":"/robots.txt","verdict":"ok","robots":"skipped","response_code":200}
+{"path":"/headers","verdict":"ok","robots":"allowed","response_code":200}
+{"path":"/deny","verdict":"robots","robots":"disallowed","response_code":403}
+```
+
+The first line is crawl-signer's own fetch of httpbin.org's robots.txt, which it made before it answered for
+`/headers`. Envoy writes its log every 10 seconds, so the last line can take a moment to appear.
 
 ## Or: both in containers
 

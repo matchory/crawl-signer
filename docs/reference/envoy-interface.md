@@ -80,26 +80,12 @@ itself, and the caller's private headers, such as `Cookie`, `Authorization`, for
 
 ### A request it refuses
 
-An immediate response with an empty body, the status below, the header [`refusal_header`](config.md#refusal_header)
-(`X-Crawl-Gateway-Refusal` by default) set to the reason, and the response code details `crawl_gateway_<reason>`.
-A `crawl-delay` or `retry-after` refusal also has `Retry-After`.
+An immediate response with an empty body, the reason's status, the header
+[`refusal_header`](config.md#refusal_header) set to the reason, and the response code details
+`crawl_gateway_<reason>`. A `crawl-delay` or `retry-after` refusal also has `Retry-After`.
 
-| Reason | Status | When |
-| --- | --- | --- |
-| `method` | 405 | The method isn't `GET` or `HEAD` |
-| `body` | 413 | The request has `Transfer-Encoding`, `Content-Length` other than `0`, or a body after its headers |
-| `scheme` | 403 | The scheme header isn't exactly one `http` or `https` |
-| `port` | 403 | The port isn't the scheme's default: 443 for https, 80 for http |
-| `target` | 403 | The authority is malformed, has user information or an IPv6 zone, or names `localhost` or an internal address |
-| `robots` | 403 | robots.txt disallows the path |
-| `robots-unavailable` | 503 | robots.txt can't be fetched, or wasn't within 10 seconds, and no usable copy is cached. A later request can go through |
-| `crawl-delay` | 429 | The last request let through to the origin was less than its `Crawl-delay` ago. `Retry-After` gives the seconds left |
-| `retry-after` | 429 | The origin answered `429` or `503` with a `Retry-After` that hasn't passed. Checked before robots.txt, so it wins over `robots` and `robots-unavailable`. `Retry-After` gives the seconds left |
-| `signing` | 503 | The signing key gave no signature and none is cached |
-
-[C3](guarantees.md#c3-only-a-fetch-leaves-get-or-head-without-a-body-to-a-public-host-on-the-schemes-default-port)
-lists exactly which addresses count as internal. When crawl-signer itself doesn't answer, Envoy answers `500`
-without the refusal header.
+[Refusals](refusals.md) lists every reason, its status and when it applies. When crawl-signer itself doesn't answer,
+Envoy answers `500` without the refusal header.
 
 ### A response
 

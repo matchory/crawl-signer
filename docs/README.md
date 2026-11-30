@@ -2,6 +2,7 @@
 
 | If you want to | Read |
 | --- | --- |
+| Know what this is and whether you need it | [What crawl-signer is for](explanation/what-crawl-signer-is-for.md) |
 | Get a first signed request through Envoy | [Getting started](getting-started.md) |
 | Run the gateway as services, safely | [Deploy with Envoy](guides/deploy-with-envoy.md) |
 | Run the gateway on Kubernetes | [Deploy on Kubernetes](guides/deploy-on-kubernetes.md) |
@@ -12,6 +13,7 @@
 | Check a downloaded binary | [Verify a release](guides/verify-a-release.md) |
 | Find out why a request was refused | [Troubleshoot](guides/troubleshoot.md) |
 | Look up a setting | [Configuration](reference/config.md) |
+| Handle a refusal in your crawler | [Refusals](reference/refusals.md) |
 | Configure Envoy, or read its access log | [Envoy interface](reference/envoy-interface.md) |
 | Monitor the gateway | [Metrics](reference/metrics.md) |
 | Know what an upgrade can change, and which versions work | [Compatibility](reference/compatibility.md) |

@@ -178,5 +178,7 @@ prints a refused connection and a non-zero exit status.
 
 ## Next
 
+- [Run several gateways](run-several-gateways.md) so that one can stop without stopping the crawl.
+- [Deploy on Kubernetes](deploy-on-kubernetes.md) for the same gateway as a pod.
 - [Become a verified bot](become-a-verified-bot.md) to publish your key and register it.
 - [Metrics](../reference/metrics.md) to monitor verdicts, robots.txt fetches and the signing key.

@@ -1,0 +1,205 @@
+# The gateway on Kubernetes: Envoy and crawl-signer as two containers of one
+# pod, sharing their sockets. docs/guides/deploy-on-kubernetes.md walks
+# through it, and creates what this file expects in the namespace
+# crawl-gateway:
+#
+#   ConfigMap envoy            envoy.yaml, listening on every address
+#   Secret crawl-signer-key    key.pem
+#
+# Your cluster's network plugin must enforce NetworkPolicy: the two at the
+# end are what keeps Envoy from internal addresses (E3) and strangers from
+# the gateway (E5). Without enforcement they do nothing, silently.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: crawl-signer
+  namespace: crawl-gateway
+data:
+  config.json: |
+    {
+      "listen": "/run/crawl-signer/grpc.sock",
+      "envoy_socket": "/run/envoy/internal.sock",
+      "user_agent": "Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)",
+      "signature_agent": "https://bot.example.com",
+      "robots_agent": "ExampleBot",
+      "robots_cache_bytes": 67108864,
+      "signing_key": { "private_key": { "filename": "/etc/crawl-signer/key/key.pem" } }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crawl-gateway
+  namespace: crawl-gateway
+spec:
+  # One pod, replaced and never doubled: each crawl-signer paces the origins
+  # on its own, so two of them let two requests through per Crawl-delay (E6).
+  # docs/guides/run-several-gateways.md shows how to run more than one.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: crawl-gateway
+  template:
+    metadata:
+      labels:
+        app: crawl-gateway
+    spec:
+      automountServiceAccountToken: false
+      # One user and group for both containers, so each can open the other's
+      # socket, and nothing else is in the pod to open them.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: crawl-signer
+          image: ghcr.io/matchory/crawl-signer:1.1.0
+          args: ["-config", "/etc/crawl-signer/config.json"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # The image has no shell; the binary asks itself over its socket.
+          readinessProbe:
+            exec:
+              command: ["/crawl-signer", "-config", "/etc/crawl-signer/config.json", "-healthcheck"]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/crawl-signer", "-config", "/etc/crawl-signer/config.json", "-healthcheck"]
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: signer-config, mountPath: /etc/crawl-signer, readOnly: true }
+            - { name: signing-key, mountPath: /etc/crawl-signer/key, readOnly: true }
+            - { name: envoy-run, mountPath: /run/envoy }
+            - { name: signer-run, mountPath: /run/crawl-signer }
+        - name: envoy
+          image: envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+          args: ["-c", "/etc/envoy/envoy.yaml"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - { name: proxy, containerPort: 3128 }
+          readinessProbe:
+            tcpSocket: { port: proxy }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: envoy-config, mountPath: /etc/envoy, readOnly: true }
+            - { name: envoy-run, mountPath: /run/envoy }
+            - { name: signer-run, mountPath: /run/crawl-signer }
+      volumes:
+        - name: signer-config
+          configMap: { name: crawl-signer }
+        - name: signing-key
+          secret: { secretName: crawl-signer-key, defaultMode: 0440 }
+        - name: envoy-config
+          configMap: { name: envoy }
+        # The sockets, in memory and gone with the pod.
+        - name: envoy-run
+          emptyDir: { medium: Memory }
+        - name: signer-run
+          emptyDir: { medium: Memory }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: crawl-gateway
+  namespace: crawl-gateway
+spec:
+  selector:
+    app: crawl-gateway
+  ports:
+    - { name: proxy, port: 3128, targetPort: proxy }
+---
+# E5: only pods in this namespace with the label crawl-gateway/caller: "true"
+# reach the gateway. Anyone who does can send requests under your bot's name.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: crawl-gateway-callers
+  namespace: crawl-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app: crawl-gateway
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              crawl-gateway/caller: "true"
+      ports:
+        - { protocol: TCP, port: 3128 }
+---
+# E3: the pod reaches the cluster's DNS, and public addresses on ports 80 and
+# 443. The exceptions are the ranges of examples/firewall.nft, but for
+# IPv4-mapped IPv6, which Kubernetes doesn't accept in a policy. A cluster's
+# pod and service ranges are private addresses, so they are among them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: crawl-gateway-egress
+  namespace: crawl-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app: crawl-gateway
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - ::/96
+              - 64:ff9b::/96
+              - 64:ff9b:1::/48
+              - 100::/64
+              - 2001::/32
+              - 2002::/16
+              - fc00::/7
+              - fe80::/10
+              - fec0::/10
+              - ff00::/8
+      ports:
+        - { protocol: TCP, port: 80 }
+        - { protocol: TCP, port: 443 }

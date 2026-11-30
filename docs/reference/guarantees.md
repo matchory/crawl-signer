@@ -169,7 +169,7 @@ Envoy's to record, from the connection (E1).
 | E3 | The host's firewall stops Envoy from connecting to internal addresses, and stops everything but Envoy from sending from the gateway's published addresses | operator; `examples/firewall.nft` has the first part |
 | E4 | Only crawl-signer can read the private key, or use the Transit key, and only to sign and to read its public part | operator, OpenBao or Vault policy |
 | E5 | Only intended callers can reach the callers' listener | operator |
-| E6 | One crawl-signer instance answers for the requests to an origin; each instance paces only what it lets through | operator |
+| E6 | One crawl-signer instance answers for the requests to an origin; each instance paces only what it lets through | operator; with several gateways, `examples/front-envoy.yaml` |
 
 E5 is about cost and about who may speak under your bot's name: any caller gets only what the guarantees allow.
 

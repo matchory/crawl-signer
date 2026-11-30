@@ -80,7 +80,7 @@ check() {
 # Sets status, refusal (the x-crawl-gateway-refusal header) and body.
 fetch() {
   local out
-  out=$(compose exec -T client curl -sS --max-time 20 --proxy http://127.0.0.1:3128 \
+  out=$(compose exec -T "${client:-client}" curl -sS --max-time 20 --proxy http://127.0.0.1:3128 \
     -w '\n%{http_code}|%header{x-crawl-gateway-refusal}|%header{retry-after}' "$@" || true)
   body=$(sed '$d' <<<"${out}")
   IFS='|' read -r status refusal retry_after <<<"$(tail -n 1 <<<"${out}")"
@@ -111,7 +111,7 @@ refused() { is "${status}" "$1" && is "${refusal}" "$2"; }
 # the log every 10 seconds, so this waits up to 15.
 logged() {
   for _ in $(seq 30); do
-    compose logs --no-color --no-log-prefix envoy | grep '^{' | jq -e "$1" 2>/dev/null | grep -q . && return
+    compose logs --no-color --no-log-prefix "${logs_of:-envoy}" | grep '^{' | jq -e "$1" 2>/dev/null | grep -q . && return
     sleep 0.5
   done
   return 1
@@ -394,6 +394,76 @@ for key in file transit vault; do
   run_checks
   compose down --volumes --timeout 1 >/dev/null 2>&1
 done
+
+# gateways_used: how many gateways the front Envoy's access log names.
+gateways_used() {
+  compose logs --no-color --no-log-prefix front | grep '^{' | jq -r '.gateway' | sort -u | grep -c .
+}
+
+# all_refused_as_method: every one of 20 hosts gets an answer from a gateway.
+# POST is refused at once, without a robots.txt fetch.
+all_refused_as_method() {
+  local i
+  for i in $(seq 20); do
+    fetch "http://host-${i}.test/" -X POST
+    refused 405 method || return 1
+  done
+}
+
+# run_front_checks: two gateways behind examples/front-envoy.yaml. The
+# gateways run examples/envoy.yaml with their callers' listener on every
+# address, since the front Envoy is another container.
+run_front_checks() {
+  client=front-client logs_of=front
+
+  fetch http://origin.test/page
+  check "a request through the front Envoy reaches the origin" is "${status}" 200
+  check "it is signed" body_is '.signature == "valid"'
+  check "the front Envoy's hash key doesn't reach the origin" body_is '.headers | has("X-Crawl-Shard") | not'
+
+  # Guards: C2
+  # Two gateways pace on their own: only if every spelling of an origin
+  # reaches the same one does its Crawl-delay hold.
+  fetch http://slow.test/page
+  check "the first request under a Crawl-delay goes through" is "${status}" 200
+  local url held=0
+  for url in http://slow.test/page http://slow.test/other http://SLOW.test/page \
+    http://slow.test:443/page http://slow.test./page http://slow.test/page; do
+    fetch "${url}"
+    refused 429 crawl-delay || held=1
+  done
+  check "every later one is refused, however the origin is written" is "${held}" 0
+
+  check "20 hosts are each answered by a gateway" all_refused_as_method
+  sleep 11 # Envoy writes its access log every 10 seconds.
+  check "both gateways answer for some of them" is "$(gateways_used)" 2
+
+  compose stop envoy2 signer2 >/dev/null
+  sleep 8 # Two failed health checks, 2 seconds apart, each after a 1-second timeout.
+  check "with one gateway gone, the other answers for all 20" all_refused_as_method
+
+  unset client logs_of
+}
+
+echo "Envoy ${ENVOY_VERSION}, several gateways"
+setup_file
+sed 's/socket_address: { address: 127.0.0.1, port_value: 3128 }/socket_address: { address: 0.0.0.0, port_value: 3128 }/' \
+  "${root}/examples/envoy.yaml" >"${WORK}/gateway.yaml"
+export ENVOY_CONFIG="${WORK}/gateway.yaml"
+compose up --detach origin signer envoy signer2 envoy2 front front-client >/dev/null
+# Both gateways must answer, and the front Envoy's health checks must have
+# seen them: an origin whose gateway joins late moves to it, unpaced.
+for gateway in gateway-1 gateway-2; do
+  for _ in $(seq 100); do
+    compose exec -T front-client curl -sS -o /dev/null --max-time 5 \
+      --proxy "http://${gateway}.example.internal:3128" http://origin.test/ 2>/dev/null && break
+    sleep 0.2
+  done
+done
+sleep 5
+run_front_checks
+compose down --volumes --timeout 1 >/dev/null 2>&1
+unset ENVOY_CONFIG
 
 echo "Envoy ${ENVOY_VERSION}, firewall"
 setup_file

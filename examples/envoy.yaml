@@ -116,8 +116,10 @@ static_resources:
                 - x-datadog-tags
                 - x-client-trace-id
                 - grpc-trace-bin
-                # The scheme header, and what Envoy adds itself.
+                # The scheme header, the key front-envoy.yaml hashes by, and
+                # what Envoy adds itself.
                 - x-crawl-scheme
+                - x-crawl-shard
                 - x-envoy-external-address
                 - x-envoy-internal
                 - x-envoy-expected-rq-timeout-ms

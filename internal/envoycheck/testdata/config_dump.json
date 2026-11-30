@@ -45,7 +45,7 @@
 							}
 						}
 					},
-					"last_updated": "2026-11-30T07:57:44.790Z"
+					"last_updated": "2026-11-30T12:38:34.861Z"
 				},
 				{
 					"cluster": {
@@ -89,7 +89,7 @@
 							}
 						}
 					},
-					"last_updated": "2026-11-30T07:57:44.794Z"
+					"last_updated": "2026-11-30T12:38:34.865Z"
 				},
 				{
 					"cluster": {
@@ -146,7 +146,7 @@
 							}
 						}
 					},
-					"last_updated": "2026-11-30T07:57:44.794Z"
+					"last_updated": "2026-11-30T12:38:34.864Z"
 				}
 			]
 		},
@@ -230,6 +230,7 @@
 																	"x-client-trace-id",
 																	"grpc-trace-bin",
 																	"x-crawl-scheme",
+																	"x-crawl-shard",
 																	"x-envoy-external-address",
 																	"x-envoy-internal",
 																	"x-envoy-expected-rq-timeout-ms",
@@ -282,6 +283,7 @@
 																	"x-client-trace-id",
 																	"grpc-trace-bin",
 																	"x-crawl-scheme",
+																	"x-crawl-shard",
 																	"x-envoy-external-address",
 																	"x-envoy-internal",
 																	"x-envoy-expected-rq-timeout-ms",
@@ -358,18 +360,18 @@
 														"@type": "type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog",
 														"log_format": {
 															"json_format": {
-																"path": "%REQ(:PATH)%",
-																"authority": "%REQ(:AUTHORITY)%",
-																"response_code": "%RESPONSE_CODE%",
-																"caller_address": "%DOWNSTREAM_REMOTE_ADDRESS%",
 																"method": "%REQ(:METHOD)%",
-																"time": "%START_TIME%",
-																"response_flags": "%RESPONSE_FLAGS%",
-																"verdict": "%DYNAMIC_METADATA(crawl:verdict)%",
-																"keyid": "%DYNAMIC_METADATA(crawl:keyid)%",
+																"authority": "%REQ(:AUTHORITY)%",
+																"caller_address": "%DOWNSTREAM_REMOTE_ADDRESS%",
 																"upstream_host": "%UPSTREAM_HOST%",
+																"keyid": "%DYNAMIC_METADATA(crawl:keyid)%",
+																"response_code": "%RESPONSE_CODE%",
+																"verdict": "%DYNAMIC_METADATA(crawl:verdict)%",
+																"time": "%START_TIME%",
+																"robots": "%DYNAMIC_METADATA(crawl:robots)%",
 																"robots_rule": "%DYNAMIC_METADATA(crawl:robots_rule)%",
-																"robots": "%DYNAMIC_METADATA(crawl:robots)%"
+																"path": "%REQ(:PATH)%",
+																"response_flags": "%RESPONSE_FLAGS%"
 															}
 														}
 													}
@@ -385,7 +387,7 @@
 							}
 						]
 					},
-					"last_updated": "2026-11-30T07:57:44.795Z"
+					"last_updated": "2026-11-30T12:38:34.867Z"
 				},
 				{
 					"listener": {
@@ -464,6 +466,7 @@
 																	"x-client-trace-id",
 																	"grpc-trace-bin",
 																	"x-crawl-scheme",
+																	"x-crawl-shard",
 																	"x-envoy-external-address",
 																	"x-envoy-internal",
 																	"x-envoy-expected-rq-timeout-ms",
@@ -516,6 +519,7 @@
 																	"x-client-trace-id",
 																	"grpc-trace-bin",
 																	"x-crawl-scheme",
+																	"x-crawl-shard",
 																	"x-envoy-external-address",
 																	"x-envoy-internal",
 																	"x-envoy-expected-rq-timeout-ms",
@@ -592,18 +596,18 @@
 														"@type": "type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog",
 														"log_format": {
 															"json_format": {
-																"authority": "%REQ(:AUTHORITY)%",
-																"method": "%REQ(:METHOD)%",
-																"verdict": "%DYNAMIC_METADATA(crawl:verdict)%",
-																"caller_address": "%DOWNSTREAM_REMOTE_ADDRESS%",
-																"upstream_host": "%UPSTREAM_HOST%",
 																"robots": "%DYNAMIC_METADATA(crawl:robots)%",
-																"time": "%START_TIME%",
-																"robots_rule": "%DYNAMIC_METADATA(crawl:robots_rule)%",
-																"path": "%REQ(:PATH)%",
+																"caller_address": "%DOWNSTREAM_REMOTE_ADDRESS%",
+																"authority": "%REQ(:AUTHORITY)%",
+																"response_flags": "%RESPONSE_FLAGS%",
 																"keyid": "%DYNAMIC_METADATA(crawl:keyid)%",
+																"verdict": "%DYNAMIC_METADATA(crawl:verdict)%",
 																"response_code": "%RESPONSE_CODE%",
-																"response_flags": "%RESPONSE_FLAGS%"
+																"method": "%REQ(:METHOD)%",
+																"upstream_host": "%UPSTREAM_HOST%",
+																"robots_rule": "%DYNAMIC_METADATA(crawl:robots_rule)%",
+																"time": "%START_TIME%",
+																"path": "%REQ(:PATH)%"
 															}
 														}
 													}
@@ -625,7 +629,7 @@
 							}
 						}
 					},
-					"last_updated": "2026-11-30T07:57:44.796Z"
+					"last_updated": "2026-11-30T12:38:34.867Z"
 				}
 			]
 		},
@@ -695,6 +699,7 @@
 											"x-client-trace-id",
 											"grpc-trace-bin",
 											"x-crawl-scheme",
+											"x-crawl-shard",
 											"x-envoy-external-address",
 											"x-envoy-internal",
 											"x-envoy-expected-rq-timeout-ms",
@@ -747,6 +752,7 @@
 											"x-client-trace-id",
 											"grpc-trace-bin",
 											"x-crawl-scheme",
+											"x-crawl-shard",
 											"x-envoy-external-address",
 											"x-envoy-internal",
 											"x-envoy-expected-rq-timeout-ms",
@@ -760,7 +766,7 @@
 							}
 						]
 					},
-					"last_updated": "2026-11-30T07:57:44.795Z"
+					"last_updated": "2026-11-30T12:38:34.867Z"
 				},
 				{
 					"route_config": {
@@ -822,6 +828,7 @@
 											"x-client-trace-id",
 											"grpc-trace-bin",
 											"x-crawl-scheme",
+											"x-crawl-shard",
 											"x-envoy-external-address",
 											"x-envoy-internal",
 											"x-envoy-expected-rq-timeout-ms",
@@ -874,6 +881,7 @@
 											"x-client-trace-id",
 											"grpc-trace-bin",
 											"x-crawl-scheme",
+											"x-crawl-shard",
 											"x-envoy-external-address",
 											"x-envoy-internal",
 											"x-envoy-expected-rq-timeout-ms",
@@ -887,7 +895,7 @@
 							}
 						]
 					},
-					"last_updated": "2026-11-30T07:57:44.794Z"
+					"last_updated": "2026-11-30T12:38:34.866Z"
 				}
 			]
 		},

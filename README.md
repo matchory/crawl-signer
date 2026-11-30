@@ -94,6 +94,8 @@ crawl-signer refuses a request that comes sooner than the origin's `Crawl-delay`
 
 - [Getting started](docs/getting-started.md)
 - Guides: [deploy with Envoy](docs/guides/deploy-with-envoy.md),
+  [deploy on Kubernetes](docs/guides/deploy-on-kubernetes.md),
+  [run several gateways](docs/guides/run-several-gateways.md),
   [choose a signing key](docs/guides/choose-a-signing-key.md),
   [become a verified bot](docs/guides/become-a-verified-bot.md),
   [verify a release](docs/guides/verify-a-release.md), [troubleshoot](docs/guides/troubleshoot.md)

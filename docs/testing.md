@@ -80,6 +80,7 @@ origin for Docker's architecture, then starts, from `test/e2e/compose.yaml`:
 | `openbao`, `vault` | OpenBao and Vault in dev mode, for the Transit key |
 | `cloudflare` | Cloudflare's verifiers, built from crates.io in `test/e2e/cloudflare`: `wba-verify` checks a request's signature with the `web-bot-auth` crate, and `http-signature-directory` checks the key directory |
 | `client` | `curl`, in Envoy's network namespace, as a caller on the gateway host |
+| `signer2`, `envoy2`, `front`, `front-client` | A second gateway, Envoy with `examples/front-envoy.yaml` in front of both, and a caller of it |
 | `firewall` | `nft`, in Envoy's network namespace, to load `examples/firewall.nft` there and nowhere else |
 
 It runs three times: with a private key file, with a Transit key in OpenBao and a token from the environment, and
@@ -91,7 +92,11 @@ robots.txt is applied through a 404, a 503 and a redirect, and `Crawl-delay` wit
 a body, another port and internal addresses; that Envoy's access log and the metrics record the verdicts; and that
 nothing is sent once crawl-signer stops; and that `-check-envoy` finds no difference between the running Envoy and E1.
 
-A fourth run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
+A fourth run puts `examples/front-envoy.yaml`, unchanged, in front of two gateways, whose `callers` listener is
+opened to it. It checks that every spelling of a host with a `Crawl-delay` reaches the gateway that paces it, that
+both gateways answer for some of 20 hosts, and that one answers for all of them once the other has stopped.
+
+A fifth run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
 private address, as a public name that resolves to an internal address has, so a request that went through before
 must now end at the firewall: the robots.txt fetch for a name not asked for before fails to connect, the request is
 refused as `robots-unavailable`, and the table's reject counter has counted the connection. The rules reach Envoy's
@@ -115,5 +120,7 @@ Envoy's two latest minors.
   go test -run='^$' -bench=BenchmarkDecide ./internal/extproc/
   ```
 
+- `examples/kubernetes.yaml`. It was applied by hand to a cluster that enforces `NetworkPolicy`, with the checks of
+  [Deploy on Kubernetes](guides/deploy-on-kubernetes.md); CI checks only that it is valid YAML.
 - The systemd units in [Deploy with Envoy](guides/deploy-with-envoy.md), and the firewall table on a host: the test
   loads it in a container, where Envoy runs as root and `envoy` names that user.

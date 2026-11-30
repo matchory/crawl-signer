@@ -63,12 +63,60 @@ services:
       # The sockets are shared with crawl-signer, which runs as root here.
       ENVOY_UID: "0"
     volumes:
-      - ../../examples/envoy.yaml:/etc/envoy/envoy.yaml:ro
+      # ENVOY_CONFIG replaces the example for the run with several gateways,
+      # whose callers' listener another container must reach.
+      - ${ENVOY_CONFIG:-../../examples/envoy.yaml}:/etc/envoy/envoy.yaml:ro
       # The test CA, which signed the origin's certificate, in place of the
       # system's.
       - ${WORK}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro
       - envoy-run:/run/envoy
       - signer-run:/run/crawl-signer
+    networks:
+      default:
+        aliases:
+          - gateway-1.example.internal
+
+  # A second gateway, for the run with examples/front-envoy.yaml.
+  signer2:
+    build:
+      context: ../..
+    user: "0:0"
+    command: ["-config", "${SIGNER_CONFIG}"]
+    volumes:
+      - ${WORK}:/e2e:ro
+      - envoy2-run:/run/envoy
+      - signer2-run:/run/crawl-signer
+
+  envoy2:
+    image: ${ENVOY_IMAGE}
+    command: -c /etc/envoy/envoy.yaml --log-level warn
+    environment:
+      ENVOY_UID: "0"
+    volumes:
+      - ${ENVOY_CONFIG:-../../examples/envoy.yaml}:/etc/envoy/envoy.yaml:ro
+      - ${WORK}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro
+      - envoy2-run:/run/envoy
+      - signer2-run:/run/crawl-signer
+    networks:
+      default:
+        aliases:
+          - gateway-2.example.internal
+
+  # Envoy with examples/front-envoy.yaml, unchanged, in front of both.
+  front:
+    image: ${ENVOY_IMAGE}
+    command: -c /etc/envoy/envoy.yaml --log-level warn
+    environment:
+      ENVOY_UID: "0"
+    volumes:
+      - ../../examples/front-envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - front-run:/run/envoy
+
+  # A caller of the front Envoy, on its loopback listener.
+  front-client:
+    image: ${CURL_IMAGE}
+    entrypoint: ["sleep", "infinity"]
+    network_mode: service:front
 
   # Shares Envoy's network namespace, so it reaches the loopback listener
   # the example config binds, as a caller on the gateway host would.
@@ -103,3 +151,6 @@ services:
 volumes:
   envoy-run:
   signer-run:
+  envoy2-run:
+  signer2-run:
+  front-run:

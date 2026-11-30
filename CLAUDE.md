@@ -17,6 +17,7 @@ make lint    # golangci-lint, the version ci.yml pins
 make vuln    # govulncheck
 make build   # release-flag build into bin/crawl-signer_linux_<arch>
 make e2e     # Envoy + crawl-signer + OpenBao + verifying origin in Docker; Linux or macOS
+make e2e-kubernetes  # examples/kubernetes.yaml on a kind cluster (or KUBE_CONTEXT=<existing one>)
 ```
 
 ```bash

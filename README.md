@@ -100,9 +100,11 @@ but doesn't otherwise limit request rates. Your crawlers' scheduler has to.
   [choose a signing key](docs/guides/choose-a-signing-key.md),
   [become a verified bot](docs/guides/become-a-verified-bot.md),
   [verify a release](docs/guides/verify-a-release.md), [troubleshoot](docs/guides/troubleshoot.md)
-- Reference: [configuration](docs/reference/config.md), [Envoy interface](docs/reference/envoy-interface.md),
-  [metrics](docs/reference/metrics.md), [compatibility](docs/reference/compatibility.md)
-- Explanation: [how a request flows](docs/explanation/how-a-request-flows.md),
+- Reference: [configuration](docs/reference/config.md), [refusals](docs/reference/refusals.md),
+  [Envoy interface](docs/reference/envoy-interface.md), [metrics](docs/reference/metrics.md),
+  [compatibility](docs/reference/compatibility.md)
+- Explanation: [what crawl-signer is for](docs/explanation/what-crawl-signer-is-for.md),
+  [how a request flows](docs/explanation/how-a-request-flows.md),
   [robots.txt](docs/explanation/robots-txt.md), [signatures](docs/explanation/signatures.md),
   [limitations](docs/explanation/limitations.md)
 - [Testing](docs/testing.md), [contributing](CONTRIBUTING.md), [security policy](SECURITY.md)

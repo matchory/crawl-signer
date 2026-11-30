@@ -27,6 +27,31 @@ and prints which. A change takes effect at the next start, except to the keys, w
 }
 ```
 
+## Fields
+
+| Field | Type | Required | Default |
+| --- | --- | --- | --- |
+| [`listen`](#listen) | path | yes | |
+| [`envoy_socket`](#envoy_socket) | path | yes, unless `skip_robots_txt` | |
+| [`user_agent`](#user_agent) | string | yes | |
+| [`signature_agent`](#signature_agent) | `https://` URL | yes | |
+| [`robots_agent`](#robots_agent) | product token | yes, unless `skip_robots_txt` | |
+| [`robots_cache_bytes`](#robots_cache_bytes) | integer, bytes | yes, unless `skip_robots_txt` | |
+| [`signing_key`](#signing_key) | a private key or a Transit key | yes | |
+| [`from`](#from) | string | no | none |
+| [`metrics_listen`](#metrics_listen) | TCP address | no | none: no metrics endpoint |
+| [`directory_listen`](#directory_listen) | TCP address | no | none: no key directory |
+| [`published_keys`](#published_keys) | list of keys | no | none |
+| [`max_crawl_delay_seconds`](#max_crawl_delay_seconds) | integer, seconds | no | `60` |
+| [`max_retry_after_seconds`](#max_retry_after_seconds) | integer, seconds | no | `3600` |
+| [`scheme_header`](#scheme_header) | header name | no | `x-crawl-scheme` |
+| [`refusal_header`](#refusal_header) | header name | no | `x-crawl-gateway-refusal` |
+| [`skip_robots_txt`](#skip_robots_txt) | boolean | no | `false` |
+| [`allow_internal_targets`](#allow_internal_targets) | boolean | no | `false` |
+
+The smallest configuration has the seven required fields; [Getting started](../getting-started.md#3-configure-crawl-signer)
+shows one.
+
 ## Reload
 
 On `SIGHUP`, crawl-signer reads the file again and applies [`signing_key`](#signing_key) and

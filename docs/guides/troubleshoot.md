@@ -9,7 +9,7 @@ curl -sS -D - -o /dev/null --proxy http://127.0.0.1:3128 http://example.com/page
 
 ## Refused by crawl-signer
 
-The header's value is the reason. [Envoy interface](../reference/envoy-interface.md#a-request-it-refuses) lists every
+The header's value is the reason. [Refusals](../reference/refusals.md#reasons) lists every
 reason and its status.
 
 ### `robots` for a path you expected to be allowed

@@ -5,7 +5,7 @@ format, along with the Go runtime's and the process's standard metrics (`go_*`, 
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
-| `crawl_signer_requests_total` | counter | `verdict` | Requests, by [verdict](envoy-interface.md#a-request-it-refuses): `ok` or the refusal's reason |
+| `crawl_signer_requests_total` | counter | `verdict` | Requests, by [verdict](refusals.md#reasons): `ok` or the refusal's reason |
 | `crawl_signer_decision_seconds` | histogram | | Time from a request's headers to crawl-signer's answer, robots.txt fetch and signing included |
 | `crawl_signer_robots_cache_hits_total` | counter | | robots.txt checks answered from a cached entry that hadn't expired |
 | `crawl_signer_robots_cache_misses_total` | counter | | robots.txt checks that needed a fetch |

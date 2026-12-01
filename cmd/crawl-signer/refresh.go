@@ -57,7 +57,8 @@ func (r refresher) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusTooManyRequests)
 	case errors.Is(err, errRobotsOff):
 		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, context.DeadlineExceeded):
+	// The wait ran out, not the fetch: one that timed out itself is over.
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		http.Error(w, err.Error()+"; the fetch carries on", http.StatusGatewayTimeout)
 	default:
 		http.Error(w, err.Error(), http.StatusBadGateway)

@@ -62,19 +62,45 @@ func main() {
 		err = healthcheck(*path, *socket)
 	case *envoy != "":
 		err = checkEnvoy(*path, *envoy, os.Stdout)
-	case *refresh != "":
+	// Also with an empty origin, as from a script's unset variable: starting
+	// a second crawl-signer instead would take the running one's socket.
+	case given("refresh-robots"):
 		err = refreshRobots(*path, *socket, *refresh)
 	default:
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-		reload := make(chan os.Signal, 1)
-		signal.Notify(reload, syscall.SIGHUP, syscall.SIGUSR1)
-		err = run(ctx, *path, reload)
+		err = run(ctx, *path, signals())
 		stop()
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "crawl-signer:", err)
 		os.Exit(1)
 	}
+}
+
+// given reports whether the flag name was set on the command line.
+func given(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+
+	return set
+}
+
+// signals returns each SIGHUP and SIGUSR1 as it arrives. Each waits in a
+// buffer of its own: in a shared one, a SIGHUP that arrives while a SIGUSR1
+// waits would be dropped, and the keys not read again.
+func signals() <-chan os.Signal {
+	out := make(chan os.Signal)
+	for _, sig := range []os.Signal{syscall.SIGHUP, syscall.SIGUSR1} {
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, sig)
+		go func() {
+			for s := range c {
+				out <- s
+			}
+		}()
+	}
+
+	return out
 }
 
 // healthcheck asks the crawl-signer that listens on socket, or the one that
@@ -312,7 +338,11 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 		defer t.Stop()
 		tick = t.C
 	}
-	expire := func() { _ = again.refresh(ctx, allOrigins) }
+	expire := func() {
+		if err := again.refresh(ctx, allOrigins); err != nil {
+			slog.Warn("SIGUSR1 makes no robots.txt due", "err", err)
+		}
+	}
 	if err := serve(ctx, errc, reload, tick, r, expire); err != nil {
 		g.Stop()
 		return err
@@ -566,9 +596,9 @@ func reloaded(
 	return reloadedKeys{keyed: k, cfg: cfg}, nil
 }
 
-// httpServer serves the metrics or the key directory: small answers to GET,
-// so every phase of a connection has a short limit and an idle one is
-// closed.
+// httpServer serves the metrics, the admin listener or the key directory:
+// small answers, the slowest after refreshWait, so every phase of a
+// connection has a short limit and an idle one is closed.
 func httpServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,

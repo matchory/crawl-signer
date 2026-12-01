@@ -787,6 +787,20 @@ func TestRefreshFailureKeepsTheCopy(t *testing.T) {
 	if got, _ := c.Check(ctx, example, "/x"); got != Allowed {
 		t.Errorf("after a 404: Check(/x) = %v, want Allowed", got)
 	}
+
+	// That answer holds for its 24 hours, also through a Refresh that fails.
+	f.set(func(Origin) (Result, error) { return Result{Status: 503}, nil })
+	clk.advance(2 * time.Minute)
+	if err := c.Refresh(ctx, example); err == nil {
+		t.Error("Refresh, 503 after a 404: no error")
+	}
+	if got, _ := c.Check(ctx, example, "/x"); got != Allowed {
+		t.Errorf("after a 503 that followed a 404: Check(/x) = %v, want Allowed", got)
+	}
+	clk.advance(24 * time.Hour)
+	if got, _ := c.Check(ctx, example, "/x"); got != Unavailable {
+		t.Errorf("once the 404 has run out: Check(/x) = %v, want Unavailable", got)
+	}
 }
 
 // ExpireAll makes every copy due: the next request starts a fetch, and is

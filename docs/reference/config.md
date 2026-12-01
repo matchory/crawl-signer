@@ -95,9 +95,11 @@ a site has changed its file and you don't want to wait, ask the running crawl-si
 | The [admin listener](#admin_listen) | `POST /robots/refresh?origin=https://example.com` | `POST /robots/refresh?origin=*` |
 | A signal | | `SIGUSR1` |
 
-Write an origin as `https://example.com`, `http://example.com:8080`, or `example.com` for https. A robots.txt
-belongs to a scheme, a host and a port, as in [C1](guarantees.md#c1-a-path-robotstxt-disallows-is-not-fetched). The
-path of a page, such as `https://example.com/page`, is an error.
+Write an origin as `https://example.com`, `http://example.com`, or `example.com` for https. A robots.txt belongs to
+a scheme and a host, as in [C1](guarantees.md#c1-a-path-robotstxt-disallows-is-not-fetched). The path of a page, such
+as `https://example.com/page`, is an error. A port other than the scheme's fails: crawl-signer sends no request to
+one, robots.txt included
+([C3](guarantees.md#c3-only-a-fetch-leaves-get-or-head-without-a-body-to-a-public-host-on-the-schemes-default-port)).
 
 For one origin, crawl-signer fetches the whole file at once and waits for it:
 
@@ -106,8 +108,9 @@ For one origin, crawl-signer fetches the whole file at once and waits for it:
 - If the fetch fails, or the origin answers `429` or `5xx`, crawl-signer says so and the copy from before applies, as
   after any failed fetch.
 
-For every cached origin, crawl-signer fetches nothing at once. Each copy is due at its origin's next request. That
-request is still decided by the copy, and the one after it by the new fetch.
+For every cached origin, crawl-signer fetches nothing at once. Each copy is due at its origin's next request. A 2xx
+copy still decides that request, and the new fetch decides the one after it. Without a 2xx copy, such as after a
+`404`, that request waits for the fetch, as when a copy expires.
 
 The command asks crawl-signer over its [`listen`](#listen) socket, so it runs on the gateway host or in the
 container, as a user that may connect to the socket. With `-socket <path>` it reads no configuration file. It prints

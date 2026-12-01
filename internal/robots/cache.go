@@ -298,7 +298,8 @@ func (c *Cache) Refresh(ctx context.Context, o Origin) error {
 	ch := c.group.DoChan(key+" whole", func() (any, error) {
 		_, r, err := c.fetch(o, key, true)
 		c.mu.Lock()
-		if e, ok := c.entries[key]; ok {
+		// Not when no slot came free: nothing was fetched.
+		if e, ok := c.entries[key]; ok && !errors.Is(err, errBusy) {
 			e.refreshed = c.now()
 		}
 		c.mu.Unlock()
@@ -505,6 +506,11 @@ func (e *entry) fold(r Result, err error, now time.Time, agent string) {
 		e.rules, e.etag, e.good, e.allowAll, e.failures = Rules{}, "", false, true, 0
 		e.expires = now.Add(TTL(r, 0))
 	default:
+		// A fetch that fails while a "no robots.txt" answer still holds, as
+		// a Refresh can, leaves the answer its time.
+		if e.allowAll && now.Before(e.expires) {
+			return
+		}
 		e.allowAll = false
 		if errors.Is(err, ErrRefused) && e.failures == 0 {
 			slog.Warn("the gateway refused a robots.txt fetch", "origin", e.key, "err", err)

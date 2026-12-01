@@ -162,6 +162,7 @@ signer_config() {
   "listen": "/run/crawl-signer/grpc.sock",
   "envoy_socket": "/run/envoy/internal.sock",
   "admin_listen": "0.0.0.0:9100",
+  "metrics_listen": "0.0.0.0:9101",
   "directory_listen": "0.0.0.0:9200",
   "user_agent": "Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)",
   "from": "bot@example.com",
@@ -408,6 +409,10 @@ run_refresh_checks() {
   check "it refuses a second one within a minute" is "$(admin_refresh POST https://norobots.test)" 429
   check "it refuses a GET" is "$(admin_refresh GET https://origin.test)" 405
   check "it refuses what is no origin" is "$(admin_refresh POST https://origin.test/page)" 400
+  check "the metrics-only listener serves the metrics" \
+    compose exec -T client curl -sSf -o /dev/null http://signer:9101/metrics
+  check "it fetches no robots.txt again" is "$(compose exec -T client curl -sS -o /dev/null -w '%{http_code}' \
+    -X POST 'http://signer:9101/robots/refresh?origin=*')" 404
 
   fetch http://changes.test/flip
   compose kill --signal USR1 signer >/dev/null

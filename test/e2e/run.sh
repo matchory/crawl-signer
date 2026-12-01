@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end test: Envoy with examples/envoy.yaml, crawl-signer, an origin
-# that verifies signatures with its own code, Cloudflare's verifiers, and
+# that verifies signatures with another RFC 9421 library, Cloudflare's verifiers, and
 # OpenBao and Vault for Transit. Runs with a private key file, a Transit key
 # in OpenBao and one in Vault, then once with examples/firewall.nft loaded.
 #

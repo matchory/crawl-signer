@@ -45,7 +45,7 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 | `internal/metrics` | Prometheus metrics, as decorators around the fetcher and the backend |
 | `internal/config` | The JSON config; `DataSource` mirrors Envoy's (filename / environment_variable / inline_string) |
 | `cmd/crawl-signer` | Wiring; `signingBackend` picks the key and resolves the keyid |
-| `test/e2e` | `run.sh`, `compose.yaml`, and `origin/`, which verifies signatures with its own code |
+| `test/e2e` | `run.sh`, `compose.yaml`, and `origin/`, which verifies signatures with another RFC 9421 library than crawl-signer's code |
 
 ## Request flow
 

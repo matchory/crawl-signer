@@ -66,7 +66,8 @@ and `Retry-After` (seconds or an HTTP date) is held for that long, capped at
 [`max_retry_after_seconds`](config.md#max_retry_after_seconds), an hour by default. Until then every request to it but
 crawl-signer's own fetches is refused with `429 retry-after` and `Retry-After` set to the seconds left,
 `skip_robots_txt` or not. The hold is checked before robots.txt, so a refused request starts no fetch of an expired
-robots.txt either. A shorter `Retry-After` doesn't end a longer hold.
+robots.txt either, and a robots.txt fetch [an operator asks for](config.md#refresh-robotstxt) is refused too. A shorter
+`Retry-After` doesn't end a longer hold.
 
 ### C3: Only a fetch leaves: GET or HEAD without a body, to a public host on the scheme's default port
 

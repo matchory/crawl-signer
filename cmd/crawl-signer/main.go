@@ -302,7 +302,7 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	// can be signed.
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(g, hs)
-	again := refresher{cache: cache, off: cfg.SkipRobotsTxt}
+	again := refresher{cache: cache, pacer: pacer, off: cfg.SkipRobotsTxt}
 	g.RegisterService(&robotsService, again)
 	errc := make(chan error, 4)
 	go func() { errc <- g.Serve(lis) }()

@@ -72,8 +72,8 @@ const (
 	fetchTimeout = 30 * time.Second
 	maxFetches   = 256
 	// minRefresh is the least time between two Refreshes of an origin's
-	// robots.txt, so that whoever can ask for one can't make crawl-signer
-	// fetch a site's robots.txt over and over.
+	// robots.txt, and between two ExpireAlls, so that whoever can ask for
+	// one can't make crawl-signer fetch a site's robots.txt over and over.
 	minRefresh = time.Minute
 )
 
@@ -82,8 +82,8 @@ var (
 	// ErrOrigin means the origin has no robots.txt to fetch: it isn't an
 	// http or https origin with a host.
 	ErrOrigin = errors.New("not an http or https origin")
-	// ErrTooSoon means the origin's robots.txt was refreshed less than a
-	// minute ago.
+	// ErrTooSoon means the origin's robots.txt, or every one, was
+	// refreshed less than a minute ago.
 	ErrTooSoon = errors.New("refreshed less than a minute ago")
 )
 
@@ -166,6 +166,7 @@ type Cache struct {
 	entries map[string]*entry
 	lru     *list.List // front is most recently used
 	bytes   int64
+	expired time.Time // when ExpireAll last made every copy due
 
 	// OnLookup, if set before use, is called per checked request with
 	// whether a fresh cached entry answered it.
@@ -321,17 +322,23 @@ func (c *Cache) Refresh(ctx context.Context, o Origin) error {
 
 // ExpireAll makes every cached robots.txt due for a fetch at its origin's
 // next request, and returns how many there are. Until that fetch answers, a
-// copy decides as an expired one does.
-func (c *Cache) ExpireAll() int {
+// copy decides as an expired one does. Within minRefresh of the last time
+// it does nothing and returns ErrTooSoon: it also ends the wait after a
+// failed fetch, which no caller may do over and over.
+func (c *Cache) ExpireAll() (int, error) {
 	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.expired.IsZero() && now.Sub(c.expired) < minRefresh {
+		return 0, fmt.Errorf("every robots.txt: %w", ErrTooSoon)
+	}
+	c.expired = now
 	for _, e := range c.entries {
 		if e.expires.After(now) {
 			e.expires = now
 		}
 	}
-	return len(c.entries)
+	return len(c.entries), nil
 }
 
 // refresh fetches o's robots.txt into the cache and returns its entry.

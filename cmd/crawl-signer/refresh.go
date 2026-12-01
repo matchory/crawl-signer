@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"google.golang.org/grpc"
@@ -23,10 +25,21 @@ const allOrigins = "*"
 // errRobotsOff answers a refresh when skip_robots_txt is set.
 var errRobotsOff = errors.New("robots.txt is off: skip_robots_txt is set")
 
+// heldError answers a refresh of an origin that asked for no request for
+// this long yet: a fetch an operator asks for waits as a caller's does.
+type heldError time.Duration
+
+func (e heldError) Error() string {
+	return fmt.Sprintf("the origin asked for a pause: %d seconds are left", e.seconds())
+}
+
+func (e heldError) seconds() int { return int(math.Ceil(time.Duration(e).Seconds())) }
+
 // refresher fetches robots.txt again when an operator asks: with
 // -refresh-robots, on the admin listener, or with SIGUSR1.
 type refresher struct {
 	cache *robots.Cache
+	pacer *robots.Pacer
 	// off is skip_robots_txt: there is nothing to refresh.
 	off bool
 }
@@ -47,6 +60,7 @@ func (r refresher) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), refreshWait)
 	defer cancel()
 	err := r.refresh(ctx, req.URL.Query().Get("origin"))
+	var held heldError
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
@@ -54,6 +68,9 @@ func (r refresher) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, robots.ErrTooSoon):
 		w.Header().Set("Retry-After", "60")
+		http.Error(w, err.Error(), http.StatusTooManyRequests)
+	case errors.As(err, &held):
+		w.Header().Set("Retry-After", strconv.Itoa(held.seconds()))
 		http.Error(w, err.Error(), http.StatusTooManyRequests)
 	case errors.Is(err, errRobotsOff):
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -72,14 +89,24 @@ func (r refresher) refresh(ctx context.Context, origin string) error {
 		return errRobotsOff
 	}
 	if origin == allOrigins {
-		slog.Info("every cached robots.txt is fetched again at its origin's next request",
-			"origins", r.cache.ExpireAll())
+		n, err := r.cache.ExpireAll()
+		if err != nil {
+			return err
+		}
+		slog.Info(
+			"every cached robots.txt is fetched again at its origin's next request",
+			"origins",
+			n,
+		)
 
 		return nil
 	}
 	o, ok := robots.ParseOrigin(origin)
 	if !ok {
 		return fmt.Errorf("%q: %w", origin, robots.ErrOrigin)
+	}
+	if d := r.pacer.Held(o); d > 0 {
+		return fmt.Errorf("robots.txt of %s: %w", o.Scheme+"://"+o.Authority, heldError(d))
 	}
 	if err := r.cache.Refresh(ctx, o); err != nil {
 		return err
@@ -125,7 +152,7 @@ func refreshCode(err error) codes.Code {
 	switch {
 	case errors.Is(err, robots.ErrOrigin):
 		return codes.InvalidArgument
-	case errors.Is(err, robots.ErrTooSoon):
+	case errors.Is(err, robots.ErrTooSoon), errors.As(err, new(heldError)):
 		return codes.ResourceExhausted
 	case errors.Is(err, errRobotsOff):
 		return codes.FailedPrecondition

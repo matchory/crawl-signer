@@ -51,8 +51,43 @@ func (f *countingFetcher) count(authority string) int {
 
 func newRefresher() (refresher, *countingFetcher) {
 	f := &countingFetcher{calls: map[string]int{}}
+	cache := robots.NewCache(f, "ExampleBot", 1<<20, time.Now)
 
-	return refresher{cache: robots.NewCache(f, "ExampleBot", 1<<20, time.Now)}, f
+	return refresher{
+		cache: cache,
+		pacer: robots.NewPacer(cache.Delay, time.Minute, time.Hour, time.Now),
+	}, f
+}
+
+// An origin that asked for a pause gets no robots.txt fetch an operator asks
+// for either, and every origin is made due once a minute at most.
+func TestRefreshWaits(t *testing.T) {
+	r, f := newRefresher()
+	r.pacer.Hold(robots.Origin{Scheme: "https", Authority: "example.com"}, 90*time.Second)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(
+		rec,
+		httptest.NewRequest(http.MethodPost, "/robots/refresh?origin=example.com", nil),
+	)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "90" {
+		t.Errorf(
+			"a held origin: %d, Retry-After %q, want 429 and 90",
+			rec.Code,
+			rec.Header().Get("Retry-After"),
+		)
+	}
+	if n := f.count("example.com"); n != 0 {
+		t.Errorf("%d fetches of a held origin's robots.txt, want 0", n)
+	}
+
+	for _, want := range []int{http.StatusNoContent, http.StatusTooManyRequests} {
+		rec = httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/robots/refresh?origin=*", nil))
+		if rec.Code != want {
+			t.Errorf("every origin: %d, want %d", rec.Code, want)
+		}
+	}
 }
 
 // The admin listener fetches an origin's robots.txt again on a POST, once a

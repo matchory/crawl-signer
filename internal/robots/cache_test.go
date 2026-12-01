@@ -815,8 +815,8 @@ func TestExpireAll(t *testing.T) {
 	c.Check(ctx, other, "/x")
 
 	f.set(body("User-agent: *\nDisallow: /y\n"))
-	if n := c.ExpireAll(); n != 2 {
-		t.Errorf("ExpireAll = %d, want 2", n)
+	if n, err := c.ExpireAll(); n != 2 || err != nil {
+		t.Errorf("ExpireAll = %d, %v, want 2", n, err)
 	}
 	if got, _ := c.Check(ctx, example, "/x"); got != Disallowed {
 		t.Errorf("the request that starts the fetch: Check(/x) = %v, want Disallowed", got)
@@ -827,6 +827,20 @@ func TestExpireAll(t *testing.T) {
 	}
 	if f.count(example) != 2 || f.count(other) != 1 {
 		t.Errorf("%d and %d fetches, want 2 and 1", f.count(example), f.count(other))
+	}
+
+	clk.advance(59 * time.Second)
+	if _, err := c.ExpireAll(); !errors.Is(err, ErrTooSoon) {
+		t.Errorf("a second ExpireAll within a minute: %v, want ErrTooSoon", err)
+	}
+	c.Check(ctx, example, "/x")
+	settle(c, example)
+	if n := f.count(example); n != 2 {
+		t.Errorf("%d fetches after an ExpireAll that was refused, want 2", n)
+	}
+	clk.advance(time.Second)
+	if _, err := c.ExpireAll(); err != nil {
+		t.Errorf("ExpireAll a minute later: %v", err)
 	}
 }
 

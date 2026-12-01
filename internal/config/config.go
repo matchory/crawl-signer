@@ -296,6 +296,16 @@ func (c Config) validateForms() error {
 	return nil
 }
 
+// validateListeners refuses one address for two listeners: the second
+// would fail to bind, with an error that reads as another process's fault.
+func (c Config) validateListeners() error {
+	if c.AdminListen != "" && c.AdminListen == c.MetricsListen {
+		return errors.New("config: admin_listen and metrics_listen must differ")
+	}
+
+	return nil
+}
+
 func form(f string) bool { return f == FormString || f == FormDictionary }
 
 // validateReloads checks what a reload reads again: how often to look, and
@@ -318,7 +328,7 @@ func (c Config) validateReloads() error {
 		}
 	}
 
-	return nil
+	return c.validateListeners()
 }
 
 func pointers(keys []SigningKey) []*SigningKey {

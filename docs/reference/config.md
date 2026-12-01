@@ -105,12 +105,16 @@ For one origin, crawl-signer fetches the whole file at once and waits for it:
 
 - The rules it gives apply from the next request on. Each origin's pacing stays.
 - crawl-signer does this for an origin at most once a minute, and refuses when asked again sooner.
+- While the origin's `Retry-After` pause lasts, crawl-signer refuses and fetches nothing
+  ([C2](guarantees.md#c2-requests-to-an-origin-are-at-least-its-crawl-delay-apart-and-pause-when-it-asks)).
 - If the fetch fails, or the origin answers `429` or `5xx`, crawl-signer says so and the copy from before applies, as
   after any failed fetch.
 
 For every cached origin, crawl-signer fetches nothing at once. Each copy is due at its origin's next request. A 2xx
 copy still decides that request, and the new fetch decides the one after it. Without a 2xx copy, such as after a
-`404`, that request waits for the fetch, as when a copy expires.
+`404`, that request waits for the fetch, as when a copy expires. An origin whose last fetch failed is due too,
+before its wait of 5 minutes to an hour is over. crawl-signer therefore does this at most once a minute, and refuses
+when asked again sooner; `SIGUSR1` then only logs a warning.
 
 The command asks crawl-signer over its [`listen`](#listen) socket, so it runs on the gateway host or in the
 container, as a user that may connect to the socket. With `-socket <path>` it reads no configuration file. It prints
@@ -128,7 +132,7 @@ The admin listener answers:
 | `400` | `origin` is missing or isn't an origin |
 | `405` | The request isn't a `POST` |
 | `409` | [`skip_robots_txt`](#skip_robots_txt) is set, so there is nothing to refresh |
-| `429` | That origin's robots.txt was fetched this way less than a minute ago; `Retry-After` is `60` |
+| `429` | That origin's robots.txt was fetched this way, or every copy was made due, less than a minute ago; `Retry-After` is `60`. Or the origin asked for a pause; `Retry-After` is the seconds left |
 | `502` | The fetch failed; the body says why |
 | `504` | The fetch hasn't answered after 8 seconds. It carries on, and applies when it answers |
 
@@ -178,7 +182,7 @@ you trust can reach. For a network that should only read the metrics, set [`metr
 
 Where crawl-signer serves the Prometheus [metrics](metrics.md) at `/metrics` and nothing else, such as
 `192.0.2.10:9101`. Use it when your metrics collector connects from a network that mustn't reach the
-[admin listener](#admin_listen). Both can be set, on different addresses.
+[admin listener](#admin_listen). Both can be set, on different addresses: the same address for both stops startup.
 
 ## `directory_listen`
 

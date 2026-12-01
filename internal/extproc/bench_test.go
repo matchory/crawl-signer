@@ -16,7 +16,7 @@ import (
 
 type benchFetcher struct{}
 
-func (benchFetcher) Fetch(context.Context, robots.Origin) (robots.Result, error) {
+func (benchFetcher) Fetch(context.Context, robots.Origin, robots.Validator) (robots.Result, error) {
 	return robots.Result{
 		Status: 200,
 		Body:   []byte("User-agent: *\nDisallow: /private\nDisallow: /*.pdf$\nAllow: /\n"),

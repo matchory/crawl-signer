@@ -58,6 +58,11 @@ fills the cache for the next request. Concurrent requests for the same origin sh
 run at once; a fetch that waits for one is crawl-signer's congestion, not the origin's failure, so it doesn't count as
 one. `crawl_signer_robots_fetches_in_flight` shows how many run.
 
+A fetch of a robots.txt crawl-signer already holds is conditional. It sends the `ETag` and `Last-Modified` the origin
+gave with that copy, as `If-None-Match` and `If-Modified-Since`. An origin whose file hasn't changed answers `304`
+without sending it again. crawl-signer then keeps the rules, counts them as fetched at that moment and starts a new
+`max-age`. A `304` to a fetch that named no copy is an error on the origin's side and counts as a failed fetch.
+
 ## Crawl-delay
 
 `Crawl-delay` isn't in RFC 9309, but sites use it to ask for fewer requests. crawl-signer reads it from the same group

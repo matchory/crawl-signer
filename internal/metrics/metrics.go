@@ -157,9 +157,13 @@ type fetcher struct {
 // Fetcher wraps f to count robots.txt fetches by outcome.
 func (m *Metrics) Fetcher(f robots.Fetcher) robots.Fetcher { return fetcher{m, f} }
 
-func (w fetcher) Fetch(ctx context.Context, o robots.Origin) (robots.Result, error) {
+func (w fetcher) Fetch(
+	ctx context.Context,
+	o robots.Origin,
+	held robots.Validator,
+) (robots.Result, error) {
 	start := time.Now()
-	r, err := w.f.Fetch(ctx, o)
+	r, err := w.f.Fetch(ctx, o, held)
 	w.m.fetchSecs.Observe(time.Since(start).Seconds())
 	outcome := resultError
 	if err == nil {

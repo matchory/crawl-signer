@@ -24,11 +24,11 @@ const (
 	maxBody = 500 << 10
 	// maxDrain is how much of a discarded body is read so the connection can be reused.
 	maxDrain = 4 << 10
-	// maxValidator is the longest ETag or Last-Modified kept: every cached
-	// origin holds one, and a refetch sends it back.
-	maxValidator = 256
-	schemeHTTP   = "http"
-	schemeHTTPS  = "https"
+	// maxETag is the longest ETag kept: every cached origin holds one, and a
+	// refetch sends it back.
+	maxETag     = 256
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
 )
 
 // ErrRefused marks a fetch the gateway itself refused, which points at its
@@ -53,9 +53,11 @@ type HTTPFetcher struct {
 var envoyProxy = &url.URL{Scheme: schemeHTTP, Host: "envoy"}
 
 // Fetch requests http://<authority>/robots.txt in absolute form; the gateway
-// upgrades it to https unless SchemeHeader says http. held goes out as
-// If-None-Match and If-Modified-Since, on every hop of a redirect.
-func (f *HTTPFetcher) Fetch(ctx context.Context, o Origin, held Validator) (Result, error) {
+// upgrades it to https unless SchemeHeader says http. etag goes out as
+// If-None-Match, to the origin itself only: an ETag means something to the
+// server that gave it, so one from behind a redirect is neither kept nor
+// sent, and a redirected fetch is always of the file.
+func (f *HTTPFetcher) Fetch(ctx context.Context, o Origin, etag string) (Result, error) {
 	// Without RefusalHeader, a refusal by the gateway would read as the
 	// origin's 4xx, which allows everything.
 	if f.SchemeHeader == "" || f.RefusalHeader == "" {
@@ -64,7 +66,10 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, o Origin, held Validator) (Resu
 	client := f.httpClient()
 	target := &url.URL{Scheme: o.Scheme, Host: o.Authority, Path: robotsPath}
 	for hop := 0; ; hop++ {
-		resp, err := f.get(ctx, client, target, held)
+		if hop > 0 {
+			etag = ""
+		}
+		resp, err := f.get(ctx, client, target, etag)
 		if err != nil {
 			return Result{}, err
 		}
@@ -78,8 +83,11 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, o Origin, held Validator) (Resu
 			)
 		}
 		loc := resp.Header.Get("Location")
-		if resp.StatusCode < 300 || resp.StatusCode >= 400 || loc == "" {
-			return read(resp)
+		// A 304 with a Location still answers the fetch: following it would
+		// turn an unchanged robots.txt into a failed fetch.
+		if resp.StatusCode < 300 || resp.StatusCode >= 400 ||
+			resp.StatusCode == http.StatusNotModified || loc == "" {
+			return read(resp, hop == 0)
 		}
 		discard(resp)
 		if hop == maxRedirects {
@@ -141,7 +149,7 @@ func (f *HTTPFetcher) get(
 	ctx context.Context,
 	client *http.Client,
 	target *url.URL,
-	held Validator,
+	etag string,
 ) (*http.Response, error) {
 	wire := *target
 	wire.Scheme = schemeHTTP
@@ -153,21 +161,19 @@ func (f *HTTPFetcher) get(
 	if target.Scheme == schemeHTTP {
 		req.Header.Set(f.SchemeHeader, schemeHTTP)
 	}
-	if held.ETag != "" {
-		req.Header.Set("If-None-Match", held.ETag)
-	}
-	if held.LastModified != "" {
-		req.Header.Set("If-Modified-Since", held.LastModified)
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
 	}
 	return client.Do(req)
 }
 
-func read(resp *http.Response) (Result, error) {
+// read returns the response as a Result, with its ETag if direct says the
+// origin itself gave it, not a server it redirected to.
+func read(resp *http.Response, direct bool) (Result, error) {
 	r := Result{Status: resp.StatusCode}
 	r.MaxAge, r.HasMaxAge = maxAge(resp.Header.Values("Cache-Control"))
-	r.Validator = Validator{
-		ETag:         validator(resp.Header.Get("ETag")),
-		LastModified: validator(resp.Header.Get("Last-Modified")),
+	if direct {
+		r.ETag = keepable(resp.Header.Get("ETag"))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		discard(resp)
@@ -187,11 +193,11 @@ func read(resp *http.Response) (Result, error) {
 	return r, nil
 }
 
-// validator returns an ETag or Last-Modified value that can be kept and sent
-// back, or "": one too long to keep for every origin, or with a byte a
-// header value can't carry, is dropped, and the next fetch is unconditional.
-func validator(v string) string {
-	if len(v) > maxValidator {
+// keepable returns an ETag that can be kept and sent back, or "": one too
+// long to keep for every origin, or with a byte a header value can't carry,
+// is dropped, and the next fetch is of the file.
+func keepable(v string) string {
+	if len(v) > maxETag {
 		return ""
 	}
 	for i := range len(v) {

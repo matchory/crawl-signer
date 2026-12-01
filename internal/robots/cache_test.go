@@ -3,6 +3,7 @@ package robots
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -32,7 +33,7 @@ func (c *clock) advance(d time.Duration) {
 type fakeFetcher struct {
 	mu    sync.Mutex
 	calls map[Origin]int
-	held  map[Origin]Validator // what the last fetch of an origin was sent with
+	held  map[Origin][]string // the ETag each fetch of an origin was sent with
 	fn    func(Origin) (Result, error)
 }
 
@@ -44,13 +45,13 @@ func settle(c *Cache, o Origin) {
 }
 
 func newFake(fn func(Origin) (Result, error)) *fakeFetcher {
-	return &fakeFetcher{calls: map[Origin]int{}, held: map[Origin]Validator{}, fn: fn}
+	return &fakeFetcher{calls: map[Origin]int{}, held: map[Origin][]string{}, fn: fn}
 }
 
-func (f *fakeFetcher) Fetch(_ context.Context, o Origin, held Validator) (Result, error) {
+func (f *fakeFetcher) Fetch(_ context.Context, o Origin, etag string) (Result, error) {
 	f.mu.Lock()
 	f.calls[o]++
-	f.held[o] = held
+	f.held[o] = append(f.held[o], etag)
 	fn := f.fn
 	f.mu.Unlock()
 	return fn(o)
@@ -468,29 +469,24 @@ func TestFetchSlots(t *testing.T) {
 	}
 }
 
-func (f *fakeFetcher) sentWith(o Origin) Validator {
+// sentWith returns the ETag each fetch of o was sent with, in order.
+func (f *fakeFetcher) sentWith(o Origin) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.held[o]
+	return slices.Clone(f.held[o])
 }
 
 // A refetch names the copy the cache holds. A 304 keeps its rules, counts as
-// a fetch of that moment and starts a new max-age; a 200 replaces them.
+// a fetch of that moment and starts a new max-age, its own or the file's; a
+// 200 replaces them.
 //
 // Guards: C1
 func TestNotModifiedKeepsTheRules(t *testing.T) {
 	clk := newClock()
-	v1, v2 := Validator{
-		ETag: `"v1"`,
-	}, Validator{
-		ETag:         `"v2"`,
-		LastModified: "Tue, 01 Dec 2026 10:00:00 GMT",
-	}
 	f := newFake(func(Origin) (Result, error) {
 		return Result{
-			Status:    200,
-			Body:      []byte("User-agent: *\nDisallow: /x\n"),
-			Validator: v1,
+			Status: 200, Body: []byte("User-agent: *\nDisallow: /x\n"), ETag: `"v1"`,
+			MaxAge: 2 * time.Hour, HasMaxAge: true,
 		}, nil
 	})
 	c := NewCache(f, agent, 1<<20, clk.now)
@@ -498,18 +494,17 @@ func TestNotModifiedKeepsTheRules(t *testing.T) {
 	if got, _ := c.Check(ctx, example, "/x"); got != Disallowed {
 		t.Fatalf("fresh: Check(/x) = %v, want Disallowed", got)
 	}
-	if got := f.sentWith(example); got != (Validator{}) {
-		t.Errorf("the first fetch was sent with %+v", got)
-	}
 
-	f.set(func(Origin) (Result, error) {
-		return Result{Status: 304, MaxAge: 2 * time.Hour, HasMaxAge: true, Validator: v2}, nil
-	})
-	clk.advance(25 * time.Hour)
+	// The 304 repeats no Cache-Control: the file's two hours still hold.
+	f.set(func(Origin) (Result, error) { return Result{Status: 304, ETag: `"v2"`}, nil })
+	clk.advance(3 * time.Hour)
 	c.Check(ctx, example, "/x")
 	settle(c, example)
-	if got := f.sentWith(example); got != v1 {
-		t.Errorf("the refetch was sent with %+v, want %+v", got, v1)
+	if got := f.sentWith(example); !slices.Equal(got, []string{"", `"v1"`}) {
+		t.Errorf(
+			"fetches were sent with %q, want the first without and the second with the ETag",
+			got,
+		)
 	}
 	if got, _ := c.Check(ctx, example, "/x"); got != Disallowed {
 		t.Errorf("after a 304: Check(/x) = %v, want Disallowed", got)
@@ -519,35 +514,42 @@ func TestNotModifiedKeepsTheRules(t *testing.T) {
 	}
 	e, _ := c.lookup(example.key())
 	if !e.goodAt.Equal(clk.now()) || !e.expires.Equal(clk.now().Add(2*time.Hour)) ||
-		e.validator != v2 {
-		t.Errorf(
-			"after a 304: fetched %v, expires %v, validator %+v",
-			e.goodAt,
-			e.expires,
-			e.validator,
-		)
+		e.etag != `"v2"` {
+		t.Errorf("after a 304: fetched %v, expires %v, ETag %s", e.goodAt, e.expires, e.etag)
 	}
-	if n := f.count(example); n != 2 {
-		t.Errorf("%d fetches, want 2: the 304 makes the copy fresh", n)
+	if _, bytes := c.Stats(); bytes != e.size() {
+		t.Errorf("the cache counts %d bytes, the entry %d", bytes, e.size())
+	}
+
+	// This 304 has a max-age of its own, and no ETag: the one held stays.
+	f.set(func(Origin) (Result, error) {
+		return Result{Status: 304, MaxAge: 4 * time.Hour, HasMaxAge: true}, nil
+	})
+	clk.advance(3 * time.Hour)
+	c.Check(ctx, example, "/x")
+	settle(c, example)
+	e, _ = c.lookup(example.key())
+	if !e.expires.Equal(clk.now().Add(4*time.Hour)) || e.etag != `"v2"` {
+		t.Errorf("after a 304 with max-age: expires %v, ETag %s", e.expires, e.etag)
 	}
 
 	f.set(func(Origin) (Result, error) {
 		return Result{Status: 200, Body: []byte("User-agent: *\nDisallow: /y\n")}, nil
 	})
-	clk.advance(3 * time.Hour)
+	clk.advance(5 * time.Hour)
 	c.Check(ctx, example, "/x")
 	settle(c, example)
-	if got := f.sentWith(example); got != v2 {
-		t.Errorf("the next refetch was sent with %+v, want %+v", got, v2)
-	}
 	if got, _ := c.Check(ctx, example, "/x"); got != Allowed {
 		t.Errorf("after a changed file: Check(/x) = %v, want Allowed", got)
 	}
 	if got, _ := c.Check(ctx, example, "/y"); got != Disallowed {
 		t.Errorf("after a changed file: Check(/y) = %v, want Disallowed", got)
 	}
-	if e, _ := c.lookup(example.key()); e.validator != (Validator{}) {
-		t.Errorf("a 200 without validators kept %+v", e.validator)
+	if e, _ := c.lookup(example.key()); e.etag != "" {
+		t.Errorf("a 200 without an ETag kept %s", e.etag)
+	}
+	if n := f.count(example); n != 4 {
+		t.Errorf("%d fetches, want 4", n)
 	}
 }
 
@@ -564,8 +566,8 @@ func TestNotModifiedWithoutACopyIsNoAnswer(t *testing.T) {
 		t.Fatalf("a 304 to a first fetch: Check = %v, want Unavailable", got)
 	}
 
-	// A copy without validators is refetched whole, and a 304 to that
-	// doesn't confirm it: it stays the stale copy it was.
+	// A copy without an ETag is refetched whole, and a 304 to that doesn't
+	// confirm it: it stays the stale copy it was.
 	f.set(body("User-agent: *\nDisallow: /x\n"))
 	clk.advance(2 * time.Hour)
 	if got, _ := c.Check(ctx, example, "/x"); got != Disallowed {
@@ -581,35 +583,111 @@ func TestNotModifiedWithoutACopyIsNoAnswer(t *testing.T) {
 	}
 }
 
-// A copy too old to decide requests is not confirmed by a 304, and neither
-// is the "no robots.txt" a 404 gave: both are fetched whole.
-func TestRefetchWithoutACopyThatDecides(t *testing.T) {
+// An answer that only the condition can have caused is no answer about the
+// file, so the file is fetched: a 4xx such as 412, which would otherwise mean
+// "no robots.txt" and allow everything, and a 304 for a copy the cache has
+// dropped while the fetch ran.
+//
+// Guards: C1
+func TestConditionalAnswerThatSaysNothing(t *testing.T) {
+	file := Result{Status: 200, Body: []byte("User-agent: *\nDisallow: /x\n"), ETag: `"v1"`}
+	for name, conditional := range map[string]int{"412": 412, "404": 404, "304": 304} {
+		clk := newClock()
+		var f *fakeFetcher
+		var c *Cache
+		f = newFake(func(Origin) (Result, error) { return file, nil })
+		c = NewCache(f, agent, 1<<20, clk.now)
+		ctx := context.Background()
+		c.Check(ctx, example, "/x")
+
+		answers := 0
+		f.set(func(Origin) (Result, error) {
+			if answers++; answers > 1 {
+				return file, nil
+			}
+			if conditional == 304 {
+				// As when the cache drops the copy while the fetch runs.
+				c.mu.Lock()
+				c.entries[example.key()].etag = `"other"`
+				c.mu.Unlock()
+			}
+			return Result{Status: conditional}, nil
+		})
+		clk.advance(25 * time.Hour)
+		c.Check(ctx, example, "/x")
+		settle(c, example)
+		if got := f.sentWith(example); !slices.Equal(got, []string{"", `"v1"`, ""}) {
+			t.Errorf("%s: fetches were sent with %q, want a last one for the file", name, got)
+		}
+		if got, _ := c.Check(ctx, example, "/x"); got != Disallowed {
+			t.Errorf("%s to a conditional fetch: Check(/x) = %v, want Disallowed", name, got)
+		}
+		if e, _ := c.lookup(
+			example.key(),
+		); !e.good || e.failures != 0 ||
+			!e.goodAt.Equal(clk.now()) {
+			t.Errorf("%s: the entry is %+v", name, e)
+		}
+	}
+
+	// A failing origin is not asked twice.
 	clk := newClock()
-	v1 := Validator{ETag: `"v1"`}
-	f := newFake(func(Origin) (Result, error) {
-		return Result{
-			Status:    200,
-			Body:      []byte("User-agent: *\nDisallow: /x\n"),
-			Validator: v1,
-		}, nil
-	})
+	f := newFake(func(Origin) (Result, error) { return file, nil })
+	c := NewCache(f, agent, 1<<20, clk.now)
+	c.Check(context.Background(), example, "/x")
+	f.set(func(Origin) (Result, error) { return Result{Status: 503}, nil })
+	clk.advance(25 * time.Hour)
+	c.Check(context.Background(), example, "/x")
+	settle(c, example)
+	if n := f.count(example); n != 2 {
+		t.Errorf("%d fetches of an origin that answers 503, want 2", n)
+	}
+}
+
+// A copy too old to decide requests is not confirmed by a 304, and neither
+// is the "no robots.txt" a 404 gave. And 304s alone keep no copy for longer
+// than 30 days: then the file is fetched.
+func TestRefetchOfTheFile(t *testing.T) {
+	clk := newClock()
+	file := func(Origin) (Result, error) {
+		return Result{Status: 200, Body: []byte("User-agent: *\nDisallow: /x\n"), ETag: `"v1"`}, nil
+	}
+	f := newFake(file)
 	c := NewCache(f, agent, 1<<20, clk.now)
 	ctx := context.Background()
 	c.Check(ctx, example, "/x")
 
 	clk.advance(31 * 24 * time.Hour)
 	c.Check(ctx, example, "/x")
-	if got := f.sentWith(example); got != (Validator{}) {
-		t.Errorf("a copy past 30 days was sent as %+v", got)
+	settle(c, example)
+	if got := f.sentWith(example); got[len(got)-1] != "" {
+		t.Errorf("a copy past 30 days was named as %s", got[len(got)-1])
 	}
 
-	f.set(func(Origin) (Result, error) { return Result{Status: 404, Validator: v1}, nil })
+	// Confirmed every day, the copy is named until its file is 30 days old.
+	// The file fetched then is named again the day after.
+	f.set(func(Origin) (Result, error) { return Result{Status: 304}, nil })
+	for day := 1; day <= 31; day++ {
+		clk.advance(24*time.Hour + time.Minute)
+		c.Check(ctx, example, "/x")
+		settle(c, example)
+		got := f.sentWith(example)
+		if named := got[len(got)-1] != ""; named != (day != 30) {
+			t.Fatalf("day %d: the refetch named the copy: %v", day, named)
+		}
+		if day == 29 {
+			f.set(file)
+		}
+	}
+
+	f.set(func(Origin) (Result, error) { return Result{Status: 404, ETag: `"v1"`}, nil })
 	clk.advance(25 * time.Hour)
 	c.Check(ctx, example, "/x")
 	settle(c, example)
 	clk.advance(25 * time.Hour)
 	c.Check(ctx, example, "/x")
-	if got := f.sentWith(example); got != (Validator{}) {
-		t.Errorf("after a 404, the refetch was sent with %+v", got)
+	settle(c, example)
+	if got := f.sentWith(example); got[len(got)-1] != "" {
+		t.Errorf("after a 404, the refetch named a copy as %s", got[len(got)-1])
 	}
 }

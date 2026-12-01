@@ -136,7 +136,8 @@ func (m *Metrics) Cache(c *robots.Cache) {
 			Name: "crawl_signer_robots_cache_entries", Help: "Origins in the robots.txt cache.",
 		}, func() float64 { n, _ := c.Stats(); return float64(n) }),
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-			Name: "crawl_signer_robots_cache_bytes", Help: "Size of the cached robots.txt rules.",
+			Name: "crawl_signer_robots_cache_bytes",
+			Help: "Size of the cached robots.txt rules.",
 		}, func() float64 { _, b := c.Stats(); return float64(b) }),
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "crawl_signer_robots_fetches_in_flight",
@@ -160,10 +161,10 @@ func (m *Metrics) Fetcher(f robots.Fetcher) robots.Fetcher { return fetcher{m, f
 func (w fetcher) Fetch(
 	ctx context.Context,
 	o robots.Origin,
-	held robots.Validator,
+	etag string,
 ) (robots.Result, error) {
 	start := time.Now()
-	r, err := w.f.Fetch(ctx, o, held)
+	r, err := w.f.Fetch(ctx, o, etag)
 	w.m.fetchSecs.Observe(time.Since(start).Seconds())
 	outcome := resultError
 	if err == nil {

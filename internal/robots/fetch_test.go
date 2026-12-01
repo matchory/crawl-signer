@@ -48,7 +48,7 @@ func TestFetchRequestShape(t *testing.T) {
 	})
 	ctx := context.Background()
 
-	res, err := f.Fetch(ctx, Origin{Scheme: "https", Authority: "example.com"}, Validator{})
+	res, err := f.Fetch(ctx, Origin{Scheme: "https", Authority: "example.com"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestFetchRequestShape(t *testing.T) {
 	if _, err := f.Fetch(
 		ctx,
 		Origin{Scheme: "http", Authority: "example.com:8080"},
-		Validator{},
+		"",
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -139,13 +139,13 @@ func TestFetchEdgeCases(t *testing.T) {
 		}
 	})
 	t.Run("five redirects are followed", func(t *testing.T) {
-		res, err := f.Fetch(ctx, o("loop5.example"), Validator{})
+		res, err := f.Fetch(ctx, o("loop5.example"), "")
 		if err != nil || res.Status != 404 {
 			t.Errorf("Fetch = %+v, %v; want the 404 at loop10", res, err)
 		}
 	})
 	t.Run("six redirects are unreachable", func(t *testing.T) {
-		if _, err := f.Fetch(ctx, o("loop4.example"), Validator{}); err == nil {
+		if _, err := f.Fetch(ctx, o("loop4.example"), ""); err == nil {
 			t.Error("Fetch: want an error after 6 redirects")
 		}
 		if got, _ := c.Check(ctx, o("loop4.example"), "/"); got != Unavailable {
@@ -153,7 +153,7 @@ func TestFetchEdgeCases(t *testing.T) {
 		}
 	})
 	t.Run("body cut at 500 KiB", func(t *testing.T) {
-		res, err := f.Fetch(ctx, o("big.example"), Validator{})
+		res, err := f.Fetch(ctx, o("big.example"), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +168,7 @@ func TestFetchEdgeCases(t *testing.T) {
 		}
 	})
 	t.Run("gateway refusal is a failure, not a 4xx", func(t *testing.T) {
-		if _, err := f.Fetch(ctx, o("refused.example"), Validator{}); err == nil {
+		if _, err := f.Fetch(ctx, o("refused.example"), ""); err == nil {
 			t.Error("Fetch: want an error")
 		}
 		if got, _ := c.Check(ctx, o("refused.example"), "/"); got != Unavailable {
@@ -176,7 +176,7 @@ func TestFetchEdgeCases(t *testing.T) {
 		}
 	})
 	t.Run("no newline before the cut parses nothing", func(t *testing.T) {
-		res, err := f.Fetch(ctx, o("oneline.example"), Validator{})
+		res, err := f.Fetch(ctx, o("oneline.example"), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +199,7 @@ func TestFetchUnreachableSocket(t *testing.T) {
 	if _, err := f.Fetch(
 		context.Background(),
 		Origin{Scheme: "https", Authority: "example.com"},
-		Validator{},
+		"",
 	); err == nil {
 		t.Fatal("Fetch: want an error")
 	}
@@ -222,7 +222,7 @@ func TestFetchNeedsHeaderNames(t *testing.T) {
 		if _, err := g.Fetch(
 			context.Background(),
 			Origin{Scheme: "https", Authority: "example.com"},
-			Validator{},
+			"",
 		); err == nil {
 			t.Errorf("%+v fetched", g)
 		}
@@ -257,7 +257,7 @@ func TestFetchRedirectOnlyToRobotsTxt(t *testing.T) {
 		if _, err := f.Fetch(
 			context.Background(),
 			Origin{Scheme: "https", Authority: host},
-			Validator{},
+			"",
 		); err == nil {
 			t.Errorf("%s: followed", to)
 		}
@@ -267,9 +267,11 @@ func TestFetchRedirectOnlyToRobotsTxt(t *testing.T) {
 	}
 }
 
-// A refetch names the copy it holds, on every hop of a redirect, and a 304
-// comes back as one, with the validators and the max-age it carries. A
-// validator that is too long, or that a header can't carry, is not kept.
+// A refetch names the copy it holds by its ETag, and a 304 comes back as
+// one, with the ETag and the max-age it carries. An ETag means something to
+// the server that gave it: one from behind a redirect is not kept, and none
+// is sent on after a redirect. One that is too long, or that a header can't
+// carry, is not kept either.
 func TestFetchConditional(t *testing.T) {
 	type seen struct{ host, etag, since string }
 	got := make(chan seen, 4)
@@ -280,8 +282,7 @@ func TestFetchConditional(t *testing.T) {
 			w.Header().Set("Location", "http://example.com/robots.txt")
 			w.WriteHeader(http.StatusMovedPermanently)
 		case r.Host == "long.example":
-			w.Header().Set("ETag", `"`+strings.Repeat("a", maxValidator)+`"`)
-			w.Header().Set("Last-Modified", "Tue, 01 Dec 2026 10:00:00 GMT")
+			w.Header().Set("ETag", `"`+strings.Repeat("a", maxETag)+`"`)
 			fmt.Fprint(w, "User-agent: *\nDisallow: /x\n")
 		case r.Header.Get("If-None-Match") == `"v1"`:
 			w.Header().Set("ETag", `"v1"`)
@@ -295,42 +296,73 @@ func TestFetchConditional(t *testing.T) {
 	})
 	ctx := context.Background()
 	o := func(host string) Origin { return Origin{Scheme: "https", Authority: host} }
-	v1 := Validator{ETag: `"v1"`, LastModified: "Tue, 01 Dec 2026 10:00:00 GMT"}
 
-	res, err := f.Fetch(ctx, o("example.com"), Validator{})
+	res, err := f.Fetch(ctx, o("example.com"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s := <-got; s != (seen{host: "example.com"}) {
 		t.Errorf("a first fetch sent %+v", s)
 	}
-	if res.Status != 200 || res.Validator != v1 {
-		t.Errorf("first fetch: %d, %+v", res.Status, res.Validator)
+	if res.Status != 200 || res.ETag != `"v1"` {
+		t.Errorf("first fetch: %d, ETag %s", res.Status, res.ETag)
 	}
 
-	res, err = f.Fetch(ctx, o("moved.example"), v1)
+	res, err = f.Fetch(ctx, o("example.com"), `"v1"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, host := range []string{"moved.example", "example.com"} {
-		if s := <-got; s != (seen{host, v1.ETag, v1.LastModified}) {
-			t.Errorf("a refetch sent %+v", s)
-		}
+	if s := <-got; s != (seen{host: "example.com", etag: `"v1"`}) {
+		t.Errorf("a refetch sent %+v", s)
 	}
-	if res.Status != http.StatusNotModified || len(res.Body) != 0 || res.Validator.ETag != `"v1"` ||
+	if res.Status != http.StatusNotModified || len(res.Body) != 0 || res.ETag != `"v1"` ||
 		!res.HasMaxAge || res.MaxAge != 2*time.Hour {
 		t.Errorf("refetch: %+v", res)
 	}
 
-	res, err = f.Fetch(ctx, o("long.example"), Validator{})
+	// Through a redirect: the ETag goes to the origin asked, not to the
+	// server it redirects to, whose file comes back whole and without one.
+	res, err = f.Fetch(ctx, o("moved.example"), `"v1"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Validator != (Validator{LastModified: v1.LastModified}) {
-		t.Errorf("an ETag over %d bytes was kept: %+v", maxValidator, res.Validator)
+	if s := <-got; s != (seen{host: "moved.example", etag: `"v1"`}) {
+		t.Errorf("a refetch sent the origin %+v", s)
 	}
-	if validator("a\x00b") != "" || validator("\xc3\xa9") != "" ||
-		validator(`W/"v 1"`) != `W/"v 1"` {
-		t.Error("validator keeps a byte a header can't carry, or drops a valid one")
+	if s := <-got; s != (seen{host: "example.com"}) {
+		t.Errorf("a refetch sent the server behind a redirect %+v", s)
+	}
+	if res.Status != 200 || res.ETag != "" || len(res.Body) == 0 {
+		t.Errorf("redirected refetch: %d, ETag %s, %d bytes", res.Status, res.ETag, len(res.Body))
+	}
+
+	res, err = f.Fetch(ctx, o("long.example"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ETag != "" {
+		t.Errorf("an ETag over %d bytes was kept", maxETag)
+	}
+	if keepable("a\x00b") != "" || keepable("\xc3\xa9") != "" || keepable(`W/"v 1"`) != `W/"v 1"` {
+		t.Error("keepable keeps a byte a header can't carry, or drops a valid one")
+	}
+}
+
+// A 304 answers the fetch that named a copy. A Location on it, as an origin
+// that sets one on every answer sends, doesn't make it a redirect.
+func TestFetchNotModifiedIsNoRedirect(t *testing.T) {
+	var requests atomic.Int32
+	f := gateway(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Location", "http://other.example/robots.txt")
+		w.WriteHeader(http.StatusNotModified)
+	})
+	res, err := f.Fetch(
+		context.Background(),
+		Origin{Scheme: "https", Authority: "example.com"},
+		`"v1"`,
+	)
+	if err != nil || res.Status != http.StatusNotModified || requests.Load() != 1 {
+		t.Errorf("Fetch = %+v, %v after %d requests; want the 304", res, err, requests.Load())
 	}
 }

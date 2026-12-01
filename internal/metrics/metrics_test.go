@@ -20,11 +20,7 @@ type fakeFetcher []struct {
 	err error
 }
 
-func (f *fakeFetcher) Fetch(
-	context.Context,
-	robots.Origin,
-	robots.Validator,
-) (robots.Result, error) {
+func (f *fakeFetcher) Fetch(context.Context, robots.Origin, string) (robots.Result, error) {
 	x := (*f)[0]
 	*f = (*f)[1:]
 	return x.r, x.err

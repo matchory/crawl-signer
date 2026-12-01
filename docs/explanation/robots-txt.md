@@ -58,10 +58,21 @@ fills the cache for the next request. Concurrent requests for the same origin sh
 run at once; a fetch that waits for one is crawl-signer's congestion, not the origin's failure, so it doesn't count as
 one. `crawl_signer_robots_fetches_in_flight` shows how many run.
 
-A fetch of a robots.txt crawl-signer already holds is conditional. It sends the `ETag` and `Last-Modified` the origin
-gave with that copy, as `If-None-Match` and `If-Modified-Since`. An origin whose file hasn't changed answers `304`
-without sending it again. crawl-signer then keeps the rules, counts them as fetched at that moment and starts a new
-`max-age`. A `304` to a fetch that named no copy is an error on the origin's side and counts as a failed fetch.
+A fetch of a robots.txt crawl-signer already holds is conditional, when the origin gave an `ETag` with it.
+crawl-signer sends that back as `If-None-Match`, and an origin whose file hasn't changed answers `304` without
+sending it again. crawl-signer then keeps the rules, counts them as fetched at that moment, and starts a new
+`max-age`: the one the `304` carries, or else the file's own.
+
+A `304` saves a download, and crawl-signer doesn't let it decide more than that:
+
+- Only the `ETag` counts, not `Last-Modified`. A file replaced by an older one keeps its newer date's `304`, and its
+  old rules with it.
+- The `ETag` is the origin's own. One from behind a redirect is neither kept nor sent, since the redirect can point
+  elsewhere next time, so a redirected robots.txt is always fetched whole.
+- A `304` to a fetch that named no copy is an error on the origin's side and counts as a failed fetch.
+- A 4xx to a conditional fetch, such as `412`, doesn't mean "no robots.txt". crawl-signer fetches the file to find
+  out.
+- A copy confirmed by `304`s alone is fetched whole once its file is 30 days old.
 
 ## Crawl-delay
 

@@ -29,10 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- A refetch of a robots.txt crawl-signer holds is conditional: it sends
-  `If-None-Match` and `If-Modified-Since`, and an origin that answers
-  `304` isn't asked to send the same file again. Such a fetch counts as
-  `3xx` in `crawl_signer_robots_fetch_total`.
+- A refetch of a robots.txt crawl-signer holds is conditional when the
+  origin gave an `ETag` with it: it sends `If-None-Match`, and an origin
+  that answers `304` isn't asked to send the same file again. Such a fetch
+  counts as `3xx` in `crawl_signer_robots_fetch_total`.
 - A JWK private key needs its public part `x`, as RFC 8037 requires. A JWK
   with only `d` was accepted before and now stops startup.
 - A request to Transit is a `PUT`, which Transit treats like the `POST`

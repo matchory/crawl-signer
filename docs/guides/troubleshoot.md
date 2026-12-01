@@ -109,4 +109,5 @@ It prints the reason and exits. The common ones:
 | `user_agent must contain robots_agent` | Site operators couldn't tell which robots.txt group applies to you |
 | `signing_key.keyid is …, but the private key's thumbprint is …` | The configured `keyid` belongs to another key; remove it or fix it |
 | `environment variable … is not set` | The data source's variable is missing from crawl-signer's environment |
+| `transit client: error encountered setting up default configuration: …` | A `VAULT_*` variable in crawl-signer's environment has a value that can't be used, such as a `VAULT_CACERT` that names a missing file. crawl-signer uses none of them: remove it |
 | `bind: address already in use` | Another process has [`metrics_listen`](../reference/config.md#metrics_listen) |

@@ -35,6 +35,9 @@ func TestLoadValid(t *testing.T) {
 			c.SignatureAgentFormByHost,
 		)
 	}
+	if c.LogFormat != LogText {
+		t.Errorf("log_format defaults to %q", c.LogFormat)
+	}
 	if c.DirectoryListen != "" {
 		t.Errorf("directory_listen defaults to %q", c.DirectoryListen)
 	}
@@ -115,6 +118,7 @@ func TestLoadRefuses(t *testing.T) {
 		{"signature_agent_form_by_host URL", `"robots_agent"`, `"signature_agent_form_by_host":{"https://example.com":"dictionary"},"robots_agent"`},
 		{"signature_agent_form_by_host IPv6", `"robots_agent"`, `"signature_agent_form_by_host":{"[2001:db8::1]":"dictionary"},"robots_agent"`},
 		{"signature_agent_form_by_host U-label", `"robots_agent"`, `"signature_agent_form_by_host":{"bücher.example":"dictionary"},"robots_agent"`},
+		{"log_format", `"robots_agent"`, `"log_format":"logfmt","robots_agent"`},
 		{"robots_cache_bytes", `"robots_cache_bytes":1048576`, `"robots_cache_bytes":0`},
 		{"scheme_header not a name", `"robots_agent"`, `"scheme_header":"x scheme","robots_agent"`},
 		{"refusal_header not a name", `"robots_agent"`, `"refusal_header":"x:refusal","robots_agent"`},

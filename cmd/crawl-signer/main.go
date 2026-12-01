@@ -66,7 +66,13 @@ func main() {
 		stop()
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "crawl-signer:", err)
+		// With log_format json, whatever reads the log gets this line as
+		// JSON too.
+		if _, ok := slog.Default().Handler().(*slog.JSONHandler); ok {
+			slog.Error("crawl-signer stopped", "err", err)
+		} else {
+			fmt.Fprintln(os.Stderr, "crawl-signer:", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -213,6 +219,9 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err
+	}
+	if cfg.LogFormat == config.LogJSON {
+		slog.SetDefault(jsonLogger(os.Stderr))
 	}
 
 	reg := prometheus.NewRegistry()

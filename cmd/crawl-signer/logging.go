@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"sync/atomic"
 
 	"github.com/matchory/crawl-signer/internal/sign"
 )
+
+// jsonLogger writes each log record to w as one JSON object, with the keys
+// time, level and msg, then the record's own.
+func jsonLogger(w io.Writer) *slog.Logger { return slog.New(slog.NewJSONHandler(w, nil)) }
 
 // loggedBackend logs when a key starts failing to sign and when it works
 // again: once per change, not once per request, so an outage of Transit is

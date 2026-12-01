@@ -72,8 +72,9 @@ is no way to flush the cache other than restarting crawl-signer.
 
 ## Configuration and keys
 
-crawl-signer reads its configuration at startup. A [reload](../reference/config.md#reload) reads `signing_key` and
-`published_keys` again, so a key rotation needs no restart; every other setting does. Two instances behind one Envoy
+crawl-signer reads its configuration at startup. A [reload](../reference/config.md#reload) reads `signing_key`,
+`published_keys` and the `Signature-Agent` forms again, so a key rotation or a change of form needs no restart; every
+other setting does. Two instances behind one Envoy
 cluster would avoid that, but each would pace the same origins on its own, which breaks Crawl-delay (E6).
 
 A reload happens on `SIGHUP`, or by itself when a file changes if you set
@@ -101,6 +102,13 @@ signs with and the [`published_keys`](../reference/config.md#published_keys), an
 no private part or Transit version for can't be listed: serve the directory from your site for that
 ([Become a verified bot](../guides/become-a-verified-bot.md#serve-it-yourself)). The JSON Web Keys carry no validity
 period; a key is listed while it is configured.
+
+## The Signature-Agent form
+
+`Signature-Agent` has [two forms](signatures.md#the-signature-agent-form). A request carries only one, and a verifier
+need not accept both. crawl-signer can't tell which verifier an origin uses. An origin behind a verifier of the other
+form fails every signature until you list it in
+[`signature_agent_form_by_host`](../reference/config.md#signature_agent_form_by_host) and reload.
 
 ## Signature components
 

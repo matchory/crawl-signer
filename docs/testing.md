@@ -87,7 +87,8 @@ origin for Docker's architecture, then starts, from `test/e2e/compose.yaml`:
 It runs three times: with a private key file, with a Transit key in OpenBao and a token from the environment, and
 with a Transit key in Vault. Each run
 checks that an allowed request arrives over TLS with a signature that both the test origin and Cloudflare's verifier
-accept, the configured identity and the caller's other headers, without those the route removes; that Cloudflare's
+accept, the configured identity and the caller's other headers, without those the route removes; that a host given
+the dictionary form of `Signature-Agent` gets a signature the test origin accepts; that Cloudflare's
 validator accepts the key directory; that a caller can't replace the signature, the `User-Agent` or the scheme; that
 robots.txt is applied through a 404, a 503 and a redirect, and `Crawl-delay` with a 429; that the rules refuse a POST,
 a body, another port and internal addresses; that Envoy's access log and the metrics record the verdicts; and that

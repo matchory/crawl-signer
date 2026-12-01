@@ -64,8 +64,8 @@ robots.txt, so a held origin gets no fetch) → `robots.Check` (skipped for inte
   matches no route without `x-forwarded-proto`. The end-to-end test catches this; unit tests don't.
 - Two authority forms (`internal/authority`): `Canonical` keys the caches; `Signature` is
   `@authority` and keeps a trailing dot, because Envoy forwards it as received.
-- `Signature-Agent` is the structured-string form (`"https://…"`, no `key` parameter): Cloudflare fails the
-  dictionary form of later drafts.
+- `Signature-Agent` defaults to the structured-string form (`"https://…"`, no `key` parameter): Cloudflare fails the
+  dictionary form of later drafts. `signature_agent_form` and `signature_agent_form_by_host` choose the dictionary.
 - A local key's keyid is its RFC 7638 thumbprint; a configured keyid that differs stops startup.
 - robots.txt fetches run on their own contexts and timeouts, so a caller giving up never poisons a cache. Time is
   injected (`now func() time.Time`); timeouts tests shorten are package variables.

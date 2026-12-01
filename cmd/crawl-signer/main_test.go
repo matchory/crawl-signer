@@ -289,6 +289,27 @@ func signed(
 	return set, keyid
 }
 
+// The configured forms reach the signer: the default, and each host's own.
+func TestSignatureAgent(t *testing.T) {
+	a := signatureAgent(config.Config{
+		SignatureAgent:     "https://bot.example.com",
+		SignatureAgentForm: config.FormDictionary,
+		SignatureAgentFormByHost: map[string]string{
+			"example.com": config.FormString,
+			"example.net": config.FormDictionary,
+		},
+	})
+	for host, want := range map[string]string{
+		"example.org":     `sig1="https://bot.example.com"`,
+		"www.example.com": `"https://bot.example.com"`,
+		"example.net":     `sig1="https://bot.example.com"`,
+	} {
+		if got := a.For(host).Header(); got != want {
+			t.Errorf("%s: Signature-Agent %s, want %s", host, got, want)
+		}
+	}
+}
+
 // run wires the parts together: a request through its socket comes back
 // with a signature that verifies against the key the keyid names, and the
 // health service answers.
@@ -524,6 +545,64 @@ func TestReload(t *testing.T) {
 	reload <- syscall.SIGHUP
 	if _, keyid := signed(t, conn, pub); keyid != want {
 		t.Errorf("keyid %q after reloads that failed, want %q", keyid, want)
+	}
+}
+
+// A reload applies the Signature-Agent forms the configuration has now, and
+// keeps the running ones when the file is no good.
+func TestReloadAppliesTheForms(t *testing.T) {
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	conn, path, reload := started(
+		t,
+		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
+	)
+	agent := func() string {
+		t.Helper()
+		for _, h := range answer(t, conn).GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders() {
+			if h.GetHeader().GetKey() == "signature-agent" {
+				return string(h.GetHeader().GetRawValue())
+			}
+		}
+		t.Fatal("no Signature-Agent")
+		return ""
+	}
+	if got := agent(); got != `"https://bot.example.com"` {
+		t.Fatalf("Signature-Agent %s before the reload", got)
+	}
+
+	config, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(old, replacement string) {
+		t.Helper()
+		next := strings.Replace(string(config), old, replacement, 1)
+		if next == string(config) {
+			t.Fatalf("no %s in the configuration", old)
+		}
+		if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reload <- syscall.SIGHUP
+		reload <- syscall.SIGHUP
+	}
+
+	write(
+		`"robots_agent"`,
+		`"signature_agent_form_by_host": {"example.com": "dictionary"}, "robots_agent"`,
+	)
+	if got := agent(); got != `sig1="https://bot.example.com"` {
+		t.Errorf("Signature-Agent %s after a reload gave the host the dictionary form", got)
+	}
+
+	write(`"robots_agent"`, `"signature_agent_form": "list", "robots_agent"`)
+	if got := agent(); got != `sig1="https://bot.example.com"` {
+		t.Errorf("Signature-Agent %s after a reload that failed", got)
+	}
+
+	write(`"robots_agent"`, `"signature_agent_form": "string", "robots_agent"`)
+	if got := agent(); got != `"https://bot.example.com"` {
+		t.Errorf("Signature-Agent %s after a reload took the host's form away", got)
 	}
 }
 

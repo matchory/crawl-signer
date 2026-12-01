@@ -16,7 +16,7 @@ changelog says so.
 | [Dynamic metadata](envoy-interface.md#dynamic-metadata) | The namespace `crawl`, its keys and their values. A release may add a key |
 | Internal listener | crawl-signer skips robots.txt only for listener metadata `crawl.internal = true` |
 | [Metrics](metrics.md) | Names, types and labels. A release may add a metric or a label value |
-| Signatures | The covered components, parameters and their order |
+| Signatures | The covered components, parameters and their order, for each [`signature_agent_form`](config.md#signature_agent_form) |
 | Key directory | The path, body and signature that [`directory_listen`](config.md#directory_listen) serves |
 | Guarantees | The compliance guarantees C1 to C4 and the integrity guarantees I1 to I5 in [Guarantees](guarantees.md). A release may add one or strengthen one, never weaken or remove one |
 | Release files | The binary names, `SHA256SUMS`, the container image `ghcr.io/matchory/crawl-signer:<version>` and the build provenance attestations that [Verify a release](../guides/verify-a-release.md) checks |
@@ -39,7 +39,7 @@ changelog says so.
 | OpenBao | 2.7, the version the end-to-end test runs |
 | Vault | 2.2, the version the end-to-end test runs |
 | Platforms | Linux on amd64 and arm64 |
-| Web Bot Auth | `Signature-Agent` as the structured string of [draft-meunier-http-message-signatures-directory-03](https://datatracker.ietf.org/doc/draft-meunier-http-message-signatures-directory/03/), not the dictionary form of later drafts; the end-to-end test checks it with Cloudflare's [`web-bot-auth`](https://crates.io/crates/web-bot-auth) 0.8 and the directory with [`http-signature-directory`](https://crates.io/crates/http-signature-directory) 0.8 |
+| Web Bot Auth | `Signature-Agent` as the structured string of [draft-meunier-http-message-signatures-directory-03](https://datatracker.ietf.org/doc/draft-meunier-http-message-signatures-directory/03/) by default, or as the dictionary of later drafts with [`signature_agent_form`](config.md#signature_agent_form). The end-to-end test checks the string form with Cloudflare's [`web-bot-auth`](https://crates.io/crates/web-bot-auth) 0.8 and the directory with [`http-signature-directory`](https://crates.io/crates/http-signature-directory) 0.8 |
 
 crawl-signer uses only Envoy's `ext_proc` API and Transit's `sign` and key-read endpoints. Other versions aren't
 tested.

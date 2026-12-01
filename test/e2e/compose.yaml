@@ -40,6 +40,8 @@ services:
           - slow.test
           - plain.test
           - busy.test
+          - dictionary.test
+          - www.dictionary.test
           - bot.example.com
 
   # The release image, built from the Dockerfile and make build's binary.

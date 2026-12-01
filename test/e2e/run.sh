@@ -125,7 +125,7 @@ build() {
   esac
   (cd "${root}" && make build GOARCH="${arch}" >/dev/null)
   (cd "${root}" && CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -o "${WORK}/origin" ./test/e2e/origin)
-  compose build cloudflare signer firewall >/dev/null
+  compose build cloudflare signer signer2 firewall >/dev/null
 }
 
 # Named-curve keys and SHA-256: LibreSSL, macOS's openssl, otherwise writes
@@ -139,7 +139,7 @@ certificates() {
     -keyout "${WORK}/origin.key" -out "${WORK}/origin.csr" 2>/dev/null
   openssl x509 -req -in "${WORK}/origin.csr" -CA "${WORK}/ca.crt" -CAkey "${WORK}/ca.key" \
     -CAcreateserial -sha256 -days 1 -out "${WORK}/origin.crt" \
-    -extfile <(printf 'subjectAltName=DNS:origin.test,DNS:norobots.test,DNS:broken.test,DNS:moved.test,DNS:slow.test,DNS:bot.example.com') 2>/dev/null
+    -extfile <(printf 'subjectAltName=DNS:origin.test,DNS:norobots.test,DNS:broken.test,DNS:moved.test,DNS:slow.test,DNS:dictionary.test,DNS:www.dictionary.test,DNS:bot.example.com') 2>/dev/null
   chmod 644 "${WORK}"/*.crt "${WORK}"/*.key
 }
 
@@ -166,6 +166,7 @@ signer_config() {
   "user_agent": "Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)",
   "from": "bot@example.com",
   "signature_agent": "https://bot.example.com",
+  "signature_agent_form_by_host": {"dictionary.test": "dictionary"},
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 1048576,
   "signing_key": $1${published}
@@ -247,6 +248,11 @@ run_checks() {
   x=$(base64 -d <"${WORK}/public-key" | openssl base64 -A | tr '+/' '-_' | tr -d '=')
   fetch http://origin.test/page
   check "Cloudflare's verifier accepts the signature" cloudflare_verifies "${x}"
+
+  # Guards: I3
+  fetch http://www.dictionary.test/page
+  check "a host given the dictionary form gets a signature that verifies" body_is '.signature == "valid"'
+  check "its Signature-Agent has the dictionary form" body_is '.agent_form == "dictionary"'
 
   # Guards: I4
   check "Cloudflare's validator accepts the key directory" cloudflare_validates_directory

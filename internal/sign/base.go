@@ -4,33 +4,82 @@ package sign
 
 import (
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
+
+	"github.com/matchory/crawl-signer/internal/authority"
 )
 
-// Agent is the Signature-Agent: the URL of the key directory. The header is
-// the structured string "<URL>" of
-// draft-meunier-http-message-signatures-directory-03, which is what
-// Cloudflare verifies; it fails the dictionary form of later drafts.
+// Agent is the Signature-Agent: the URL of the key directory, and the form
+// the header takes.
 type Agent struct {
 	URL string
+	// Dictionary sends the dictionary form of the later Web Bot Auth
+	// drafts, sig1="<URL>", covered as "signature-agent";key="sig1".
+	// Without it, the header is the structured string "<URL>" of
+	// draft-meunier-http-message-signatures-directory-03, which is what
+	// Cloudflare verifies: it fails the dictionary form.
+	Dictionary bool
+	// ByHost says whether a host and its subdomains get the dictionary
+	// form, in place of Dictionary. Its keys are canonical hostnames.
+	ByHost map[string]bool
+}
+
+// For returns the Agent as a request to sigAuthority sends it: in the form
+// ByHost gives the longest of the host and its parent domains, or else in
+// the form of Dictionary.
+func (a Agent) For(sigAuthority string) Agent {
+	out := Agent{URL: a.URL, Dictionary: a.Dictionary}
+
+	host := authority.Canonical("", sigAuthority)
+	if i := strings.LastIndexByte(host, ':'); i >= 0 {
+		host = host[:i]
+	}
+
+	// An address has no parent domains: 2.1 is none of 192.0.2.1.
+	_, err := netip.ParseAddr(host)
+	literal := err == nil
+
+	for {
+		if d, ok := a.ByHost[host]; ok {
+			out.Dictionary = d
+
+			return out
+		}
+
+		_, parent, ok := strings.Cut(host, ".")
+		if !ok || literal {
+			return out
+		}
+
+		host = parent
+	}
 }
 
 // Header returns the Signature-Agent header value.
 func (a Agent) Header() string {
+	if a.Dictionary {
+		return `sig1="` + a.URL + `"`
+	}
+
 	return `"` + a.URL + `"`
 }
 
 func (a Agent) component() string {
+	if a.Dictionary {
+		return `"signature-agent";key="sig1"`
+	}
+
 	return `"signature-agent"`
 }
 
 // Base returns the RFC 9421 signature base of a Web Bot Auth request
 // signature and the Signature-Input value.
-func Base(authority string, agent Agent, keyid string, created, expires int64) (string, string) {
+func Base(sigAuthority string, agent Agent, keyid string, created, expires int64) (string, string) {
 	base, params := Params{
 		Components: []Component{
-			{ID: `"@authority"`, Value: authority},
+			{ID: `"@authority"`, Value: sigAuthority},
 			{ID: agent.component(), Value: strconv.Quote(agent.URL)},
 		},
 		Created: created,

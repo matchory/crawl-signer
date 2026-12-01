@@ -48,6 +48,96 @@ func TestBaseString(t *testing.T) {
 	}
 }
 
+const wantDictionaryBase = `"@authority": example.com
+"signature-agent";key="sig1": "https://bot.example.com"
+"@signature-params": ("@authority" "signature-agent";key="sig1");created=1795425000;expires=1795425060;keyid="K";alg="ed25519";tag="web-bot-auth"`
+
+func TestBaseDictionary(t *testing.T) {
+	a := Agent{URL: "https://bot.example.com", Dictionary: true}
+	base, input := Base("example.com", a, "K", 1795425000, 1795425060)
+	if base != wantDictionaryBase {
+		t.Errorf("base:\n%s\nwant:\n%s", base, wantDictionaryBase)
+	}
+	_, params, _ := strings.Cut(wantDictionaryBase, `"@signature-params": `)
+	if input != "sig1="+params {
+		t.Errorf("input: got %q", input)
+	}
+	if h := a.Header(); h != `sig1="https://bot.example.com"` {
+		t.Errorf("header %q", h)
+	}
+}
+
+func TestAgentFor(t *testing.T) {
+	a := Agent{
+		URL: "https://bot.example.com",
+		ByHost: map[string]bool{
+			"example.com":     true,
+			"api.example.com": false,
+			"example.net":     true,
+			"2.1":             true,
+			"192.0.2.7":       true,
+		},
+	}
+	for authority, want := range map[string]bool{
+		"192.0.2.1":             false,
+		"192.0.2.7":             true,
+		"192.0.2.7:8080":        true,
+		"example.com":           true,
+		"example.com.":          true,
+		"example.com:8443":      true,
+		"www.example.com":       true,
+		"a.b.example.com":       true,
+		"api.example.com":       false,
+		"v1.api.example.com":    false,
+		"notexample.com":        false,
+		"example.com.evil.test": false,
+		"example.org":           false,
+		"[2001:db8::1]:8443":    false,
+	} {
+		got := a.For(authority)
+		if got.Dictionary != want || got.URL != a.URL {
+			t.Errorf("%s: dictionary %v, want %v", authority, got.Dictionary, want)
+		}
+	}
+
+	d := Agent{Dictionary: true, ByHost: map[string]bool{"example.com": false}}
+	if !d.For("example.org").Dictionary || d.For("www.example.com").Dictionary {
+		t.Error("a dictionary default with a string override")
+	}
+}
+
+// Guards: I3
+func TestSignatureVerifiesInTheFormOfItsHost(t *testing.T) {
+	fb, pub := newFake(t)
+	now := time.Unix(1795425007, 0)
+	a := Agent{URL: "https://bot.example.com", ByHost: map[string]bool{"example.net": true}}
+	s := NewSigner(fb, a, "K", func() time.Time { return now })
+
+	for authority, want := range map[string]string{
+		"example.com":     wantStringBase,
+		"www.example.net": strings.Replace(wantDictionaryBase, "example.com", "www.example.net", 1),
+	} {
+		hs, err := s.Headers(context.Background(), authority)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := hmap(hs)
+		_, params, _ := strings.Cut(want, `"@signature-params": `)
+		if m["Signature-Input"] != "sig1="+params {
+			t.Errorf("%s: Signature-Input %q", authority, m["Signature-Input"])
+		}
+		if wantAgent := a.For(authority).Header(); m["Signature-Agent"] != wantAgent {
+			t.Errorf("%s: Signature-Agent %q, want %q", authority, m["Signature-Agent"], wantAgent)
+		}
+		sig, err := base64.StdEncoding.DecodeString(
+			strings.TrimSuffix(strings.TrimPrefix(m["Signature"], "sig1=:"), ":"),
+		)
+		if err != nil || !ed25519.Verify(pub, []byte(want), sig) {
+			t.Errorf("%s: the signature doesn't verify over its base (%v)", authority, err)
+		}
+	}
+}
+
 type fakeBackend struct {
 	priv    ed25519.PrivateKey
 	calls   atomic.Int32

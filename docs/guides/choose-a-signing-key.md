@@ -104,8 +104,9 @@ signature's `keyid` there:
 4. Once no signature with the old `keyid` is valid, 60 seconds later, remove it from `published_keys` and reload.
 
 A [reload](../reference/config.md#reload) keeps the robots.txt cache and each origin's pacing, which a restart
-[forgets](../explanation/limitations.md#restarts). After each one, check the log: `crawl-signer reloaded its keys`
-names the `keyid` now signing, and `reload failed; the running keys stay` gives the reason nothing changed.
+[forgets](../explanation/limitations.md#restarts). After each one, check the log:
+`crawl-signer reloaded its keys and Signature-Agent forms` names the `keyid` now signing, and
+`reload failed; the running keys and Signature-Agent forms stay` gives the reason nothing changed.
 
 Where nothing can send the signal, such as a container image without a shell, or where a secret manager replaces the
 key file on its own schedule, set

@@ -32,12 +32,20 @@ The Web Bot Auth drafts changed how `Signature-Agent` is written:
 - draft-meunier-http-message-signatures-directory-03 makes it a structured string, `"https://bot.example.com"`,
   covered as `"signature-agent"`;
 - later drafts make it a dictionary, `sig1="https://bot.example.com"`, covered as
-  `"signature-agent";key="sig1"`, so one request can name several agents.
+  `"signature-agent";key="sig1"`, so one request can name several agents. The working group's
+  [draft-ietf-webbotauth-httpsig-protocol-01](https://datatracker.ietf.org/doc/draft-ietf-webbotauth-httpsig-protocol/01/)
+  requires a signer to send this form, and lets a verifier still accept the string.
 
-Cloudflare's verifier
+A request carries one form or the other, and a verifier need not accept both. Cloudflare's verifier
 [implements the first](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/) and fails
-a request in the dictionary form, or with any `key` parameter, so crawl-signer sends the string form. If you register
-with another verifier, check that it accepts it.
+a request in the dictionary form, or with any `key` parameter. A verifier that follows the later drafts expects the
+dictionary. No request satisfies both.
+
+crawl-signer sends the string form unless you set
+[`signature_agent_form`](../reference/config.md#signature_agent_form) to `dictionary`. If you register with
+verifiers that differ, name the origins behind the other one in
+[`signature_agent_form_by_host`](../reference/config.md#signature_agent_form_by_host). crawl-signer can't tell which
+verifier an origin uses, so you have to keep that list yourself.
 
 ## Caching
 

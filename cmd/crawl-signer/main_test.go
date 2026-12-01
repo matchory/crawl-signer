@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -287,6 +290,33 @@ func signed(
 	}
 
 	return set, keyid
+}
+
+// With log_format json, a record is one JSON object with the time, the
+// level, the message and its own keys, and run logs that way.
+func TestJSONLog(t *testing.T) {
+	var out bytes.Buffer
+	jsonLogger(&out).Warn("signing fails", "key", "signing_key", "err", errors.New("down"))
+	var rec map[string]any
+	if err := json.Unmarshal(out.Bytes(), &rec); err != nil {
+		t.Fatalf("%v: %s", err, out.String())
+	}
+	if rec["time"] == nil || rec["level"] != "WARN" || rec["msg"] != "signing fails" ||
+		rec["key"] != "signing_key" || rec["err"] != "down" {
+		t.Errorf("record %v", rec)
+	}
+
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	started(
+		t,
+		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
+		`, "log_format": "json"`,
+	)
+	if _, ok := slog.Default().Handler().(*slog.JSONHandler); !ok {
+		t.Errorf("run logs with %T", slog.Default().Handler())
+	}
 }
 
 // The configured forms reach the signer: the default, and each host's own.

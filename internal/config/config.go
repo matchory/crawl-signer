@@ -57,6 +57,9 @@ type Config struct {
 	// configuration or key file, and reloads the keys when it finds one.
 	// Zero never looks: a reload then needs SIGHUP.
 	ReloadIntervalSeconds int `json:"reload_interval_seconds"`
+	// LogFormat is how crawl-signer writes its log: "text" (the default)
+	// or "json".
+	LogFormat string `json:"log_format"`
 	// PublishedKeys are listed in the key directory beside SigningKey, and
 	// sign it, but sign no request: the next key before a rotation, or the
 	// last one after it.
@@ -102,6 +105,12 @@ const (
 	FormDictionary = "dictionary"
 )
 
+// The formats of the log.
+const (
+	LogText = "text"
+	LogJSON = "json"
+)
+
 // DefaultMaxCrawlDelaySeconds is the Crawl-delay cap when none is configured.
 const DefaultMaxCrawlDelaySeconds = 60
 
@@ -141,6 +150,10 @@ func Load(path string) (Config, error) {
 
 	if c.SignatureAgentForm == "" {
 		c.SignatureAgentForm = FormString
+	}
+
+	if c.LogFormat == "" {
+		c.LogFormat = LogText
 	}
 
 	if c.MaxCrawlDelaySeconds == 0 {
@@ -266,10 +279,15 @@ func (c Config) validate() error {
 	return c.validateReloads()
 }
 
-// validateForms checks the Signature-Agent form, and that each host given
-// one of its own is written the way a request's host is compared with it: a
-// lowercase DNS name in its A-label form, without a port or a trailing dot.
+// validateForms checks the log format and the Signature-Agent form, and that
+// each host given a form of its own is written the way a request's host is
+// compared with it: a lowercase DNS name in its A-label form, without a port
+// or a trailing dot.
 func (c Config) validateForms() error {
+	if c.LogFormat != LogText && c.LogFormat != LogJSON {
+		return errors.New(`config: log_format must be "text" or "json"`)
+	}
+
 	if !form(c.SignatureAgentForm) {
 		return errors.New(`config: signature_agent_form must be "string" or "dictionary"`)
 	}

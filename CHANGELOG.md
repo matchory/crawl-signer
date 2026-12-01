@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every cached origin, with `SIGUSR1`. Until now only a restart did that.
 - `admin_listen`: a listener for the metrics and the request that fetches
   a robots.txt again. `metrics_listen` stays, and serves only the metrics.
+- `log_format`: `json` writes each log line as a JSON object, for a log
+  collector that parses them. The default, `text`, is the format until now.
 - `signature_agent_form`: `dictionary` sends `Signature-Agent` in the
   dictionary form of the later Web Bot Auth drafts, for verifiers that
   expect it. The default, `string`, is the form sent until now, the one

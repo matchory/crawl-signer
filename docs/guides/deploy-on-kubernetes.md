@@ -111,7 +111,7 @@ Delete `caller`, `stranger`, `web` and the `web` Service when you're done.
   `kubectl -n crawl-gateway rollout restart deployment/crawl-gateway`, or add `"reload_interval_seconds": 30` to the
   ConfigMap. With [that setting](../reference/config.md#reload_interval_seconds), crawl-signer
   [reloads](../reference/config.md#reload) its keys a minute or two after you change the Secret, and the pod keeps
-  running. Its log then shows `crawl-signer reloaded its keys`.
+  running. Its log then shows `crawl-signer reloaded its keys and Signature-Agent forms`.
 - **A mistake in the ConfigMap restarts the pod.** The probes read the configuration file, so they fail once it no
   longer parses, and the restarted container can't start with it either. To keep the pod running until you fix
   the file, make both probes ask the socket instead:

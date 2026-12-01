@@ -160,6 +160,19 @@ func TestLoadSignatureAgentForms(t *testing.T) {
 	}
 }
 
+// A reload that keeps failing logs its error once while the text stays the
+// same, so several bad hosts must give the same error every time.
+func TestLoadNamesTheSameBadHostEveryTime(t *testing.T) {
+	path := write(t, strings.Replace(valid, `"robots_agent"`,
+		`"signature_agent_form_by_host":{"B.example":"string","A.example":"string",`+
+			`"D.example":"string","C.example":"string"},"robots_agent"`, 1))
+	for range 20 {
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), `"A.example"`) {
+			t.Fatalf("got %v, want the error to name A.example", err)
+		}
+	}
+}
+
 func TestLoadHeaderNames(t *testing.T) {
 	c, err := Load(write(t, strings.Replace(valid, `"robots_agent"`,
 		`"scheme_header":"X-Route-Scheme","refusal_header":"X-Refusal","robots_agent"`, 1)))

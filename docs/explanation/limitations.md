@@ -105,8 +105,8 @@ period; a key is listed while it is configured.
 
 ## The Signature-Agent form
 
-A verifier accepts `Signature-Agent` in one of [two forms](signatures.md#the-signature-agent-form), and a request
-carries only one. crawl-signer can't tell which verifier an origin uses. An origin behind a verifier of the other
+`Signature-Agent` has [two forms](signatures.md#the-signature-agent-form). A request carries only one, and a verifier
+need not accept both. crawl-signer can't tell which verifier an origin uses. An origin behind a verifier of the other
 form fails every signature until you list it in
 [`signature_agent_form_by_host`](../reference/config.md#signature_agent_form_by_host) and reload.
 

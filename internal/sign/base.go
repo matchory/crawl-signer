@@ -4,6 +4,7 @@ package sign
 
 import (
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -36,6 +37,10 @@ func (a Agent) For(sigAuthority string) Agent {
 		host = host[:i]
 	}
 
+	// An address has no parent domains: 2.1 is none of 192.0.2.1.
+	_, err := netip.ParseAddr(host)
+	literal := err == nil
+
 	for {
 		if d, ok := a.ByHost[host]; ok {
 			out.Dictionary = d
@@ -44,7 +49,7 @@ func (a Agent) For(sigAuthority string) Agent {
 		}
 
 		_, parent, ok := strings.Cut(host, ".")
-		if !ok {
+		if !ok || literal {
 			return out
 		}
 

@@ -76,7 +76,8 @@ systemctl reload crawl-signer    # or: kill -HUP <pid>, docker compose kill -s H
 - A signature made with the old key or in the old form is no longer sent: the first request to each authority after
   a reload is signed again.
 
-crawl-signer logs `crawl-signer reloaded its keys` with the new `keyid`, and counts every reload in
+crawl-signer logs `crawl-signer reloaded its keys and Signature-Agent forms` with the `keyid` now signing, and counts
+every reload in
 [`crawl_signer_reloads_total`](metrics.md) as `ok` or `error`.
 
 With [`reload_interval_seconds`](#reload_interval_seconds), crawl-signer reloads by itself when the configuration
@@ -159,7 +160,7 @@ How `Signature-Agent` is sent and covered by the signature.
 | `string` | `"https://bot.example.com"` | `"signature-agent"` |
 | `dictionary` | `sig1="https://bot.example.com"` | `"signature-agent";key="sig1"` |
 
-The two forms come from different revisions of the Web Bot Auth drafts, and a verifier accepts one of them.
+The two forms come from different revisions of the Web Bot Auth drafts, and a verifier need not accept both.
 [Signatures](../explanation/signatures.md#the-signature-agent-form) explains which.
 
 ## `signature_agent_form_by_host`

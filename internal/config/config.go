@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/matchory/crawl-signer/internal/authority"
@@ -269,15 +271,18 @@ func (c Config) validateForms() error {
 		return errors.New(`config: signature_agent_form must be "string" or "dictionary"`)
 	}
 
-	for host, f := range c.SignatureAgentFormByHost {
+	// In order: a reload that keeps failing logs its error once, as long as
+	// the error stays the same.
+	for _, host := range slices.Sorted(maps.Keys(c.SignatureAgentFormByHost)) {
 		if host == "" || strings.ContainsAny(host, ":[") || authority.Canonical("", host) != host {
 			return fmt.Errorf(
-				"config: signature_agent_form_by_host: %q is not a lowercase hostname without a port",
+				"config: signature_agent_form_by_host: %q must be a lowercase hostname, "+
+					"an internationalized one in its xn-- form, without a port, a trailing dot or a wildcard",
 				host,
 			)
 		}
 
-		if !form(f) {
+		if f := c.SignatureAgentFormByHost[host]; !form(f) {
 			return fmt.Errorf(
 				`config: signature_agent_form_by_host: %q must be "string" or "dictionary"`,
 				host,

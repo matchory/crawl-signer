@@ -432,7 +432,7 @@ func (r *reloader) reload(retry bool) {
 	r.count(err == nil)
 	if err != nil {
 		if !retry || err.Error() != r.failure {
-			slog.Error("reload failed; the running keys stay", "err", err)
+			slog.Error("reload failed; the running keys and Signature-Agent forms stay", "err", err)
 		}
 		r.failure = err.Error()
 	} else {
@@ -528,7 +528,7 @@ func reloaded(
 	if err != nil {
 		return reloadedKeys{}, err
 	}
-	slog.Info("crawl-signer reloaded its keys", "keyid", k.keyid)
+	slog.Info("crawl-signer reloaded its keys and Signature-Agent forms", "keyid", k.keyid)
 
 	return reloadedKeys{keyed: k, cfg: cfg}, nil
 }

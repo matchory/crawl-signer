@@ -126,8 +126,11 @@ limit what a bot may ask for.
 Relies on: E4.
 
 The signature covers `@authority` as Envoy forwards it, lowercased and without the scheme's default port, and the
-`Signature-Agent` header. A byte outside visible ASCII in the authority refuses the request, so a caller can't add a
-line to the signed text. A signature is created on a 30-second boundary and expires 60 seconds after it. It is renewed
+`Signature-Agent` header. In the [dictionary form](config.md#signature_agent_form) it covers the member `sig1` of
+that header, the one crawl-signer sets, and no member added on the way. A byte outside visible ASCII in the
+authority refuses the request, so a caller can't add a line to the signed text.
+
+A signature is created on a 30-second boundary and expires 60 seconds after it. It is renewed
 in the background from 20 seconds before it expires, and a request waits for the renewal from 10 seconds before, so
 a request leaves with a signature valid for at least 10 more seconds. While the key fails to sign, the cached
 signature is still sent until it expires, with less time left, as I1 says.

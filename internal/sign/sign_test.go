@@ -74,9 +74,14 @@ func TestAgentFor(t *testing.T) {
 			"example.com":     true,
 			"api.example.com": false,
 			"example.net":     true,
+			"2.1":             true,
+			"192.0.2.7":       true,
 		},
 	}
 	for authority, want := range map[string]bool{
+		"192.0.2.1":             false,
+		"192.0.2.7":             true,
+		"192.0.2.7:8080":        true,
 		"example.com":           true,
 		"example.com.":          true,
 		"example.com:8443":      true,

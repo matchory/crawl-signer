@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cloudflare verifies.
 - `signature_agent_form_by_host` gives single origins, and their
   subdomains, the other form, so one gateway can crawl origins behind
-  verifiers that differ. A reload applies a change to either setting.
+  verifiers that differ. A reload applies a change to either setting, and
+  its two log messages name the forms beside the keys.
 - `reload_interval_seconds`: crawl-signer reloads its keys by itself when
   its configuration file or a key file changes, so a container without a
   shell needs no `SIGHUP`. A reload that fails is tried again at every

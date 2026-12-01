@@ -44,6 +44,7 @@ and prints which. A change takes effect at the next start, except to the keys, w
 | [`published_keys`](#published_keys) | list of keys | no | none |
 | [`max_crawl_delay_seconds`](#max_crawl_delay_seconds) | integer, seconds | no | `60` |
 | [`max_retry_after_seconds`](#max_retry_after_seconds) | integer, seconds | no | `3600` |
+| [`reload_interval_seconds`](#reload_interval_seconds) | integer, seconds | no | `0`: reload only on `SIGHUP` |
 | [`scheme_header`](#scheme_header) | header name | no | `x-crawl-scheme` |
 | [`refusal_header`](#refusal_header) | header name | no | `x-crawl-gateway-refusal` |
 | [`skip_robots_txt`](#skip_robots_txt) | boolean | no | `false` |
@@ -70,7 +71,11 @@ systemctl reload crawl-signer    # or: kill -HUP <pid>, docker compose kill -s H
 - A signature made with the old key is no longer sent: the first request to each authority after a reload is signed
   with the new one.
 
-crawl-signer logs `crawl-signer reloaded its keys` with the new `keyid`.
+crawl-signer logs `crawl-signer reloaded its keys` with the new `keyid`, and counts every reload in
+[`crawl_signer_reloads_total`](metrics.md) as `ok` or `error`.
+
+With [`reload_interval_seconds`](#reload_interval_seconds), crawl-signer reloads by itself when the configuration
+file or a key file changes.
 
 ## `listen`
 
@@ -176,6 +181,21 @@ with `Crawl-delay: 86400` would otherwise allow one request a day.
 The longest an origin's `Retry-After` on a `429` or `503` holds requests to it, at most `604800` (a week); `0` means
 the default. A site that
 asks for a day still gets requests after an hour, and can ask again.
+
+## `reload_interval_seconds`
+
+| Type | Default |
+| --- | --- |
+| integer, seconds | `0`: never |
+
+How often crawl-signer looks at the configuration file and the private key files it names. When one of them has
+changed, it [reloads](#reload) the keys, as on `SIGHUP`. At most `86400` (a day).
+
+A reload that fails is tried again at every interval until one succeeds. crawl-signer logs why once, and counts
+every try in [`crawl_signer_reloads_total`](metrics.md).
+
+crawl-signer looks at files only. To sign with another version of a Transit key, change `version` in the
+configuration file. [Rotate the key](../guides/choose-a-signing-key.md#rotate-the-key) says when to set this.
 
 ## `scheme_header`
 

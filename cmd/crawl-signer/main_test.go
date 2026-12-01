@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -164,7 +166,11 @@ func TestDirectoryKeys(t *testing.T) {
 // signing_key and returns a connection to its socket, the config's path and
 // the channel a reload is asked on. A send on it returns once run has taken
 // it, so a second send returns once the first reload is done.
-func started(t *testing.T, signingKey string) (*grpc.ClientConn, string, chan<- os.Signal) {
+func started(
+	t *testing.T,
+	signingKey string,
+	extra ...string,
+) (*grpc.ClientConn, string, chan<- os.Signal) {
 	t.Helper()
 	// os.MkdirTemp, not t.TempDir: macOS limits a socket path to 104 bytes.
 	dir, err := os.MkdirTemp("", "run") //nolint:usetesting // see above
@@ -181,7 +187,7 @@ func started(t *testing.T, signingKey string) (*grpc.ClientConn, string, chan<- 
   "signature_agent": "https://bot.example.com",
   "robots_agent": "ExampleBot",
   "skip_robots_txt": true,
-  "signing_key": `+signingKey+`
+  "signing_key": `+signingKey+strings.Join(extra, "")+`
 }`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -215,14 +221,9 @@ func started(t *testing.T, signingKey string) (*grpc.ClientConn, string, chan<- 
 	return conn, path, reload
 }
 
-// signed sends a request for example.com over conn and returns the headers
-// crawl-signer sets and the keyid in its metadata, after checking that the
-// signature verifies with pub.
-func signed(
-	t *testing.T,
-	conn *grpc.ClientConn,
-	pub ed25519.PublicKey,
-) (map[string]string, string) {
+// answer sends a request for example.com over conn and returns crawl-signer's
+// answer to its headers.
+func answer(t *testing.T, conn *grpc.ClientConn) *extprocv3.ProcessingResponse {
 	t.Helper()
 	stream, err := extprocv3.NewExternalProcessorClient(conn).Process(t.Context())
 	if err != nil {
@@ -245,6 +246,20 @@ func signed(
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	return resp
+}
+
+// signed sends a request for example.com over conn and returns the headers
+// crawl-signer sets and the keyid in its metadata, after checking that the
+// signature verifies with pub.
+func signed(
+	t *testing.T,
+	conn *grpc.ClientConn,
+	pub ed25519.PublicKey,
+) (map[string]string, string) {
+	t.Helper()
+	resp := answer(t, conn)
 	set := map[string]string{}
 	for _, h := range resp.GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders() {
 		set[h.GetHeader().GetKey()] = string(h.GetHeader().GetRawValue())
@@ -284,8 +299,24 @@ func TestRunServes(t *testing.T) {
 		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
 	)
 
-	if err := healthcheck(path); err != nil {
+	if err := healthcheck(path, ""); err != nil {
 		t.Errorf("healthcheck: %v", err)
+	}
+
+	// With the socket named, the probe reads no file: a configuration that
+	// was changed and no longer parses doesn't fail it.
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := healthcheck(path, cfg.Listen); err != nil {
+		t.Errorf("healthcheck by socket: %v", err)
+	}
+	if err := healthcheck(path, ""); err == nil {
+		t.Error("healthcheck by a configuration that doesn't parse: want error")
 	}
 
 	set, keyid := signed(t, conn, testPublic(t))
@@ -294,6 +325,144 @@ func TestRunServes(t *testing.T) {
 	}
 	if keyid != testKeyID {
 		t.Errorf("keyid %q, want %q", keyid, testKeyID)
+	}
+}
+
+// With reload_interval_seconds, a key file that changed is found and its key
+// signs, without a signal; a file that is no key leaves the running key.
+func TestReloadOnChange(t *testing.T) {
+	reloadUnit = 10 * time.Millisecond
+	t.Cleanup(func() { reloadUnit = time.Second })
+
+	key := filepath.Join(t.TempDir(), "key")
+	write := func(content string) {
+		t.Helper()
+		// Replaced, not rewritten, so no reload reads half a file.
+		if err := os.WriteFile(key+".new", []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(key+".new", key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(testKey)
+	conn, _, _ := started(
+		t,
+		`{"private_key": {"filename": "`+key+`"}}`,
+		`, "reload_interval_seconds": 1`,
+	)
+	if _, keyid := signed(t, conn, testPublic(t)); keyid != testKeyID {
+		t.Fatalf("keyid %q before the change", keyid)
+	}
+
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	write(
+		`{"kty":"OKP","crv":"Ed25519","d":"` + base64.RawURLEncoding.EncodeToString(
+			priv.Seed(),
+		) + `","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`,
+	)
+	want := thumbprint(t, pub)
+	keyid := func() string {
+		md := answer(t, conn).GetDynamicMetadata().GetFields()["crawl"].GetStructValue().GetFields()
+		return md["keyid"].GetStringValue()
+	}
+	for range 200 {
+		if keyid() == want {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, got := signed(t, conn, pub); got != want {
+		t.Fatalf("keyid %q after the file changed, want %q", got, want)
+	}
+
+	write("nope")
+	time.Sleep(20 * reloadUnit)
+	if _, got := signed(t, conn, pub); got != want {
+		t.Errorf("keyid %q after the file became no key, want %q", got, want)
+	}
+}
+
+// A file that changes while a reload reads the files is found at the next
+// tick: the reload saw the file from before, or half of it.
+func TestReloadFindsAChangeDuringIt(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key")
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(key, []byte(testKey), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{
+  "listen": "/nonexistent",
+  "user_agent": "ExampleBot/1.0",
+  "signature_agent": "https://bot.example.com",
+  "skip_robots_txt": true,
+  "signing_key": {"private_key": {"filename": "`+key+`"}}
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := &reloader{path: path, cfg: cfg, count: func(bool) {}}
+	r.build = func(config.Config) (keyed, error) {
+		if err := os.WriteFile(key, []byte("another key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return keyed{}, errors.New("half a key")
+	}
+	r.reload(false)
+	if fingerprint(path, r.cfg) == r.seen {
+		t.Error("a file that changed during a reload counts as seen")
+	}
+}
+
+// A reload that failed is tried again at the next tick, without a file
+// changing: what failed it, such as a Transit that didn't answer, may have
+// passed. Once it succeeds, a tick reloads only for a change again.
+func TestTickRetriesAFailedReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{
+  "listen": "/nonexistent",
+  "user_agent": "ExampleBot/1.0",
+  "signature_agent": "https://bot.example.com",
+  "skip_robots_txt": true,
+  "signing_key": {"private_key": {"inline_string": "a key"}}
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	builds, counted := 0, []bool{}
+	r := &reloader{
+		path: path, cfg: cfg, srv: &swapServer{}, dir: &swapDirectory{},
+		count: func(ok bool) { counted = append(counted, ok) },
+		build: func(config.Config) (keyed, error) {
+			if builds++; builds == 1 {
+				return keyed{}, errors.New("transit: no answer")
+			}
+			return keyed{}, nil
+		},
+	}
+	r.reload(false)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	tick, done := make(chan time.Time), make(chan error)
+	go func() { done <- serve(ctx, nil, nil, tick, r) }()
+	// Three ticks: the second is taken once the first is done with.
+	for range 3 {
+		tick <- time.Time{}
+	}
+	cancel()
+	<-done
+
+	if builds != 2 || !slices.Equal(counted, []bool{false, true}) {
+		t.Errorf("%d reloads, counted %v; want the failed one and one retry", builds, counted)
 	}
 }
 

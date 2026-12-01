@@ -184,12 +184,14 @@ setup_file() {
   signer_config '{"private_key": {"filename": "/e2e/signing.pem"}}' \
     '[{"private_key": {"filename": "/e2e/next/signing.pem"}}]'
   directory_keys=2
+  transit_service=""
 }
 
 # transit SERVICE CLI: a Transit key in OpenBao or Vault; crawl-signer
 # reads the token from its environment.
 transit() {
   local service=$1 cli=$2 keyid
+  transit_service=${service}
   compose up --detach --wait "${service}" >/dev/null
   for _ in $(seq 50); do
     compose exec -T "${service}" "${cli}" status >/dev/null 2>&1 && break
@@ -346,7 +348,60 @@ run_checks() {
       grep -q "^crawl_signer_requests_total{verdict=\"robots\"} [1-9]"'
   check "the health check passes" compose exec -T signer /crawl-signer -config "${SIGNER_CONFIG}" -healthcheck
   check "crawl-signer finds Envoy's configuration to meet E1" check_envoy
+}
 
+# run_reload_checks: a rotation's swap on the running crawl-signer. The
+# signing key and the published key trade places in the configuration, which
+# keeps its length: see signer_config for why that matters.
+run_reload_checks() {
+  local config="${WORK}/${SIGNER_CONFIG#/e2e/}" swapped next_x
+  swapped=$(sed -e 's|"/e2e/signing.pem"|"@"|' -e 's|"/e2e/next/signing.pem"|"/e2e/signing.pem"|' \
+    -e 's|"@"|"/e2e/next/signing.pem"|' "${config}")
+  cat >"${config}" <<<"${swapped}"
+  compose kill --signal HUP signer >/dev/null
+  next_x=$(base64 -d <"${WORK}/next/public-key" | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+
+  # Guards: I3
+  check "SIGHUP makes crawl-signer read its keys again" reloaded
+  fetch http://origin.test/page
+  check "the next request is signed with the key that was published" cloudflare_verifies "${next_x}"
+  check "the directory still lists both keys, each signing it" directory_lists 2
+  check "Cloudflare's validator still accepts it" cloudflare_validates_directory
+}
+# reloaded: crawl-signer logged that it reloaded its keys. The log is read
+# whole first, as rejected reads its listing.
+reloaded() {
+  local logs
+  for _ in $(seq 20); do
+    logs=$(compose logs --no-color signer 2>/dev/null) && grep -q 'reloaded its keys' <<<"${logs}" && return
+    sleep 0.5
+  done
+  return 1
+}
+
+# run_outage_checks: the Transit server stops answering, and answers again.
+run_outage_checks() {
+  # Guards: I1
+  # This request leaves a signature for origin.test that is valid for at
+  # least 10 more seconds. plain.test. with its trailing dot has none: its
+  # robots.txt is cached under the name without the dot, its signature isn't.
+  fetch http://origin.test/page
+  compose pause "${transit_service}" >/dev/null
+  fetch http://origin.test/page
+  check "with the signing key unreachable, a cached signature is still sent" body_is '.signature == "valid"'
+  fetch http://plain.test./page -H 'X-Crawl-Scheme: http'
+  check "an authority without a signature is refused, not sent unsigned" refused 503 signing
+  compose unpause "${transit_service}" >/dev/null
+  sleep 6 # crawl-signer asks the key again for a failed authority after 5 seconds.
+  fetch http://plain.test./page -H 'X-Crawl-Scheme: http'
+  check "once the key answers again, the request is signed" body_is '.signature == "valid"'
+  check "metrics count the failed calls to the key" bash -c \
+    'docker compose --file compose.yaml exec -T client curl -sS http://signer:9100/metrics |
+      grep -q "^crawl_signer_sign_total{result=\"error\"} [1-9]"'
+}
+
+# run_down_check: crawl-signer itself stops.
+run_down_check() {
   # Guards: I1
   compose stop signer >/dev/null
   fetch http://origin.test/page
@@ -418,6 +473,12 @@ for key in file transit vault; do
   "setup_${key}"
   start
   run_checks
+  if [[ -n ${transit_service} ]]; then
+    run_outage_checks
+  else
+    run_reload_checks
+  fi
+  run_down_check
   compose down --volumes --timeout 1 >/dev/null 2>&1
 done
 

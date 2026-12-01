@@ -17,11 +17,12 @@ format, along with the Go runtime's and the process's standard metrics (`go_*`, 
 | `crawl_signer_robots_cache_bytes` | gauge | | Estimated size of the cached rules, against [`robots_cache_bytes`](config.md#robots_cache_bytes) |
 | `crawl_signer_sign_total` | counter | `result` | Calls to the signing key, by `ok` or `error`, for requests and the key directory |
 | `crawl_signer_sign_seconds` | histogram | | Duration of calls to the signing key |
+| `crawl_signer_reloads_total` | counter | `result` | [Reloads](config.md#reload) of the keys, by `ok` or `error`. After an `error` the keys from before still sign |
 | `crawl_signer_build_info` | gauge | `version` | Always `1`; the label names the running release |
 
-`crawl_signer_sign_total` has both labels from the start, and `crawl_signer_requests_total` every verdict, so a
-`rate()` sees the first error or refusal. A call to the signing
-key happens once per authority and signature window, not once per request: see
+`crawl_signer_sign_total` and `crawl_signer_reloads_total` have both labels from the start, and
+`crawl_signer_requests_total` every verdict, so a `rate()` sees the first error or refusal. A call to the signing key
+happens once per authority and signature window, not once per request: see
 [Signatures](../explanation/signatures.md#caching).
 
 Envoy's own statistics complement these: `ext_proc` errors and timeouts appear under
@@ -33,4 +34,5 @@ decision time: a stream lasts until the origin answers.
 crawl-signer serves the gRPC health service (`grpc.health.v1.Health`) on its socket. It answers `SERVING` from the
 moment it accepts requests, which is after the signing key or Transit answered, and `NOT_SERVING` once it stops. For
 a container without a shell, `crawl-signer -config <file> -healthcheck` asks it and exits `0` when it serves, as
-`examples/compose.yaml` does.
+`examples/compose.yaml` does. That command fails when the file no longer parses.
+`crawl-signer -healthcheck -socket <path>` asks the socket at `<path>` without reading a file.

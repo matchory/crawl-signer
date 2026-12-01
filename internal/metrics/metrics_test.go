@@ -53,6 +53,9 @@ func TestMetrics(t *testing.T) {
 	m.Verdict("ok", time.Millisecond)
 	m.Verdict("robots", time.Millisecond)
 	m.Verdict("ok", 2*time.Second)
+	m.Reload(true)
+	m.Reload(false)
+	m.Reload(true)
 	m.BuildInfo("v1.2.3")
 
 	_, size := c.Stats()
@@ -100,6 +103,10 @@ crawl_signer_robots_fetch_total{outcome="error"} 1
 # TYPE crawl_signer_sign_total counter
 crawl_signer_sign_total{result="error"} 1
 crawl_signer_sign_total{result="ok"} 1
+# HELP crawl_signer_reloads_total Reloads of the keys by result.
+# TYPE crawl_signer_reloads_total counter
+crawl_signer_reloads_total{result="error"} 1
+crawl_signer_reloads_total{result="ok"} 2
 `
 	names := []string{
 		"crawl_signer_requests_total",
@@ -112,6 +119,7 @@ crawl_signer_sign_total{result="ok"} 1
 		"crawl_signer_robots_fetches_limit",
 		"crawl_signer_robots_fetch_total",
 		"crawl_signer_sign_total",
+		"crawl_signer_reloads_total",
 	}
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), names...); err != nil {
 		t.Error(err)

@@ -68,6 +68,23 @@ eventually() {
   done
   return 1
 }
+# rotated: crawl-signer reloaded its keys, in the pod that was started first.
+# The kubelet takes a minute or two to bring a changed Secret to the pod.
+# The log is read whole first: grep -q leaves at its first match, and with
+# pipefail a log still being written then fails the pipeline.
+rotated() {
+  local logs
+  for _ in $(seq 90); do
+    if logs=$(k logs deployment/crawl-gateway --container crawl-signer 2>/dev/null) &&
+      grep -q 'reloaded its keys' <<<"${logs}"; then
+      [[ $(k get pods --selector app=crawl-gateway \
+        --output jsonpath='{.items[*].status.containerStatuses[*].restartCount}') == "0 0" ]]
+      return
+    fi
+    sleep 2
+  done
+  return 1
+}
 ready() { k rollout status deployment/crawl-gateway --timeout=180s >/dev/null; }
 check_envoy() {
   k exec deployment/crawl-gateway --container crawl-signer -- \
@@ -94,9 +111,17 @@ k create secret generic crawl-signer-key --from-file=key.pem="${WORK}/signing.pe
 # The guide's own command for Envoy's configuration.
 sed 's/address: 127.0.0.1, port_value: 3128/address: 0.0.0.0, port_value: 3128/' "${root}/examples/envoy.yaml" |
   k create configmap envoy --from-file=envoy.yaml=/dev/stdin >/dev/null
-# The example, with this checkout's crawl-signer in place of the release.
-sed "s|image: ghcr.io/matchory/crawl-signer:.*|image: ${image}|" "${root}/examples/kubernetes.yaml" |
-  k apply --filename - >/dev/null
+# The example, with this checkout's crawl-signer in place of the release, and
+# with what the guide adds for a release newer than the one the example
+# names: the reload by itself, and probes that ask the socket.
+sed -e "s|image: ghcr.io/matchory/crawl-signer:.*|image: ${image}|" \
+  -e 's|"robots_cache_bytes": 67108864,|& "reload_interval_seconds": 30,|' \
+  -e 's|"-config", "/etc/crawl-signer/config.json", "-healthcheck"|"-healthcheck", "-socket", "/run/crawl-signer/grpc.sock"|' \
+  "${root}/examples/kubernetes.yaml" >"${WORK}/kubernetes.yaml"
+# The example changing must not leave the test without either.
+grep -q '"reload_interval_seconds": 30' "${WORK}/kubernetes.yaml"
+[[ $(grep -c '"-socket", "/run/crawl-signer/grpc.sock"' "${WORK}/kubernetes.yaml") == 2 ]]
+k apply --filename "${WORK}/kubernetes.yaml" >/dev/null
 check "the gateway's pod becomes ready" ready
 
 k run caller --image="${CURL_IMAGE}" --labels='crawl-gateway/caller=true' --command -- sleep infinity >/dev/null
@@ -118,6 +143,13 @@ check "the caller reaches the web server directly" \
   bash -c "[[ \$(kubectl --context '${context}' --namespace crawl-gateway exec caller -- curl -sS --max-time 5 http://web/) == hello ]]"
 check "the gateway can't reach it: an address inside the cluster" \
   answers "503 robots-unavailable" caller --header 'X-Crawl-Scheme: http' http://web.crawl-gateway.svc.cluster.local/
+
+# A rotation: the Secret gets another key, and nothing is restarted.
+mkdir "${WORK}/next"
+(cd "${root}" && go run ./test/e2e/origin -genkey "${WORK}/next")
+k create secret generic crawl-signer-key --from-file=key.pem="${WORK}/next/signing.pem" \
+  --dry-run=client --output yaml | k apply --filename - >/dev/null 2>&1
+check "a changed Secret reaches crawl-signer, which reloads without a restart" rotated
 
 if [[ ${failed} -ne 0 ]]; then
   echo "Kubernetes test failed" >&2

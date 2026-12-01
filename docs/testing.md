@@ -93,6 +93,11 @@ robots.txt is applied through a 404, a 503 and a redirect, and `Crawl-delay` wit
 a body, another port and internal addresses; that Envoy's access log and the metrics record the verdicts; and that
 nothing is sent once crawl-signer stops; and that `-check-envoy` finds no difference between the running Envoy and E1.
 
+The run with a private key also swaps the signing key and the published key in the configuration and sends
+`SIGHUP`: the next request must carry a signature Cloudflare's verifier accepts for the new key, and the directory
+must still validate. The runs with Transit pause the Transit server: a host with a cached signature is still
+fetched, one without is refused as `signing`, and the same request is signed once the server answers again.
+
 A fourth run puts `examples/front-envoy.yaml`, unchanged, in front of two gateways, whose `callers` listener is
 opened to it. It checks that every spelling of a host with a `Crawl-delay` reaches the gateway that paces it, that
 both gateways answer for some of 20 hosts, and that one answers for all of them once the other has stopped.
@@ -127,7 +132,8 @@ already have, whose nodes must see your Docker's images, and removes only its na
 It checks that the pod becomes ready, that a labelled caller gets crawl-signer's refusal of a `POST` through the
 Service, that `-check-envoy` passes inside the pod, that a pod without the label can't connect, and that a request
 for a web server inside the cluster is refused as `robots-unavailable`, though the caller reaches that server
-directly. The last two fail on a cluster that doesn't enforce `NetworkPolicy`.
+directly. The last two fail on a cluster that doesn't enforce `NetworkPolicy`. Then it puts another key into the
+Secret and waits for crawl-signer to reload it, in the same pod and without a restart.
 
 ## Load test
 

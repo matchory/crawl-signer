@@ -24,7 +24,14 @@ type Metrics struct {
 	fetchSecs   prometheus.Histogram
 	signs       *prometheus.CounterVec
 	signSeconds prometheus.Histogram
+	reloads     *prometheus.CounterVec
 }
+
+// The values of a result label.
+const (
+	resultOK    = "ok"
+	resultError = "error"
+)
 
 // Verdicts are the values of requests_total's verdict label, each present
 // from the start so an alert's rate() sees the first one.
@@ -69,13 +76,19 @@ func New(reg prometheus.Registerer) *Metrics {
 		signSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name: "crawl_signer_sign_seconds", Help: "Signing key call duration.",
 		}),
+		reloads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "crawl_signer_reloads_total", Help: "Reloads of the keys by result.",
+		}, []string{"result"}),
 	}
 	reg.MustRegister(
 		m.requests, m.decisions, m.hits, m.misses, m.fetches, m.fetchSecs, m.signs, m.signSeconds,
+		m.reloads,
 	)
 	// Present from the start, so an alert's rate() sees the first error.
-	m.signs.WithLabelValues("ok")
-	m.signs.WithLabelValues("error")
+	for _, result := range []string{resultOK, resultError} {
+		m.signs.WithLabelValues(result)
+		m.reloads.WithLabelValues(result)
+	}
 	for _, v := range Verdicts {
 		m.requests.WithLabelValues(v)
 	}
@@ -91,6 +104,15 @@ func (m *Metrics) BuildInfo(version string) {
 	})
 	g.Set(1)
 	m.reg.MustRegister(g)
+}
+
+// Reload counts one reload of the keys, by whether the new keys now sign.
+func (m *Metrics) Reload(ok bool) {
+	result := resultError
+	if ok {
+		result = resultOK
+	}
+	m.reloads.WithLabelValues(result).Inc()
 }
 
 // Verdict counts one request and how long its decision took; it fits
@@ -139,7 +161,7 @@ func (w fetcher) Fetch(ctx context.Context, o robots.Origin) (robots.Result, err
 	start := time.Now()
 	r, err := w.f.Fetch(ctx, o)
 	w.m.fetchSecs.Observe(time.Since(start).Seconds())
-	outcome := "error"
+	outcome := resultError
 	if err == nil {
 		outcome = strconv.Itoa(r.Status/100) + "xx"
 	}
@@ -159,9 +181,9 @@ func (w backend) Sign(ctx context.Context, msg []byte) ([]byte, error) {
 	start := time.Now()
 	sig, err := w.b.Sign(ctx, msg)
 	w.m.signSeconds.Observe(time.Since(start).Seconds())
-	result := "ok"
+	result := resultOK
 	if err != nil {
-		result = "error"
+		result = resultError
 	}
 	w.m.signs.WithLabelValues(result).Inc()
 	return sig, err

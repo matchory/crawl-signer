@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `reload_interval_seconds`: crawl-signer reloads its keys by itself when
+  its configuration file or a key file changes, so a container without a
+  shell needs no `SIGHUP`. A reload that fails is tried again at every
+  interval. The default, `0`, reloads only on `SIGHUP`.
+- `-healthcheck -socket <path>` asks that socket without reading the
+  configuration file, so a probe doesn't fail when the file no longer
+  parses.
+- `crawl_signer_reloads_total` counts reloads of the keys as `ok` or
+  `error`, so a failed rotation can raise an alert.
+
 ### Changed
 
 - A JWK private key needs its public part `x`, as RFC 8037 requires. A JWK

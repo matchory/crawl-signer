@@ -52,6 +52,7 @@ and prints which. A change takes effect at the next start, except to the keys an
 | [`refusal_header`](#refusal_header) | header name | no | `x-crawl-gateway-refusal` |
 | [`skip_robots_txt`](#skip_robots_txt) | boolean | no | `false` |
 | [`allow_internal_targets`](#allow_internal_targets) | boolean | no | `false` |
+| [`log_format`](#log_format) | `"text"` or `"json"` | no | `"text"` |
 
 The smallest configuration has the seven required fields; [Getting started](../getting-started.md#3-configure-crawl-signer)
 shows one.
@@ -291,6 +292,30 @@ For callers whose own crawler applies robots.txt; a bot that verifies with Web B
 With `true`, crawl-signer lets through a literal internal address (`localhost`, a private, loopback or link-local
 range) instead of refusing it as `target`. For an operator whose firewall alone decides what Envoy may reach; that
 firewall then has to stop every internal address, as it already must for names that resolve to one.
+
+## `log_format`
+
+| Type | Default |
+| --- | --- |
+| `"text"` or `"json"` | `"text"` |
+
+How crawl-signer writes its log, on standard error.
+
+With `text`, a line has the time, the level, the message and the record's keys:
+
+```text
+2026/12/01 18:08:25 INFO crawl-signer started version=1.3.0 listen=/run/crawl-signer/grpc.sock keyid=poqk…
+```
+
+With `json`, a line is one JSON object. `time`, `level` and `msg` come first, then the record's keys:
+
+```json
+{"time":"2026-12-01T18:08:25.100049+01:00","level":"INFO","msg":"crawl-signer started","version":"1.3.0","listen":"/run/crawl-signer/grpc.sock","keyid":"poqk…"}
+```
+
+The format applies once the configuration is read. An error that stops crawl-signer before that, such as a file that
+doesn't parse, is a line of text: `crawl-signer: <error>`. With `json`, an error after that is a record with the
+message `crawl-signer stopped` and the error under `err`.
 
 ## `signing_key`
 

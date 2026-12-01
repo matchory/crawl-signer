@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- crawl-signer fetches an origin's robots.txt again when asked, for a site
+  that changed its file: with `crawl-signer -refresh-robots <origin>`, with
+  `POST /robots/refresh?origin=<origin>` on the admin listener, or, for
+  every cached origin, with `SIGUSR1`. Until now only a restart did that.
+- `admin_listen`: a listener for the metrics and the request that fetches
+  a robots.txt again. `metrics_listen` stays, and serves only the metrics.
 - `signature_agent_form`: `dictionary` sends `Signature-Agent` in the
   dictionary form of the later Web Bot Auth drafts, for verifiers that
   expect it. The default, `string`, is the form sent until now, the one

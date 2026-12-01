@@ -21,6 +21,9 @@ type Config struct {
 	Listen        string `json:"listen"`
 	EnvoySocket   string `json:"envoy_socket"`
 	MetricsListen string `json:"metrics_listen"`
+	// AdminListen, if set, is the TCP address of the admin listener: the
+	// metrics, and the request that fetches a robots.txt again.
+	AdminListen string `json:"admin_listen"`
 	// DirectoryListen, if set, is the TCP address the key directory is
 	// served on.
 	DirectoryListen string `json:"directory_listen"`

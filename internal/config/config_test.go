@@ -35,6 +35,9 @@ func TestLoadValid(t *testing.T) {
 			c.SignatureAgentFormByHost,
 		)
 	}
+	if c.AdminListen != "" || c.MetricsListen != "127.0.0.1:9100" {
+		t.Errorf("admin_listen %q, metrics_listen %q", c.AdminListen, c.MetricsListen)
+	}
 	if c.DirectoryListen != "" {
 		t.Errorf("directory_listen defaults to %q", c.DirectoryListen)
 	}

@@ -4,8 +4,10 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +71,20 @@ const (
 	maxStale     = 30 * 24 * time.Hour
 	fetchTimeout = 30 * time.Second
 	maxFetches   = 256
+	// minRefresh is the least time between two Refreshes of an origin's
+	// robots.txt, so that whoever can ask for one can't make crawl-signer
+	// fetch a site's robots.txt over and over.
+	minRefresh = time.Minute
+)
+
+// The reasons Refresh fetches nothing.
+var (
+	// ErrOrigin means the origin has no robots.txt to fetch: it isn't an
+	// http or https origin with a host.
+	ErrOrigin = errors.New("not an http or https origin")
+	// ErrTooSoon means the origin's robots.txt was refreshed less than a
+	// minute ago.
+	ErrTooSoon = errors.New("refreshed less than a minute ago")
 )
 
 // waitTimeout bounds how long Check waits for a fetch; a variable so tests can lower it.
@@ -113,7 +129,8 @@ type entry struct {
 	// from, for a 304 that repeats none.
 	maxAge    time.Duration
 	hasMaxAge bool
-	allowAll  bool // a 4xx said "no robots.txt"; only valid until expires
+	refreshed time.Time // when Refresh last fetched it, whatever that gave
+	allowAll  bool      // a 4xx said "no robots.txt"; only valid until expires
 	expires   time.Time
 	failures  int
 	elem      *list.Element
@@ -260,6 +277,62 @@ func (c *Cache) Stats() (int, int64) {
 // there can be: at the limit, a fetch waits for another to finish.
 func (c *Cache) Fetching() (int, int) { return len(c.slots), cap(c.slots) }
 
+// Refresh fetches o's robots.txt now, whole, and applies what it gives from
+// the next request on, as an operator asks for a site that has changed its
+// file. It returns why when it fetched nothing or the fetch gave no rules;
+// the copy from before then applies as after any failed fetch. The fetch
+// runs on a context of its own: ctx only ends the wait for it.
+func (c *Cache) Refresh(ctx context.Context, o Origin) error {
+	o, ok := canonical(o)
+	if !ok {
+		return ErrOrigin
+	}
+	key := o.key()
+	if e, ok := c.lookup(key); ok && c.now().Sub(e.refreshed) < minRefresh {
+		return fmt.Errorf("robots.txt of %s: %w", key, ErrTooSoon)
+	}
+
+	// A key of its own: a refetch under way may be conditional, and this
+	// one must not be.
+	//nolint:contextcheck // the fetch outlives the request that asked for it
+	ch := c.group.DoChan(key+" whole", func() (any, error) {
+		_, r, err := c.fetch(o, key, true)
+		c.mu.Lock()
+		if e, ok := c.entries[key]; ok {
+			e.refreshed = c.now()
+		}
+		c.mu.Unlock()
+		if err == nil && !usable(r.Status) {
+			err = fmt.Errorf("the origin answered %d", r.Status)
+		}
+		return nil, err
+	})
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return fmt.Errorf("robots.txt of %s: %w", key, res.Err)
+		}
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("robots.txt of %s: %w", key, ctx.Err())
+	}
+}
+
+// ExpireAll makes every cached robots.txt due for a fetch at its origin's
+// next request, and returns how many there are. Until that fetch answers, a
+// copy decides as an expired one does.
+func (c *Cache) ExpireAll() int {
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, e := range c.entries {
+		if e.expires.After(now) {
+			e.expires = now
+		}
+	}
+	return len(c.entries)
+}
+
 // refresh fetches o's robots.txt into the cache and returns its entry.
 func (c *Cache) refresh(o Origin, key string) entry {
 	// A flight that finished just before this one started has already
@@ -267,6 +340,17 @@ func (c *Cache) refresh(o Origin, key string) entry {
 	if e, ok := c.lookup(key); ok && c.now().Before(e.expires) {
 		return e
 	}
+	e, _, _ := c.fetch(o, key, false)
+	return e
+}
+
+// errBusy means every fetch slot stayed taken for fetchTimeout.
+var errBusy = errors.New("too many robots.txt fetches are running")
+
+// fetch fetches o's robots.txt into the cache, on a context of its own, and
+// returns its entry with what the fetch gave. whole asks for the file even
+// when the cache holds a copy the origin could confirm with a 304.
+func (c *Cache) fetch(o Origin, key string, whole bool) (entry, Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
 	// Waiting for a slot is crawl-signer's own congestion, not the origin's
@@ -276,16 +360,19 @@ func (c *Cache) refresh(o Origin, key string) entry {
 		defer func() { <-c.slots }()
 	case <-ctx.Done():
 		e, _ := c.lookup(key)
-		return e
+		return e, Result{}, errBusy
 	}
-	held := c.held(key)
+	held := ""
+	if !whole {
+		held = c.held(key)
+	}
 	r, err := c.f.Fetch(ctx, o, held)
 	if held == "" || err != nil {
-		return c.store(key, r, err)
+		return c.store(key, r, err), r, err
 	}
 	if r.Status == http.StatusNotModified {
 		if e, ok := c.confirm(key, r, held); ok {
-			return e
+			return e, r, nil
 		}
 	}
 	// An answer only the condition can have caused says nothing about the
@@ -294,7 +381,7 @@ func (c *Cache) refresh(o Origin, key string) entry {
 	if r.Status == http.StatusNotModified || r.Status >= 400 && usable(r.Status) {
 		r, err = c.f.Fetch(ctx, o, "")
 	}
-	return c.store(key, r, err)
+	return c.store(key, r, err), r, err
 }
 
 // held returns the ETag to name key's copy by in a refetch, or "" to fetch
@@ -335,6 +422,22 @@ func (c *Cache) confirm(key string, r Result, held string) (entry, bool) {
 	fresh := Result{Status: http.StatusOK, MaxAge: e.maxAge, HasMaxAge: e.hasMaxAge}
 	e.expires = now.Add(TTL(fresh, 0))
 	return *e, true
+}
+
+// ParseOrigin reads an origin as an operator writes it: https://example.com,
+// http://example.com:8080, or example.com for https. Anything after the
+// authority but a single slash is an error, so a URL of a page isn't taken
+// for its site by mistake.
+func ParseOrigin(s string) (Origin, bool) {
+	if !strings.Contains(s, "://") {
+		s = schemeHTTPS + "://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/") {
+		return Origin{}, false
+	}
+	return canonical(Origin{Scheme: u.Scheme, Authority: u.Host})
 }
 
 func (c *Cache) decide(e entry, path string) (Outcome, string) {

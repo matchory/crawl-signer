@@ -139,7 +139,7 @@ certificates() {
     -keyout "${WORK}/origin.key" -out "${WORK}/origin.csr" 2>/dev/null
   openssl x509 -req -in "${WORK}/origin.csr" -CA "${WORK}/ca.crt" -CAkey "${WORK}/ca.key" \
     -CAcreateserial -sha256 -days 1 -out "${WORK}/origin.crt" \
-    -extfile <(printf 'subjectAltName=DNS:origin.test,DNS:norobots.test,DNS:broken.test,DNS:moved.test,DNS:slow.test,DNS:dictionary.test,DNS:www.dictionary.test,DNS:bot.example.com') 2>/dev/null
+    -extfile <(printf 'subjectAltName=DNS:origin.test,DNS:norobots.test,DNS:broken.test,DNS:moved.test,DNS:slow.test,DNS:dictionary.test,DNS:changes.test,DNS:www.dictionary.test,DNS:bot.example.com') 2>/dev/null
   chmod 644 "${WORK}"/*.crt "${WORK}"/*.key
 }
 
@@ -161,7 +161,7 @@ signer_config() {
 {
   "listen": "/run/crawl-signer/grpc.sock",
   "envoy_socket": "/run/envoy/internal.sock",
-  "metrics_listen": "0.0.0.0:9100",
+  "admin_listen": "0.0.0.0:9100",
   "directory_listen": "0.0.0.0:9200",
   "user_agent": "Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)",
   "from": "bot@example.com",
@@ -361,6 +361,65 @@ run_checks() {
   check "crawl-signer finds Envoy's configuration to meet E1" check_envoy
 }
 
+# refresh_robots ORIGIN: asks the running crawl-signer for ORIGIN's
+# robots.txt again, as an operator does in a container without a shell.
+refresh_robots() {
+  compose exec -T signer /crawl-signer -socket /run/crawl-signer/grpc.sock -refresh-robots "$1" >/dev/null 2>&1
+}
+
+# refresh_refused ORIGIN: the running crawl-signer doesn't fetch ORIGIN's
+# robots.txt again.
+refresh_refused() { ! refresh_robots "$1"; }
+
+# admin_refresh METHOD ORIGIN: the status the admin listener answers a
+# refresh of ORIGIN's robots.txt with.
+admin_refresh() {
+  compose exec -T client curl -sS -o /dev/null -w '%{http_code}' -X "$1" \
+    --get --data-urlencode "origin=$2" http://signer:9100/robots/refresh
+}
+
+# status_becomes STATUS URL: a request for URL is answered with STATUS, at
+# once or a moment later.
+status_becomes() {
+  for _ in $(seq 20); do
+    fetch "$2"
+    [[ ${status} == "$1" ]] && return
+    sleep 0.5
+  done
+  return 1
+}
+
+# run_refresh_checks: a site changes its robots.txt, and an operator has
+# crawl-signer fetch it again: with the command, on the admin listener, and
+# with SIGUSR1 for every origin.
+run_refresh_checks() {
+  # Guards: C1
+  fetch http://changes.test/page
+  check "a path robots.txt allows goes through" is "${status}" 200
+  fetch http://changes.test/flip
+  fetch http://changes.test/page
+  check "a changed robots.txt doesn't apply while its copy is cached" is "${status}" 200
+  check "-refresh-robots fetches it again" refresh_robots https://changes.test
+  fetch http://changes.test/page
+  check "from then on the changed robots.txt applies" refused 403 robots
+  check "a second refresh within a minute is refused" refresh_refused https://changes.test
+
+  check "the admin listener fetches a robots.txt again on a POST" is "$(admin_refresh POST https://norobots.test)" 204
+  check "it refuses a second one within a minute" is "$(admin_refresh POST https://norobots.test)" 429
+  check "it refuses a GET" is "$(admin_refresh GET https://origin.test)" 405
+  check "it refuses what is no origin" is "$(admin_refresh POST https://origin.test/page)" 400
+
+  fetch http://changes.test/flip
+  compose kill --signal USR1 signer >/dev/null
+  check "after SIGUSR1, a robots.txt that changed back applies again" status_becomes 200 http://changes.test/page
+
+  # Every copy is due now, so this request starts crawl-signer's own refetch
+  # of origin.test's robots.txt, which names the copy it holds.
+  fetch http://origin.test/page
+  check "a refetch of an unchanged robots.txt is answered with 304" logged \
+    'select(.authority == "origin.test" and .path == "/robots.txt" and .robots == "skipped" and .response_code == 304)'
+}
+
 # run_reload_checks: a rotation's swap on the running crawl-signer. The
 # signing key and the published key trade places in the configuration, which
 # keeps its length: see signer_config for why that matters.
@@ -484,6 +543,7 @@ for key in file transit vault; do
   "setup_${key}"
   start
   run_checks
+  run_refresh_checks
   if [[ -n ${transit_service} ]]; then
     run_outage_checks
   else

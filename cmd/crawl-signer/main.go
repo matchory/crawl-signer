@@ -47,7 +47,11 @@ func main() {
 	check := flag.Bool("healthcheck", false,
 		"ask the running crawl-signer whether it serves, and exit 0 if it does")
 	socket := flag.String("socket", "",
-		"with -healthcheck, the socket to ask, instead of the one the config file names as listen")
+		"with -healthcheck or -refresh-robots, the socket to ask, instead of the one the config "+
+			"file names as listen")
+	refresh := flag.String("refresh-robots", "",
+		"ask the running crawl-signer to fetch an origin's robots.txt again, such as "+
+			"https://example.com, or with '*' every cached one at its origin's next request")
 	envoy := flag.String("check-envoy", "",
 		"check a running Envoy's configuration, from its admin socket or a saved /config_dump, "+
 			"against what crawl-signer relies on, and exit 0 if it meets it")
@@ -58,10 +62,12 @@ func main() {
 		err = healthcheck(*path, *socket)
 	case *envoy != "":
 		err = checkEnvoy(*path, *envoy, os.Stdout)
+	case *refresh != "":
+		err = refreshRobots(*path, *socket, *refresh)
 	default:
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 		reload := make(chan os.Signal, 1)
-		signal.Notify(reload, syscall.SIGHUP)
+		signal.Notify(reload, syscall.SIGHUP, syscall.SIGUSR1)
 		err = run(ctx, *path, reload)
 		stop()
 	}
@@ -77,15 +83,7 @@ func main() {
 // and no longer parses doesn't fail the probe of a crawl-signer that still
 // serves with the one it started with.
 func healthcheck(path, socket string) error {
-	if socket == "" {
-		cfg, err := config.Load(path)
-		if err != nil {
-			return err
-		}
-		socket = cfg.Listen
-	}
-	conn, err := grpc.NewClient("unix://"+socket,
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := dial(path, socket)
 	if err != nil {
 		return err
 	}
@@ -100,6 +98,23 @@ func healthcheck(path, socket string) error {
 		return fmt.Errorf("health: %s", s)
 	}
 	return nil
+}
+
+// dial returns a connection to the crawl-signer that listens on socket, or,
+// without one, to the one the configuration at path names.
+func dial(path, socket string) (*grpc.ClientConn, error) {
+	if socket == "" {
+		cfg, err := config.Load(path)
+		if err != nil {
+			return nil, err
+		}
+		socket = cfg.Listen
+	}
+
+	return grpc.NewClient(
+		"unix://"+socket,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
 }
 
 // checkEnvoy prints where the configuration of the Envoy at source, its
@@ -261,7 +276,9 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	// can be signed.
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(g, hs)
-	errc := make(chan error, 3)
+	again := refresher{cache: cache, off: cfg.SkipRobotsTxt}
+	g.RegisterService(&robotsService, again)
+	errc := make(chan error, 4)
 	go func() { errc <- g.Serve(lis) }()
 
 	var dirSrv *http.Server
@@ -270,12 +287,19 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 		go func() { errc <- fmt.Errorf("directory: %w", dirSrv.ListenAndServe()) }()
 	}
 
-	var metricsSrv *http.Server
+	var metricsSrv, adminSrv *http.Server
 	if cfg.MetricsListen != "" {
 		mux := http.NewServeMux()
 		mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 		metricsSrv = httpServer(cfg.MetricsListen, mux)
 		go func() { errc <- fmt.Errorf("metrics: %w", metricsSrv.ListenAndServe()) }()
+	}
+	if cfg.AdminListen != "" {
+		mux := http.NewServeMux()
+		mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+		mux.Handle("/robots/refresh", again)
+		adminSrv = httpServer(cfg.AdminListen, mux)
+		go func() { errc <- fmt.Errorf("admin: %w", adminSrv.ListenAndServe()) }()
 	}
 	slog.Info("crawl-signer started", "version", version, "listen", cfg.Listen, "keyid", k.keyid)
 
@@ -288,7 +312,8 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 		defer t.Stop()
 		tick = t.C
 	}
-	if err := serve(ctx, errc, reload, tick, r); err != nil {
+	expire := func() { _ = again.refresh(ctx, allOrigins) }
+	if err := serve(ctx, errc, reload, tick, r, expire); err != nil {
 		g.Stop()
 		return err
 	}
@@ -296,6 +321,9 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	hs.Shutdown()
 	if metricsSrv != nil {
 		metricsSrv.Close()
+	}
+	if adminSrv != nil {
+		adminSrv.Close()
 	}
 	if dirSrv != nil {
 		dirSrv.Close()
@@ -383,20 +411,25 @@ var reloadUnit = time.Second
 // serve waits until ctx ends, and returns nil, or until a server fails, and
 // returns why. Meanwhile it reloads the keys on a signal, and on a tick when
 // a file changed or the last reload failed: what failed it, such as a
-// Transit that didn't answer, may have passed.
+// Transit that didn't answer, may have passed. On SIGUSR1 it calls expire.
 func serve(
 	ctx context.Context,
 	errc <-chan error,
 	reload <-chan os.Signal,
 	tick <-chan time.Time,
 	r *reloader,
+	expire func(),
 ) error {
 	for {
 		select {
 		case err := <-errc:
 			return err
-		case <-reload:
-			r.reload(false)
+		case sig := <-reload:
+			if sig == syscall.SIGUSR1 {
+				expire()
+			} else {
+				r.reload(false)
+			}
 		case <-tick:
 			if changed := fingerprint(r.path, r.cfg) != r.seen; changed || r.failure != "" {
 				r.reload(!changed)

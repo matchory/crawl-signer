@@ -41,7 +41,8 @@ are removed and repeated slashes merged. So `/%70rivate`, `/pub/../private` and 
   Without one, a request waits at most 10 seconds for the fetch, then is refused.
 
 A change to an origin's robots.txt therefore applies once the cached copy has expired and been fetched again: at most
-24 hours later, plus the fetch.
+24 hours later, plus the fetch. An operator can have it [fetched again](config.md#refresh-robotstxt) sooner. Such a
+fetch is whole, and one that fails leaves the copy from before to apply, as any failed fetch does.
 
 ### C2: Requests to an origin are at least its Crawl-delay apart, and pause when it asks
 
@@ -170,7 +171,7 @@ request, from the connection (E1).
 | ID | Property | Ensured by |
 | --- | --- | --- |
 | E1 | Envoy runs with an equivalent of `examples/envoy.yaml`: `ext_proc` with `failure_mode_allow: false` before the forward proxy, routes that choose the plain-http cluster by the scheme header crawl-signer reads, `crawl.internal` listener metadata only on the internal listener, and an access log with the caller's address and the `crawl` metadata | operator; [`-check-envoy`](envoy-interface.md#check-a-running-envoy) checks a running Envoy |
-| E2 | Only crawl-signer can connect to Envoy's internal listener, and only Envoy to crawl-signer's socket | operator, file permissions |
+| E2 | Only crawl-signer can connect to Envoy's internal listener, and only Envoy and the operator to crawl-signer's socket and its [admin listener](config.md#admin_listen) | operator, file permissions, the listener's address |
 | E3 | The host's firewall stops Envoy from connecting to internal addresses, and stops everything but Envoy from sending from the gateway's published addresses | operator; `examples/firewall.nft` has the first part |
 | E4 | Only crawl-signer can read the private key, or use the Transit key, and only to sign and to read its public part | operator, OpenBao or Vault policy |
 | E5 | Only intended callers can reach the callers' listener | operator |

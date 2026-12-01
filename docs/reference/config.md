@@ -42,7 +42,8 @@ and prints which. A change takes effect at the next start, except to the keys an
 | [`from`](#from) | string | no | none |
 | [`signature_agent_form`](#signature_agent_form) | `"string"` or `"dictionary"` | no | `"string"` |
 | [`signature_agent_form_by_host`](#signature_agent_form_by_host) | object: hostname to form | no | none |
-| [`metrics_listen`](#metrics_listen) | TCP address | no | none: no metrics endpoint |
+| [`admin_listen`](#admin_listen) | TCP address | no | none: no admin listener |
+| [`metrics_listen`](#metrics_listen) | TCP address | no | none: no metrics-only listener |
 | [`directory_listen`](#directory_listen) | TCP address | no | none: no key directory |
 | [`published_keys`](#published_keys) | list of keys | no | none |
 | [`max_crawl_delay_seconds`](#max_crawl_delay_seconds) | integer, seconds | no | `60` |
@@ -83,6 +84,54 @@ every reload in
 With [`reload_interval_seconds`](#reload_interval_seconds), crawl-signer reloads by itself when the configuration
 file or a key file changes.
 
+## Refresh robots.txt
+
+crawl-signer fetches an origin's robots.txt again when its copy expires, at most 24 hours after the last fetch. When
+a site has changed its file and you don't want to wait, ask the running crawl-signer to fetch it now:
+
+| With | One origin | Every cached origin |
+| --- | --- | --- |
+| The command | `crawl-signer -config <file> -refresh-robots https://example.com` | `crawl-signer -config <file> -refresh-robots '*'` |
+| The [admin listener](#admin_listen) | `POST /robots/refresh?origin=https://example.com` | `POST /robots/refresh?origin=*` |
+| A signal | | `SIGUSR1` |
+
+Write an origin as `https://example.com`, `http://example.com:8080`, or `example.com` for https. A robots.txt
+belongs to a scheme, a host and a port, as in [C1](guarantees.md#c1-a-path-robotstxt-disallows-is-not-fetched). The
+path of a page, such as `https://example.com/page`, is an error.
+
+For one origin, crawl-signer fetches the whole file at once and waits for it:
+
+- The rules it gives apply from the next request on. Each origin's pacing stays.
+- crawl-signer does this for an origin at most once a minute, and refuses when asked again sooner.
+- If the fetch fails, or the origin answers `429` or `5xx`, crawl-signer says so and the copy from before applies, as
+  after any failed fetch.
+
+For every cached origin, crawl-signer fetches nothing at once. Each copy is due at its origin's next request. That
+request is still decided by the copy, and the one after it by the new fetch.
+
+The command asks crawl-signer over its [`listen`](#listen) socket, so it runs on the gateway host or in the
+container, as a user that may connect to the socket. With `-socket <path>` it reads no configuration file. It prints
+what happened, and exits `0` when the robots.txt was fetched again and `1` when not:
+
+```bash
+docker compose exec crawl-signer /crawl-signer -socket /run/crawl-signer/grpc.sock -refresh-robots https://example.com
+```
+
+The admin listener answers:
+
+| Status | Meaning |
+| --- | --- |
+| `204` | The robots.txt was fetched again, or every copy is due |
+| `400` | `origin` is missing or isn't an origin |
+| `405` | The request isn't a `POST` |
+| `409` | [`skip_robots_txt`](#skip_robots_txt) is set, so there is nothing to refresh |
+| `429` | That origin's robots.txt was fetched this way less than a minute ago; `Retry-After` is `60` |
+| `502` | The fetch failed; the body says why |
+| `504` | The fetch hasn't answered after 8 seconds. It carries on, and applies when it answers |
+
+crawl-signer logs `robots.txt fetched again` with the origin, or
+`every cached robots.txt is fetched again at its origin's next request` with their number.
+
 ## `listen`
 
 | Type | Default |
@@ -101,14 +150,32 @@ and gives it mode `0660`, so a process in its group can connect. Point Envoy's `
 The Unix socket of Envoy's internal listener. crawl-signer fetches robots.txt through it, so a fetch leaves the way a
 crawl does. See [Envoy interface](envoy-interface.md#the-internal-listener).
 
+## `admin_listen`
+
+| Type | Default |
+| --- | --- |
+| TCP address | none |
+
+Where crawl-signer serves its admin listener, such as `127.0.0.1:9100`:
+
+| Request | Answer |
+| --- | --- |
+| `GET /metrics` | The Prometheus [metrics](metrics.md) |
+| `POST /robots/refresh?origin=<origin>` | Fetches that origin's robots.txt again: [Refresh robots.txt](#refresh-robotstxt) |
+
+The listener has no authentication. Whoever can connect to it can make crawl-signer fetch the robots.txt of any
+origin, signed as your bot, once a minute per origin. Bind it to the loopback address, or to an address only hosts
+you trust can reach. For a network that should only read the metrics, set [`metrics_listen`](#metrics_listen).
+
 ## `metrics_listen`
 
 | Type | Default |
 | --- | --- |
 | TCP address | none |
 
-Where crawl-signer serves Prometheus metrics at `/metrics`, such as `127.0.0.1:9100`. Without it, there is no metrics
-endpoint. [Metrics](metrics.md) lists them.
+Where crawl-signer serves the Prometheus [metrics](metrics.md) at `/metrics` and nothing else, such as
+`192.0.2.10:9101`. Use it when your metrics collector connects from a network that mustn't reach the
+[admin listener](#admin_listen). Both can be set, on different addresses.
 
 ## `directory_listen`
 

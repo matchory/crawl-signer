@@ -78,13 +78,14 @@ func (s *Signer) Headers(ctx context.Context, sigAuthority string) ([]rules.Head
 	h, err := s.w.Get(sigAuthority, now, func() ([]rules.Header, int64, error) {
 		created := now - now%step
 		expires := created + validity
-		base, input := Base(sigAuthority, s.agent, s.keyid, created, expires)
+		agent := s.agent.For(sigAuthority)
+		base, input := Base(sigAuthority, agent, s.keyid, created, expires)
 		sig, err := s.b.Sign(context.WithoutCancel(ctx), []byte(base))
 		if err != nil {
 			return nil, 0, err
 		}
 		return []rules.Header{
-			{Name: "Signature-Agent", Value: s.agent.Header()},
+			{Name: "Signature-Agent", Value: agent.Header()},
 			{Name: "Signature-Input", Value: input},
 			{Name: "Signature", Value: "sig1=:" + base64.StdEncoding.EncodeToString(sig) + ":"},
 		}, expires, nil

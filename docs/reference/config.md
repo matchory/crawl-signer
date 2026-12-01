@@ -7,7 +7,8 @@ crawl-signer -config /etc/crawl-signer/config.json
 ```
 
 It refuses to start when a required field is missing, a value is invalid or the file has a field it doesn't know,
-and prints which. A change takes effect at the next start, except to the keys, which a [reload](#reload) applies.
+and prints which. A change takes effect at the next start, except to the keys and the `Signature-Agent` forms, which a
+[reload](#reload) applies.
 
 ```json
 {
@@ -39,6 +40,8 @@ and prints which. A change takes effect at the next start, except to the keys, w
 | [`robots_cache_bytes`](#robots_cache_bytes) | integer, bytes | yes, unless `skip_robots_txt` | |
 | [`signing_key`](#signing_key) | a private key or a Transit key | yes | |
 | [`from`](#from) | string | no | none |
+| [`signature_agent_form`](#signature_agent_form) | `"string"` or `"dictionary"` | no | `"string"` |
+| [`signature_agent_form_by_host`](#signature_agent_form_by_host) | object: hostname to form | no | none |
 | [`metrics_listen`](#metrics_listen) | TCP address | no | none: no metrics endpoint |
 | [`directory_listen`](#directory_listen) | TCP address | no | none: no key directory |
 | [`published_keys`](#published_keys) | list of keys | no | none |
@@ -57,19 +60,21 @@ shows one.
 
 On `SIGHUP`, crawl-signer reads the file again and applies [`signing_key`](#signing_key) and
 [`published_keys`](#published_keys): it opens the keys, checks each `keyid`, and from then on signs requests and the
-key directory with them. The robots.txt cache and each origin's pacing stay, and no request is refused meanwhile.
+key directory with them. It also applies [`signature_agent_form`](#signature_agent_form) and
+[`signature_agent_form_by_host`](#signature_agent_form_by_host). The robots.txt cache and each origin's pacing stay,
+and no request is refused meanwhile.
 
 ```bash
 systemctl reload crawl-signer    # or: kill -HUP <pid>, docker compose kill -s HUP crawl-signer
 ```
 
 - Every other setting keeps the value crawl-signer started with. If one differs in the file, crawl-signer logs a
-  warning and applies the keys anyway.
+  warning and applies the keys and the forms anyway.
 - If the file doesn't parse, a key can't be opened, Transit doesn't answer or a `keyid` isn't its key's thumbprint,
-  crawl-signer logs the error and keeps the running keys.
+  crawl-signer logs the error and keeps the running keys and forms.
 - A secret in a file is read again. One in an `environment_variable` can't change while the process runs.
-- A signature made with the old key is no longer sent: the first request to each authority after a reload is signed
-  with the new one.
+- A signature made with the old key or in the old form is no longer sent: the first request to each authority after
+  a reload is signed again.
 
 crawl-signer logs `crawl-signer reloaded its keys` with the new `keyid`, and counts every reload in
 [`crawl_signer_reloads_total`](metrics.md) as `ok` or `error`.
@@ -141,6 +146,49 @@ The `Signature-Agent`: the origin under which you publish your
 [key directory](../guides/become-a-verified-bot.md#publish-the-key-directory), such as `https://bot.example.com`. It
 may contain only printable ASCII other than `"` and `\`, since it is sent inside a quoted string.
 
+## `signature_agent_form`
+
+| Type | Default |
+| --- | --- |
+| `"string"` or `"dictionary"` | `"string"` |
+
+How `Signature-Agent` is sent and covered by the signature.
+
+| Form | `Signature-Agent` | Covered component |
+| --- | --- | --- |
+| `string` | `"https://bot.example.com"` | `"signature-agent"` |
+| `dictionary` | `sig1="https://bot.example.com"` | `"signature-agent";key="sig1"` |
+
+The two forms come from different revisions of the Web Bot Auth drafts, and a verifier accepts one of them.
+[Signatures](../explanation/signatures.md#the-signature-agent-form) explains which.
+
+## `signature_agent_form_by_host`
+
+| Type | Default |
+| --- | --- |
+| object: hostname to `"string"` or `"dictionary"` | none |
+
+The form for single origins, where it differs from [`signature_agent_form`](#signature_agent_form):
+
+```json
+"signature_agent_form": "string",
+"signature_agent_form_by_host": {
+  "example.com": "dictionary",
+  "api.example.com": "string"
+}
+```
+
+- An entry applies to its host and every subdomain of it, on any port. `example.com` covers `www.example.com`, and
+  not `notexample.com`.
+- When several entries match, the longest hostname decides. Here `v1.api.example.com` gets the string form, and
+  `www.example.com` the dictionary form.
+- A host that no entry matches gets `signature_agent_form`.
+
+A hostname is written in lowercase, without a port, a trailing dot or a wildcard. An internationalized name is
+written in its `xn--` form. Any other key stops startup.
+
+A [reload](#reload) applies a change to this list and to `signature_agent_form`, without a restart.
+
 ## `robots_agent`
 
 | Type | Default |
@@ -189,7 +237,7 @@ asks for a day still gets requests after an hour, and can ask again.
 | integer, seconds | `0`: never |
 
 How often crawl-signer looks at the configuration file and the private key files it names. When one of them has
-changed, it [reloads](#reload) the keys, as on `SIGHUP`. At most `86400` (a day).
+changed, it [reloads](#reload), as on `SIGHUP`. At most `86400` (a day).
 
 A reload that fails is tried again at every interval until one succeeds. crawl-signer logs why once, and counts
 every try in [`crawl_signer_reloads_total`](metrics.md).

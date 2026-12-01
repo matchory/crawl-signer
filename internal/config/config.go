@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/matchory/crawl-signer/internal/authority"
 )
 
 // Config is the whole configuration file. docs/reference/config.md describes
@@ -19,12 +21,18 @@ type Config struct {
 	MetricsListen string `json:"metrics_listen"`
 	// DirectoryListen, if set, is the TCP address the key directory is
 	// served on.
-	DirectoryListen  string `json:"directory_listen"`
-	UserAgent        string `json:"user_agent"`
-	From             string `json:"from"`
-	SignatureAgent   string `json:"signature_agent"`
-	RobotsAgent      string `json:"robots_agent"`
-	RobotsCacheBytes int64  `json:"robots_cache_bytes"`
+	DirectoryListen string `json:"directory_listen"`
+	UserAgent       string `json:"user_agent"`
+	From            string `json:"from"`
+	SignatureAgent  string `json:"signature_agent"`
+	// SignatureAgentForm is how Signature-Agent is sent: "string" (the
+	// default) or "dictionary".
+	SignatureAgentForm string `json:"signature_agent_form"`
+	// SignatureAgentFormByHost gives a host and its subdomains another
+	// form than SignatureAgentForm; the longest host that matches decides.
+	SignatureAgentFormByHost map[string]string `json:"signature_agent_form_by_host"`
+	RobotsAgent              string            `json:"robots_agent"`
+	RobotsCacheBytes         int64             `json:"robots_cache_bytes"`
 	// MaxCrawlDelaySeconds caps the Crawl-delay crawl-signer applies.
 	MaxCrawlDelaySeconds int `json:"max_crawl_delay_seconds"`
 	// MaxRetryAfterSeconds caps how long a Retry-After holds an origin.
@@ -83,6 +91,12 @@ type DataSource struct {
 	InlineString        string `json:"inline_string"`
 }
 
+// The forms of the Signature-Agent header.
+const (
+	FormString     = "string"
+	FormDictionary = "dictionary"
+)
+
 // DefaultMaxCrawlDelaySeconds is the Crawl-delay cap when none is configured.
 const DefaultMaxCrawlDelaySeconds = 60
 
@@ -118,6 +132,10 @@ func Load(path string) (Config, error) {
 
 	if err := dec.Decode(&c); err != nil {
 		return c, fmt.Errorf("parse %s: %w", path, err)
+	}
+
+	if c.SignatureAgentForm == "" {
+		c.SignatureAgentForm = FormString
 	}
 
 	if c.MaxCrawlDelaySeconds == 0 {
@@ -217,6 +235,10 @@ func (c Config) validate() error {
 		return err
 	}
 
+	if err := c.validateForms(); err != nil {
+		return err
+	}
+
 	// Verifiers fetch the key directory from this URL.
 	if u, err := url.Parse(c.SignatureAgent); err != nil || u.Scheme != "https" || u.Host == "" ||
 		u.User != nil {
@@ -238,6 +260,35 @@ func (c Config) validate() error {
 
 	return c.validateReloads()
 }
+
+// validateForms checks the Signature-Agent form, and that each host given
+// one of its own is written the way a request's host is compared with it: a
+// lowercase DNS name in its A-label form, without a port or a trailing dot.
+func (c Config) validateForms() error {
+	if !form(c.SignatureAgentForm) {
+		return errors.New(`config: signature_agent_form must be "string" or "dictionary"`)
+	}
+
+	for host, f := range c.SignatureAgentFormByHost {
+		if host == "" || strings.ContainsAny(host, ":[") || authority.Canonical("", host) != host {
+			return fmt.Errorf(
+				"config: signature_agent_form_by_host: %q is not a lowercase hostname without a port",
+				host,
+			)
+		}
+
+		if !form(f) {
+			return fmt.Errorf(
+				`config: signature_agent_form_by_host: %q must be "string" or "dictionary"`,
+				host,
+			)
+		}
+	}
+
+	return nil
+}
+
+func form(f string) bool { return f == FormString || f == FormDictionary }
 
 // validateReloads checks what a reload reads again: how often to look, and
 // the published keys.

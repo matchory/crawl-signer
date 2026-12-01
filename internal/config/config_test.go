@@ -28,6 +28,13 @@ func TestLoadValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr := c.SigningKey.Transit
+	if c.SignatureAgentForm != FormString || len(c.SignatureAgentFormByHost) != 0 {
+		t.Errorf(
+			"signature_agent_form defaults to %q, %v",
+			c.SignatureAgentForm,
+			c.SignatureAgentFormByHost,
+		)
+	}
 	if c.DirectoryListen != "" {
 		t.Errorf("directory_listen defaults to %q", c.DirectoryListen)
 	}
@@ -96,6 +103,18 @@ func TestLoadRefuses(t *testing.T) {
 		{"signature_agent not https", `"signature_agent":"https://bot.example.com"`, `"signature_agent":"http://bot.example.com"`},
 		{"signature_agent without host", `"signature_agent":"https://bot.example.com"`, `"signature_agent":"https://"`},
 		{"signature_agent with user", `"signature_agent":"https://bot.example.com"`, `"signature_agent":"https://u@bot.example.com"`},
+		{"signature_agent_form", `"robots_agent"`, `"signature_agent_form":"list","robots_agent"`},
+		{"signature_agent_form_by_host form", `"robots_agent"`, `"signature_agent_form_by_host":{"example.com":"list"},"robots_agent"`},
+		{"signature_agent_form_by_host empty form", `"robots_agent"`, `"signature_agent_form_by_host":{"example.com":""},"robots_agent"`},
+		{"signature_agent_form_by_host empty host", `"robots_agent"`, `"signature_agent_form_by_host":{"":"dictionary"},"robots_agent"`},
+		{"signature_agent_form_by_host uppercase", `"robots_agent"`, `"signature_agent_form_by_host":{"Example.com":"dictionary"},"robots_agent"`},
+		{"signature_agent_form_by_host port", `"robots_agent"`, `"signature_agent_form_by_host":{"example.com:443":"dictionary"},"robots_agent"`},
+		{"signature_agent_form_by_host trailing dot", `"robots_agent"`, `"signature_agent_form_by_host":{"example.com.":"dictionary"},"robots_agent"`},
+		{"signature_agent_form_by_host leading dot", `"robots_agent"`, `"signature_agent_form_by_host":{".example.com":"dictionary"},"robots_agent"`},
+		{"signature_agent_form_by_host wildcard", `"robots_agent"`, `"signature_agent_form_by_host":{"*.example.com":"dictionary"},"robots_agent"`},
+		{"signature_agent_form_by_host URL", `"robots_agent"`, `"signature_agent_form_by_host":{"https://example.com":"dictionary"},"robots_agent"`},
+		{"signature_agent_form_by_host IPv6", `"robots_agent"`, `"signature_agent_form_by_host":{"[2001:db8::1]":"dictionary"},"robots_agent"`},
+		{"signature_agent_form_by_host U-label", `"robots_agent"`, `"signature_agent_form_by_host":{"bücher.example":"dictionary"},"robots_agent"`},
 		{"robots_cache_bytes", `"robots_cache_bytes":1048576`, `"robots_cache_bytes":0`},
 		{"scheme_header not a name", `"robots_agent"`, `"scheme_header":"x scheme","robots_agent"`},
 		{"refusal_header not a name", `"robots_agent"`, `"refusal_header":"x:refusal","robots_agent"`},
@@ -122,6 +141,22 @@ func TestLoadRefuses(t *testing.T) {
 		if _, err := Load(write(t, strings.Replace(valid, tc.old, tc.new, 1))); err == nil {
 			t.Errorf("%s: want error", tc.name)
 		}
+	}
+}
+
+func TestLoadSignatureAgentForms(t *testing.T) {
+	c, err := Load(write(t, strings.Replace(valid, `"robots_agent"`,
+		`"signature_agent_form":"dictionary",`+
+			`"signature_agent_form_by_host":{"example.com":"string","xn--bcher-kva.example":"dictionary"},"robots_agent"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SignatureAgentForm != FormDictionary {
+		t.Errorf("signature_agent_form %q", c.SignatureAgentForm)
+	}
+	if c.SignatureAgentFormByHost["example.com"] != FormString ||
+		c.SignatureAgentFormByHost["xn--bcher-kva.example"] != FormDictionary {
+		t.Errorf("signature_agent_form_by_host %v", c.SignatureAgentFormByHost)
 	}
 }
 

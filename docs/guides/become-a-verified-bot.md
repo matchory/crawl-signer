@@ -91,9 +91,10 @@ In the Cloudflare dashboard, under **Manage Account** > **Configurations** > **B
 verification method **Request Signature**, and give your key directory's URL and the `User-Agent` your gateway sends.
 The submission's status is under **BotBase** > **Submission history**.
 
-Cloudflare verifies only the structured-string form of `Signature-Agent`, which crawl-signer sends. Its
+Cloudflare verifies only the structured-string form of `Signature-Agent`, which crawl-signer sends by default. Its
 [requirements](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/) say that a request
-in the dictionary form of later drafts fails verification.
+in the dictionary form of later drafts fails verification. Leave
+[`signature_agent_form`](../reference/config.md#signature_agent_form) at `string` for origins behind Cloudflare.
 
 Cloudflare's verified bot policy also asks that the addresses a bot sends from are used by nothing else. Send from
 addresses only the gateway uses: [Deploy with Envoy](deploy-with-envoy.md#3-restrict-what-envoy-can-reach).

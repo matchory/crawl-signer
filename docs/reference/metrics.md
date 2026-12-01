@@ -17,7 +17,7 @@ format, along with the Go runtime's and the process's standard metrics (`go_*`, 
 | `crawl_signer_robots_cache_bytes` | gauge | | Estimated size of the cached rules, against [`robots_cache_bytes`](config.md#robots_cache_bytes) |
 | `crawl_signer_sign_total` | counter | `result` | Calls to the signing key, by `ok` or `error`, for requests and the key directory |
 | `crawl_signer_sign_seconds` | histogram | | Duration of calls to the signing key |
-| `crawl_signer_reloads_total` | counter | `result` | [Reloads](config.md#reload) of the keys, by `ok` or `error`. After an `error` the keys from before still sign |
+| `crawl_signer_reloads_total` | counter | `result` | [Reloads](config.md#reload) of the keys and the `Signature-Agent` forms, by `ok` or `error`. After an `error` the keys and forms from before stay |
 | `crawl_signer_build_info` | gauge | `version` | Always `1`; the label names the running release |
 
 `crawl_signer_sign_total` and `crawl_signer_reloads_total` have both labels from the start, and

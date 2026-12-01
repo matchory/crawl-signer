@@ -371,7 +371,7 @@ func withKeys(
 		RefusalHeader:        cfg.RefusalHeader,
 		SkipRobotsTxt:        cfg.SkipRobotsTxt,
 		AllowInternalTargets: cfg.AllowInternalTargets,
-	}, cache, pacer, sign.NewSigner(backend, sign.Agent{URL: cfg.SignatureAgent}, keyid, time.Now))
+	}, cache, pacer, sign.NewSigner(backend, signatureAgent(cfg), keyid, time.Now))
 	k.srv.Count = m.Verdict
 
 	return k, nil
@@ -437,7 +437,7 @@ func (r *reloader) reload(retry bool) {
 		r.failure = err.Error()
 	} else {
 		r.failure = ""
-		r.cfg.SigningKey, r.cfg.PublishedKeys = k.cfg.SigningKey, k.cfg.PublishedKeys
+		reloadable(&r.cfg, k.cfg)
 		r.srv.cur.Store(k.srv)
 		r.dir.cur.Store(k.dir)
 	}
@@ -469,6 +469,21 @@ func fingerprint(path string, cfg config.Config) [sha256.Size]byte {
 	return [sha256.Size]byte(h.Sum(nil))
 }
 
+// signatureAgent is the Signature-Agent cfg describes: its URL, and the form
+// it takes for each host.
+func signatureAgent(cfg config.Config) sign.Agent {
+	a := sign.Agent{
+		URL:        cfg.SignatureAgent,
+		Dictionary: cfg.SignatureAgentForm == config.FormDictionary,
+		ByHost:     make(map[string]bool, len(cfg.SignatureAgentFormByHost)),
+	}
+	for host, form := range cfg.SignatureAgentFormByHost {
+		a.ByHost[host] = form == config.FormDictionary
+	}
+
+	return a
+}
+
 // reloadedKeys is the result of a reload: the keys, and the configuration
 // they came from.
 type reloadedKeys struct {
@@ -477,10 +492,19 @@ type reloadedKeys struct {
 	cfg config.Config
 }
 
-// reloaded reads the configuration at path again and opens its signing_key
-// and published_keys. Only those apply: every other setting stays as cfg,
-// the running configuration, has it. When the file or a key is no good, it
-// returns why, and the running keys stay.
+// reloadable copies from src to dst the settings a reload applies: the keys,
+// and the Signature-Agent form with the hosts that get another.
+func reloadable(dst *config.Config, src config.Config) {
+	dst.SigningKey, dst.PublishedKeys = src.SigningKey, src.PublishedKeys
+	dst.SignatureAgentForm = src.SignatureAgentForm
+	dst.SignatureAgentFormByHost = src.SignatureAgentFormByHost
+}
+
+// reloaded reads the configuration at path again, opens its signing_key and
+// published_keys, and takes its Signature-Agent forms. Only those apply:
+// every other setting stays as cfg, the running configuration, has it. When
+// the file or a key is no good, it returns why, and the running keys and
+// forms stay.
 func reloaded(
 	path string,
 	cfg config.Config,
@@ -492,12 +516,14 @@ func reloaded(
 	}
 
 	rest := next
-	rest.SigningKey, rest.PublishedKeys = cfg.SigningKey, cfg.PublishedKeys
+	reloadable(&rest, cfg)
 	if !reflect.DeepEqual(rest, cfg) {
-		slog.Warn("a reload applies signing_key and published_keys only; restart for other changes")
+		slog.Warn(
+			"a reload applies the keys and the Signature-Agent forms only; restart for other changes",
+		)
 	}
 
-	cfg.SigningKey, cfg.PublishedKeys = next.SigningKey, next.PublishedKeys
+	reloadable(&cfg, next)
 	k, err := build(cfg)
 	if err != nil {
 		return reloadedKeys{}, err

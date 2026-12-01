@@ -359,9 +359,9 @@ func TestReloadOnChange(t *testing.T) {
 	write(
 		`{"kty":"OKP","crv":"Ed25519","d":"` + base64.RawURLEncoding.EncodeToString(
 			priv.Seed(),
-		) + `"}`,
+		) + `","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`,
 	)
-	want := sign.Thumbprint(pub)
+	want := thumbprint(t, pub)
 	keyid := func() string {
 		md := answer(t, conn).GetDynamicMetadata().GetFields()["crawl"].GetStructValue().GetFields()
 		return md["keyid"].GetStringValue()

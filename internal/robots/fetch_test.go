@@ -329,7 +329,7 @@ func TestFetchConditional(t *testing.T) {
 	if res.Validator != (Validator{LastModified: v1.LastModified}) {
 		t.Errorf("an ETag over %d bytes was kept: %+v", maxValidator, res.Validator)
 	}
-	if validator("a\x00b") != "" || validator("caf\xc3\xa9") != "" ||
+	if validator("a\x00b") != "" || validator("\xc3\xa9") != "" ||
 		validator(`W/"v 1"`) != `W/"v 1"` {
 		t.Error("validator keeps a byte a header can't carry, or drops a valid one")
 	}

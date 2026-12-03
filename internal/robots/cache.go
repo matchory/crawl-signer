@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -40,17 +41,23 @@ func (o Outcome) String() string {
 	return "unavailable"
 }
 
-// Fetcher fetches an origin's robots.txt. An error means the origin was unreachable.
+// Fetcher fetches an origin's robots.txt. With the ETag of the copy the cache
+// holds, the origin may answer 304 in place of sending the same file again;
+// with "", it is asked for the file. An error means the origin was
+// unreachable.
 type Fetcher interface {
-	Fetch(ctx context.Context, o Origin) (Result, error)
+	Fetch(ctx context.Context, o Origin, etag string) (Result, error)
 }
 
-// Result is a fetched robots.txt response.
+// Result is a fetched robots.txt response. ETag is the entity tag of a 2xx
+// answer the origin gave itself, not after a redirect, or the one a 304
+// repeats. A 304 has no Body: the copy the fetch named still holds.
 type Result struct {
 	Status    int
 	MaxAge    time.Duration
 	HasMaxAge bool
 	Body      []byte
+	ETag      string
 }
 
 const (
@@ -96,26 +103,38 @@ func usable(status int) bool {
 }
 
 type entry struct {
-	key      string
-	rules    Rules
-	good     bool      // rules come from a 2xx fetch and may be used stale
-	goodAt   time.Time // when rules were fetched
-	allowAll bool      // a 4xx said "no robots.txt"; only valid until expires
-	expires  time.Time
-	failures int
-	elem     *list.Element
+	key    string
+	rules  Rules
+	etag   string    // of the answer the rules came from, if it had one
+	good   bool      // rules come from a 2xx fetch and may be used stale
+	goodAt time.Time // when rules were fetched, or last confirmed by a 304
+	bodyAt time.Time // when rules were fetched
+	// maxAge is the Cache-Control max-age of the answer the rules came
+	// from, for a 304 that repeats none.
+	maxAge    time.Duration
+	hasMaxAge bool
+	allowAll  bool // a 4xx said "no robots.txt"; only valid until expires
+	expires   time.Time
+	failures  int
+	elem      *list.Element
 }
 
 // entryOverhead approximates an entry's bytes beyond its key and rules: the
 // entry, its list element and its map slot.
 const entryOverhead = 200
 
-// entrySize is what an entry counts toward the cache bound.
+// entrySize is what an entry with these rules and no ETag counts toward the
+// cache bound.
 func entrySize(key string, r Rules) int64 {
 	return int64(entryOverhead + len(key) + r.Size())
 }
 
-// Cache holds each origin's rules in an LRU bounded by entrySize.
+func (e *entry) size() int64 {
+	return entrySize(e.key, e.rules) + int64(len(e.etag))
+}
+
+// Cache holds each origin's rules in an LRU bounded by the size of its
+// entries: each one's rules, key and ETag.
 type Cache struct {
 	f        Fetcher
 	agent    string
@@ -259,8 +278,63 @@ func (c *Cache) refresh(o Origin, key string) entry {
 		e, _ := c.lookup(key)
 		return e
 	}
-	r, err := c.f.Fetch(ctx, o)
+	held := c.held(key)
+	r, err := c.f.Fetch(ctx, o, held)
+	if held == "" || err != nil {
+		return c.store(key, r, err)
+	}
+	if r.Status == http.StatusNotModified {
+		if e, ok := c.confirm(key, r, held); ok {
+			return e
+		}
+	}
+	// An answer only the condition can have caused says nothing about the
+	// file: a 304 for a copy that is gone by now, or a 4xx such as 412,
+	// which would otherwise read as "no robots.txt". Ask for the file.
+	if r.Status == http.StatusNotModified || r.Status >= 400 && usable(r.Status) {
+		r, err = c.f.Fetch(ctx, o, "")
+	}
 	return c.store(key, r, err)
+}
+
+// held returns the ETag to name key's copy by in a refetch, or "" to fetch
+// the file. Only a copy that still decides requests is worth confirming: a
+// 304 for one past maxStale would bring back rules nobody has applied. And
+// 304s alone don't keep a copy for longer than that: the file itself is
+// fetched again once it is maxStale old.
+func (c *Cache) held(key string) string {
+	e, ok := c.lookup(key)
+	now := c.now()
+	if !ok || !e.good || now.Sub(e.goodAt) > maxStale || now.Sub(e.bodyAt) > maxStale {
+		return ""
+	}
+	return e.etag
+}
+
+// confirm applies a 304 to a fetch that named key's copy by held: the rules
+// stay and count as fetched now. It reports false, and changes nothing, when
+// the cache no longer holds that copy.
+func (c *Cache) confirm(key string, r Result, held string) (entry, bool) {
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok || !e.good || e.etag != held {
+		return entry{}, false
+	}
+	c.lru.MoveToFront(e.elem)
+	e.goodAt, e.failures = now, 0
+	if r.ETag != "" {
+		c.bytes += int64(len(r.ETag) - len(e.etag))
+		e.etag = r.ETag
+	}
+	// A 304 need not repeat Cache-Control; the file's own then still holds.
+	if r.HasMaxAge {
+		e.maxAge, e.hasMaxAge = r.MaxAge, true
+	}
+	fresh := Result{Status: http.StatusOK, MaxAge: e.maxAge, HasMaxAge: e.hasMaxAge}
+	e.expires = now.Add(TTL(fresh, 0))
+	return *e, true
 }
 
 func (c *Cache) decide(e entry, path string) (Outcome, string) {
@@ -300,22 +374,37 @@ func (c *Cache) store(key string, r Result, err error) entry {
 		c.entries[key] = e
 	} else {
 		c.lru.MoveToFront(e.elem)
-		c.bytes -= entrySize(e.key, e.rules)
+		c.bytes -= e.size()
 	}
+	e.fold(r, err, now, c.agent)
+	c.bytes += e.size()
+	for c.bytes > c.maxBytes && c.lru.Back() != e.elem {
+		old, _ := c.lru.Remove(c.lru.Back()).(*entry)
+		delete(c.entries, old.key)
+		c.bytes -= old.size()
+	}
+	return *e
+}
+
+// fold applies the result of a fetch at now to the entry: new rules, no
+// robots.txt, or a failure. A 304 is a failure here: one that confirms a
+// copy never gets this far.
+func (e *entry) fold(r Result, err error, now time.Time, agent string) {
 	switch {
 	case err == nil && r.Status >= 200 && r.Status < 300:
 		e.rules, e.good, e.goodAt, e.allowAll, e.failures = Parse(
 			r.Body,
-			c.agent,
+			agent,
 		), true, now, false, 0
+		e.etag, e.bodyAt, e.maxAge, e.hasMaxAge = r.ETag, now, r.MaxAge, r.HasMaxAge
 		e.expires = now.Add(TTL(r, 0))
 	case err == nil && usable(r.Status):
-		e.rules, e.good, e.allowAll, e.failures = Rules{}, false, true, 0
+		e.rules, e.etag, e.good, e.allowAll, e.failures = Rules{}, "", false, true, 0
 		e.expires = now.Add(TTL(r, 0))
 	default:
 		e.allowAll = false
 		if errors.Is(err, ErrRefused) && e.failures == 0 {
-			slog.Warn("the gateway refused a robots.txt fetch", "origin", key, "err", err)
+			slog.Warn("the gateway refused a robots.txt fetch", "origin", e.key, "err", err)
 		}
 		if err != nil {
 			r = Result{}
@@ -323,11 +412,4 @@ func (c *Cache) store(key string, r Result, err error) entry {
 		e.expires = now.Add(TTL(r, e.failures))
 		e.failures++
 	}
-	c.bytes += entrySize(e.key, e.rules)
-	for c.bytes > c.maxBytes && c.lru.Back() != e.elem {
-		old, _ := c.lru.Remove(c.lru.Back()).(*entry)
-		delete(c.entries, old.key)
-		c.bytes -= entrySize(old.key, old.rules)
-	}
-	return *e
 }

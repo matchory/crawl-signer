@@ -30,6 +30,9 @@ are removed and repeated slashes merged. So `/%70rivate`, `/pub/../private` and 
 `Disallow: /private`. A group with more than 10,000 distinct rules disallows every path.
 
 - A 2xx answer's rules apply for its `Cache-Control: max-age`, held between 1 and 24 hours, or 24 hours without one.
+- A `304` to a refetch that named the copy crawl-signer holds, by the `ETag` the origin itself gave with it, counts
+  as a 2xx answer with the same rules, at that moment, until the file is 30 days old. A `304` to any other fetch is a
+  failure. A 4xx to a refetch that named a copy decides nothing: the file is fetched.
 - A 4xx answer other than 429 means there are no rules, for 24 hours.
 - A 429, 5xx, a timeout or an unreachable origin is a failure. The last 2xx copy applies while it is at most 30 days
   old; without one, every path but `/robots.txt` is refused. The next fetch waits 5 minutes, doubling with each

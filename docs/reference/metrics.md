@@ -9,7 +9,7 @@ format, along with the Go runtime's and the process's standard metrics (`go_*`, 
 | `crawl_signer_decision_seconds` | histogram | | Time from a request's headers to crawl-signer's answer, robots.txt fetch and signing included |
 | `crawl_signer_robots_cache_hits_total` | counter | | robots.txt checks answered from a cached entry that hadn't expired |
 | `crawl_signer_robots_cache_misses_total` | counter | | robots.txt checks that needed a fetch |
-| `crawl_signer_robots_fetch_total` | counter | `outcome` | robots.txt fetches, by `2xx`, `3xx`, `4xx`, `5xx` or `error` (no answer, a refusal by the gateway, too many redirects) |
+| `crawl_signer_robots_fetch_total` | counter | `outcome` | robots.txt fetches, by `2xx`, `3xx`, `4xx`, `5xx` or `error` (no answer, a refusal by the gateway, too many redirects). A `304` to a conditional fetch counts as `3xx` |
 | `crawl_signer_robots_fetch_seconds` | histogram | | Duration of robots.txt fetches, redirects included |
 | `crawl_signer_robots_fetches_in_flight` | gauge | | robots.txt fetches running. At the limit, a new fetch waits for one to finish, and its request is refused as `robots-unavailable` after 10 seconds |
 | `crawl_signer_robots_fetches_limit` | gauge | | The most robots.txt fetches that run at once: `256` |

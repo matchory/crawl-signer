@@ -32,6 +32,9 @@ import (
 	"github.com/yaronf/httpsign"
 )
 
+// robotsETag names the robots.txt most of the origin's names serve.
+const robotsETag = `"robots-1"`
+
 const robots = `User-agent: *
 Disallow: /
 
@@ -155,6 +158,15 @@ func handler(site http.Handler, publicKey func() ed25519.PublicKey) http.Handler
 			case "moved.test":
 				http.Redirect(w, r, "https://origin.test/robots.txt", http.StatusMovedPermanently)
 			default:
+				// As a site with validators does: a fetch that names the
+				// copy it holds gets a 304 in place of the file.
+				w.Header().Set("ETag", robotsETag)
+				if r.Header.Get("If-None-Match") == robotsETag {
+					w.WriteHeader(http.StatusNotModified)
+
+					return
+				}
+
 				_, _ = w.Write([]byte(robots))
 			}
 

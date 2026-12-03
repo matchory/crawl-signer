@@ -313,6 +313,11 @@ run_checks() {
   check "a 5xx robots.txt refuses everything" refused 503 robots-unavailable
   fetch http://moved.test/private
   check "a redirected robots.txt is followed" refused 403 robots
+  # Not crawl-signer's own refetch, which needs an hour to pass and goes
+  # through the internal listener: only that Envoy sends a caller's
+  # If-None-Match on and brings the origin's 304 back.
+  fetch http://origin.test/robots.txt -H 'If-None-Match: "robots-1"'
+  check "a conditional request for robots.txt gets the origin's 304" is "${status}" 304
 
   # Guards: C2, C4
   # crawl-signer's own robots.txt fetch for slow.test goes first. Only if

@@ -58,7 +58,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: crawl-signer
-          image: ghcr.io/matchory/crawl-signer:1.2.0
+          image: ghcr.io/matchory/crawl-signer:1.3.0
           args: ["-config", "/etc/crawl-signer/config.json"]
           securityContext:
             allowPrivilegeEscalation: false

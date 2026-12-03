@@ -41,6 +41,7 @@ services:
           - plain.test
           - busy.test
           - dictionary.test
+          - changes.test
           - www.dictionary.test
           - bot.example.com
 

@@ -35,6 +35,9 @@ func TestLoadValid(t *testing.T) {
 			c.SignatureAgentFormByHost,
 		)
 	}
+	if c.AdminListen != "" || c.MetricsListen != "127.0.0.1:9100" {
+		t.Errorf("admin_listen %q, metrics_listen %q", c.AdminListen, c.MetricsListen)
+	}
 	if c.LogFormat != LogText {
 		t.Errorf("log_format defaults to %q", c.LogFormat)
 	}
@@ -140,6 +143,7 @@ func TestLoadRefuses(t *testing.T) {
 		{"transit address host", `"address":"unix:///run/bao.sock"`, `"address":"https://"`},
 		{"transit token empty", `"version":2}`, `"version":2,"token":{}}`},
 		{"transit token two", `"version":2}`, `"version":2,"token":{"filename":"t","inline_string":"x"}}`},
+		{"admin_listen as metrics_listen", `"metrics_listen"`, `"admin_listen":"127.0.0.1:9100","metrics_listen"`},
 		{"private_key empty", `"keyid":"kid","transit":{"address":"unix:///run/bao.sock","key":"web-bot-auth","version":2}`, `"private_key":{}`},
 	} {
 		if _, err := Load(write(t, strings.Replace(valid, tc.old, tc.new, 1))); err == nil {

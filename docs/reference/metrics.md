@@ -1,7 +1,8 @@
 # Metrics
 
-With [`metrics_listen`](config.md#metrics_listen) set, crawl-signer serves these at `/metrics` in the Prometheus text
-format, along with the Go runtime's and the process's standard metrics (`go_*`, `process_*`).
+With [`admin_listen`](config.md#admin_listen) or [`metrics_listen`](config.md#metrics_listen) set, crawl-signer
+serves these at `/metrics` in the Prometheus text format, along with the Go runtime's and the process's standard
+metrics (`go_*`, `process_*`).
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |

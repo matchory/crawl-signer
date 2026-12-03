@@ -23,8 +23,9 @@ curl -sS https://example.com/robots.txt
 
 Only one group applies. A group for your product token replaces the `*` group entirely, so a `Disallow` under `*`
 doesn't apply to you once a group names your bot, and an `Allow` under `*` doesn't either. If the origin changed its
-robots.txt, crawl-signer applies the change when its copy expires, at most 24 hours later; restarting crawl-signer
-drops every copy.
+robots.txt, crawl-signer applies the change when its copy expires, at most 24 hours later. To apply it now,
+[refresh it](../reference/config.md#refresh-robotstxt):
+`crawl-signer -config <file> -refresh-robots https://example.com`.
 
 ### `robots-unavailable`
 
@@ -110,4 +111,4 @@ It prints the reason and exits. The common ones:
 | `signing_key.keyid is …, but the private key's thumbprint is …` | The configured `keyid` belongs to another key; remove it or fix it |
 | `environment variable … is not set` | The data source's variable is missing from crawl-signer's environment |
 | `transit client: error encountered setting up default configuration: …` | A `VAULT_*` variable in crawl-signer's environment has a value that can't be used, such as a `VAULT_CACERT` that names a missing file. crawl-signer uses none of them: remove it |
-| `bind: address already in use` | Another process has [`metrics_listen`](../reference/config.md#metrics_listen) |
+| `bind: address already in use` | Another process has [`admin_listen`](../reference/config.md#admin_listen), [`metrics_listen`](../reference/config.md#metrics_listen) or [`directory_listen`](../reference/config.md#directory_listen) |

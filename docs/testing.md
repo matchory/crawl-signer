@@ -90,7 +90,8 @@ checks that an allowed request arrives over TLS with a signature that both the t
 accept, the configured identity and the caller's other headers, without those the route removes; that a host given
 the dictionary form of `Signature-Agent` gets a signature the test origin accepts; that Cloudflare's
 validator accepts the key directory; that a caller can't replace the signature, the `User-Agent` or the scheme; that
-robots.txt is applied through a 404, a 503 and a redirect, and `Crawl-delay` with a 429; that the rules refuse a POST,
+robots.txt is applied through a 404, a 503 and a redirect, and `Crawl-delay` with a 429; that a site's changed
+robots.txt applies once the command, the admin listener or `SIGUSR1` asks for it again; that the rules refuse a POST,
 a body, another port and internal addresses; that Envoy's access log and the metrics record the verdicts; and that
 nothing is sent once crawl-signer stops; and that `-check-envoy` finds no difference between the running Envoy and E1.
 

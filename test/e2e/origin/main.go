@@ -26,11 +26,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/yaronf/httpsign"
 )
+
+// changed is whether changes.test disallows /page at the moment.
+var changed atomic.Bool
 
 // robotsETag names the robots.txt most of the origin's names serve.
 const robotsETag = `"robots-1"`
@@ -134,6 +138,38 @@ func main() {
 	log.Fatal(<-errc)
 }
 
+// serveRobots answers a request for /robots.txt as the site host names
+// does.
+func serveRobots(w http.ResponseWriter, r *http.Request, host string) {
+	switch host {
+	case "norobots.test":
+		http.NotFound(w, r)
+	case "broken.test":
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	case "slow.test":
+		_, _ = w.Write([]byte("User-agent: *\nCrawl-delay: 30\n"))
+	case "moved.test":
+		http.Redirect(w, r, "https://origin.test/robots.txt", http.StatusMovedPermanently)
+	case "changes.test":
+		if changed.Load() {
+			_, _ = w.Write([]byte("User-agent: *\nDisallow: /page\n"))
+		} else {
+			_, _ = w.Write([]byte("User-agent: *\nDisallow:\n"))
+		}
+	default:
+		// As a site with validators does: a fetch that names the
+		// copy it holds gets a 304 in place of the file.
+		w.Header().Set("ETag", robotsETag)
+		if r.Header.Get("If-None-Match") == robotsETag {
+			w.WriteHeader(http.StatusNotModified)
+
+			return
+		}
+
+		_, _ = w.Write([]byte(robots))
+	}
+}
+
 // handler reads the public key per request, so the test can start the
 // origin before it knows the key. bot.example.com is the bot's own site,
 // which forwards to crawl-signer's key directory, as an operator's would.
@@ -148,29 +184,15 @@ func handler(site http.Handler, publicKey func() ed25519.PublicKey) http.Handler
 		}
 
 		if r.URL.Path == "/robots.txt" {
-			switch host {
-			case "norobots.test":
-				http.NotFound(w, r)
-			case "broken.test":
-				http.Error(w, "down", http.StatusServiceUnavailable)
-			case "slow.test":
-				_, _ = w.Write([]byte("User-agent: *\nCrawl-delay: 30\n"))
-			case "moved.test":
-				http.Redirect(w, r, "https://origin.test/robots.txt", http.StatusMovedPermanently)
-			default:
-				// As a site with validators does: a fetch that names the
-				// copy it holds gets a 304 in place of the file.
-				w.Header().Set("ETag", robotsETag)
-				if r.Header.Get("If-None-Match") == robotsETag {
-					w.WriteHeader(http.StatusNotModified)
-
-					return
-				}
-
-				_, _ = w.Write([]byte(robots))
-			}
+			serveRobots(w, r, host)
 
 			return
+		}
+
+		// changes.test changes its robots.txt, there and back, with each
+		// request for /flip.
+		if host == "changes.test" && r.URL.Path == "/flip" {
+			changed.Store(!changed.Load())
 		}
 
 		// A request with the query parameter busy is asked to wait, as a

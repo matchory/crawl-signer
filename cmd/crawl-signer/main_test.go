@@ -504,7 +504,7 @@ func TestTickRetriesAFailedReload(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	tick, done := make(chan time.Time), make(chan error)
-	go func() { done <- serve(ctx, nil, nil, tick, r) }()
+	go func() { done <- serve(ctx, nil, nil, tick, r, nil) }()
 	// Three ticks: the second is taken once the first is done with.
 	for range 3 {
 		tick <- time.Time{}

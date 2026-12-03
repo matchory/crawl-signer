@@ -67,8 +67,9 @@ their own address, not the gateway's. This is a property of Web Bot Auth as veri
 
 ## robots.txt changes
 
-A change to an origin's robots.txt applies when the cached copy expires: after its `max-age`, at most 24 hours. There
-is no way to flush the cache other than restarting crawl-signer.
+A change to an origin's robots.txt applies when the cached copy expires: after its `max-age`, at most 24 hours.
+crawl-signer doesn't learn of a change sooner by itself. When you know of one, you can have it
+[fetch the file again](../reference/config.md#refresh-robotstxt).
 
 ## Configuration and keys
 

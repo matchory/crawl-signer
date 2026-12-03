@@ -21,6 +21,9 @@ type Config struct {
 	Listen        string `json:"listen"`
 	EnvoySocket   string `json:"envoy_socket"`
 	MetricsListen string `json:"metrics_listen"`
+	// AdminListen, if set, is the TCP address of the admin listener: the
+	// metrics, and the request that fetches a robots.txt again.
+	AdminListen string `json:"admin_listen"`
 	// DirectoryListen, if set, is the TCP address the key directory is
 	// served on.
 	DirectoryListen string `json:"directory_listen"`
@@ -311,6 +314,16 @@ func (c Config) validateForms() error {
 	return nil
 }
 
+// validateListeners refuses one address for two listeners: the second
+// would fail to bind, with an error that reads as another process's fault.
+func (c Config) validateListeners() error {
+	if c.AdminListen != "" && c.AdminListen == c.MetricsListen {
+		return errors.New("config: admin_listen and metrics_listen must differ")
+	}
+
+	return nil
+}
+
 func form(f string) bool { return f == FormString || f == FormDictionary }
 
 // validateReloads checks what a reload reads again: how often to look, and
@@ -333,7 +346,7 @@ func (c Config) validateReloads() error {
 		}
 	}
 
-	return nil
+	return c.validateListeners()
 }
 
 func pointers(keys []SigningKey) []*SigningKey {

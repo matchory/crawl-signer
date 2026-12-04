@@ -117,11 +117,14 @@ services:
       - ../../examples/front-envoy.yaml:/etc/envoy/envoy.yaml:ro
       - front-run:/run/envoy
 
-  # A caller of the front Envoy, on its loopback listener.
+  # A caller of the front Envoy, on its loopback listener. The admin socket
+  # is for run.sh to ask which gateways the front Envoy holds healthy.
   front-client:
     image: ${CURL_IMAGE}
     entrypoint: ["sleep", "infinity"]
     network_mode: service:front
+    volumes:
+      - front-run:/run/envoy
 
   # Shares Envoy's network namespace, so it reaches the loopback listener
   # the example config binds, as a caller on the gateway host would.

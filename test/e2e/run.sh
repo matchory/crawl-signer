@@ -573,6 +573,12 @@ all_refused_as_method() {
   done
 }
 
+# gateways_healthy: how many gateways the front Envoy holds healthy.
+gateways_healthy() {
+  compose exec -T --user 0 front-client curl -sS --unix-socket /run/envoy/admin.sock http://admin/clusters |
+    grep -c '^gateways::.*::health_flags::healthy$'
+}
+
 # run_front_checks: two gateways behind examples/front-envoy.yaml. The
 # gateways run examples/envoy.yaml with their callers' listener on every
 # address, since the front Envoy is another container.
@@ -614,8 +620,11 @@ sed 's/socket_address: { address: 127.0.0.1, port_value: 3128 }/socket_address: 
   "${root}/examples/envoy.yaml" >"${WORK}/gateway.yaml"
 export ENVOY_CONFIG="${WORK}/gateway.yaml"
 compose up --detach origin signer envoy signer2 envoy2 front front-client >/dev/null
-# Both gateways must answer, and the front Envoy's health checks must have
-# seen them: an origin whose gateway joins late moves to it, unpaced.
+# Both gateways must answer, and the front Envoy must send to both: an
+# origin whose gateway joins late moves to it, unpaced. A gateway whose name
+# didn't resolve when the front Envoy started joins at the next DNS refresh,
+# up to 5 seconds later, so the test asks the front Envoy instead of waiting
+# a fixed time.
 for gateway in gateway-1 gateway-2; do
   for _ in $(seq 100); do
     compose exec -T front-client curl -sS -o /dev/null --max-time 5 \
@@ -623,7 +632,15 @@ for gateway in gateway-1 gateway-2; do
     sleep 0.2
   done
 done
-sleep 5
+for _ in $(seq 100); do
+  [[ $(gateways_healthy) == 2 ]] && break
+  sleep 0.2
+done
+if [[ $(gateways_healthy) != 2 ]]; then
+  echo "the front Envoy does not hold both gateways healthy" >&2
+  exit 1
+fi
+sleep 2 # Envoy's workers learn of a gateway up to a second after its health check passed.
 run_front_checks
 compose down --volumes --timeout 1 >/dev/null 2>&1
 unset ENVOY_CONFIG

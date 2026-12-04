@@ -379,11 +379,13 @@ admin_refresh() {
     --get --data-urlencode "origin=$2" http://signer:9100/robots/refresh
 }
 
-# admin_refresh_says WHY ORIGIN: the admin listener's answer to a refresh
-# of ORIGIN's robots.txt gives WHY.
-admin_refresh_says() {
-  compose exec -T client curl -sS -X POST \
-    --get --data-urlencode "origin=$2" http://signer:9100/robots/refresh | grep -qF "$1"
+# admin_refresh_fails WHY ORIGIN: the admin listener answers a refresh of
+# ORIGIN's robots.txt with a 502 that gives WHY.
+admin_refresh_fails() {
+  local answer
+  answer=$(compose exec -T client curl -sS -X POST -w '%{http_code}' \
+    --get --data-urlencode "origin=$2" http://signer:9100/robots/refresh)
+  [[ ${answer} == *"$1"*502 ]]
 }
 
 # status_becomes STATUS URL: a request for URL is answered with STATUS, at
@@ -419,9 +421,10 @@ run_refresh_checks() {
   # Guards: C3
   # The origin comes from the operator's request, past the caller's rules:
   # the rules must stop the fetch itself.
-  check "the rules refuse the fetch from an internal address" \
-    admin_refresh_says "gateway refused: target" http://127.0.0.1
-  check "it answers that with a 502" is "$(admin_refresh POST http://10.0.0.1)" 502
+  check "the rules refuse the fetch from a loopback address" \
+    admin_refresh_fails "gateway refused: target" http://127.0.0.1
+  check "the rules refuse the fetch from a private address" \
+    admin_refresh_fails "gateway refused: target" http://10.0.0.1
   check "the metrics-only listener serves the metrics" \
     compose exec -T client curl -sSf -o /dev/null http://signer:9101/metrics
   check "it fetches no robots.txt again" is "$(compose exec -T client curl -sS -o /dev/null -w '%{http_code}' \

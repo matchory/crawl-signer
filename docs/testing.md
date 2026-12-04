@@ -92,8 +92,9 @@ the dictionary form of `Signature-Agent` gets a signature the test origin accept
 validator accepts the key directory; that a caller can't replace the signature, the `User-Agent` or the scheme; that
 robots.txt is applied through a 404, a 503 and a redirect, and `Crawl-delay` with a 429; that a site's changed
 robots.txt applies once the command, the admin listener or `SIGUSR1` asks for it again; that the rules refuse a POST,
-a body, another port and internal addresses; that Envoy's access log and the metrics record the verdicts; and that
-nothing is sent once crawl-signer stops; and that `-check-envoy` finds no difference between the running Envoy and E1.
+a body, another port and internal addresses; that Envoy's access log and the metrics record the verdicts; that
+nothing is sent once crawl-signer stops; that a host with a `Crawl-delay` waits for it once crawl-signer has started
+again; and that `-check-envoy` finds no difference between the running Envoy and E1.
 
 The run with a private key also swaps the signing key and the published key in the configuration and sends
 `SIGHUP`: the next request must carry a signature Cloudflare's verifier accepts for the new key, and the directory

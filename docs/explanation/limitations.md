@@ -93,8 +93,7 @@ Everything crawl-signer knows is in memory, so a restart costs more than the mom
   origin with a `Crawl-delay` is refused with `429 crawl-delay` until that delay has passed since the restart, 60
   seconds at most by default. So is a `/robots.txt` request to an origin whose robots.txt crawl-signer hasn't
   fetched yet, for those 60 seconds: its delay isn't known.
-- Each origin's `Retry-After` hold is forgotten. The first request to an origin after the restart goes through,
-  whatever the pause it asked for.
+- Each origin's `Retry-After` hold is forgotten. A request to it is no longer refused for the pause it asked for.
 - Every robots.txt is fetched again, at most 256 at a time. While a crawl of many origins waits for them, requests
   are refused as `503 robots-unavailable`; `crawl_signer_robots_fetches_in_flight` shows when that is over.
 

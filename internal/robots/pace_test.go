@@ -22,6 +22,38 @@ func newPaced(t *testing.T, bodies map[string]string, maxBytes int64) (*Cache, *
 	return c, p, clk
 }
 
+// The cache knows an origin's delay once it has its rules or the answer that
+// it has none, not before a fetch and not after one that failed.
+func TestDelayKnown(t *testing.T) {
+	results := map[string]Result{
+		"rules.example":  {Status: 200, Body: []byte("User-agent: *\nCrawl-delay: 10\n")},
+		"none.example":   {Status: 404},
+		"broken.example": {Status: 500},
+	}
+	f := newFake(func(o Origin) (Result, error) { return results[o.Authority], nil })
+	c := NewCache(f, agent, 1<<20, newClock().now)
+
+	for _, tc := range []struct {
+		authority string
+		fetch     bool
+		delay     time.Duration
+		known     bool
+	}{
+		{"rules.example", true, 10 * time.Second, true},
+		{"none.example", true, 0, true},
+		{"broken.example", true, 0, false},
+		{"unfetched.example", false, 0, false},
+	} {
+		o := Origin{Scheme: "https", Authority: tc.authority}
+		if tc.fetch {
+			c.Check(context.Background(), o, "/a")
+		}
+		if d, known := c.Delay(o); d != tc.delay || known != tc.known {
+			t.Errorf("Delay(%s) = %v, %v, want %v, %v", tc.authority, d, known, tc.delay, tc.known)
+		}
+	}
+}
+
 // Guards: C2
 //
 // A /robots.txt request is allowed without a fetch, so the origin's delay

@@ -636,7 +636,8 @@ sed 's/socket_address: { address: 127.0.0.1, port_value: 3128 }/socket_address: 
 export ENVOY_CONFIG="${WORK}/gateway.yaml"
 compose up --detach origin signer envoy signer2 envoy2 front front-client >/dev/null
 # Both gateways must answer, and the front Envoy's health checks must have
-# seen them: an origin whose gateway joins late moves to it, unpaced.
+# seen them: an origin whose gateway joins late moves to it, away from the
+# gateway that paced it.
 for gateway in gateway-1 gateway-2; do
   for _ in $(seq 100); do
     compose exec -T front-client curl -sS -o /dev/null --max-time 5 \

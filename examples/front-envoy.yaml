@@ -109,8 +109,8 @@ static_resources:
         # again through a second one.
         max_retries: 0
     # A gateway that stops answering is left out, and its origins go to the
-    # others, which know nothing of their pacing: as after a restart, the
-    # first request to each goes through.
+    # others, which know nothing of their pacing: the first request to each
+    # goes through.
     health_checks:
     - timeout: 1s
       interval: 2s

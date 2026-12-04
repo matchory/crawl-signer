@@ -46,9 +46,9 @@ sequenceDiagram
    a paused origin gets no robots.txt fetch and costs no call to the signing key.
 4. **robots.txt.** From the cache, or fetched through Envoy: see [robots.txt](robots-txt.md).
 5. **Signature.** From the cache, or from the signing key: see [Signatures](signatures.md).
-6. **Crawl-delay.** A request that comes sooner than the origin's `Crawl-delay` after the last one sent is refused
-   with `429`: see [robots.txt](robots-txt.md#crawl-delay). It's the last check, so only a request that goes out
-   counts.
+6. **Crawl-delay.** A request that comes sooner than the origin's `Crawl-delay` after the last one sent, or after
+   crawl-signer started, is refused with `429`: see [robots.txt](robots-txt.md#crawl-delay). It's the last check, so
+   only a request that goes out counts.
 7. **Headers.** crawl-signer tells Envoy which identity headers to set, and leaves the others as the caller sent
    them. The route stays as Envoy chose it; the route config removes the scheme header, the caller's private headers
    and the headers Envoy added itself.

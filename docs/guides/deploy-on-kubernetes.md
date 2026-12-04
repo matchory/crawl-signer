@@ -104,7 +104,7 @@ Delete `caller`, `stranger`, `web` and the `web` Service when you're done.
 
 - **One pod, and a gap when it is replaced.** The Deployment has `replicas: 1` and the `Recreate` strategy: two
   crawl-signers would each pace the same origins. A rollout or a node failure refuses requests until the new pod is
-  ready, and forgets the pacing, as any [restart](../explanation/limitations.md#restarts) does. For more than one pod,
+  ready, and starts the pacing again, as any [restart](../explanation/limitations.md#restarts) does. For more than one pod,
   give each its own Deployment and Service and put [a front Envoy](run-several-gateways.md) before them.
 - **A new key needs a new pod, unless crawl-signer reloads by itself.** The image has no shell to send `SIGHUP`
   from. Either restart after you change the Secret, with

@@ -234,19 +234,19 @@ func (c *Cache) Check(ctx context.Context, o Origin, path string) (Outcome, stri
 	return Unavailable, ""
 }
 
-// Delay returns the Crawl-delay of o's cached rules, or zero without a
-// cached copy.
-func (c *Cache) Delay(o Origin) time.Duration {
+// Delay returns the Crawl-delay of o's cached rules; false if the cache has
+// neither rules for o nor the answer that it has no robots.txt.
+func (c *Cache) Delay(o Origin) (time.Duration, bool) {
 	o, ok := canonical(o)
 	if !ok {
-		return 0
+		return 0, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.entries[o.key()]; ok {
-		return e.rules.Delay
+	if e, ok := c.entries[o.key()]; ok && (e.good || e.allowAll) {
+		return e.rules.Delay, true
 	}
-	return 0
+	return 0, false
 }
 
 // canonical returns o with a lowercase scheme and canonical authority; false

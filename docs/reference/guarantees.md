@@ -59,7 +59,13 @@ nothing. crawl-signer's own robots.txt fetches (C4) aren't paced.
 
 crawl-signer keeps the time of the last request it let through per origin, apart from the robots.txt cache. So a
 request before robots.txt was fetched, such as the first `/robots.txt`, counts, and an origin dropped from the cache
-keeps its pacing. The state is in memory and starts empty when crawl-signer starts.
+keeps its pacing.
+
+The state is in memory, so crawl-signer doesn't know of the requests before it started. It takes every origin to have
+had one at that moment: an origin's first request is refused as `429 crawl-delay` until its delay has passed since
+crawl-signer started. A `/robots.txt` request to an origin whose robots.txt isn't cached has no known delay, so that
+first request waits for the cap. A `Retry-After` hold doesn't outlast a restart: crawl-signer can't know which origins
+had one.
 
 An origin that answers a request crawl-signer let through, its own robots.txt fetches included, with `429` or `503`
 and `Retry-After` (seconds or an HTTP date) is held for that long, capped at

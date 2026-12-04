@@ -293,7 +293,8 @@ rule 32 bytes plus its pattern. 64 MiB holds tens of thousands of typical origin
 
 The longest `Crawl-delay` crawl-signer applies, at most `86400`. A robots.txt asking for more gets this; `0` means the
 default. A site
-with `Crawl-delay: 86400` would otherwise allow one request a day.
+with `Crawl-delay: 86400` would otherwise allow one request a day. For this long after it starts, crawl-signer also
+refuses a `/robots.txt` request to an origin whose robots.txt it hasn't fetched yet, as it doesn't know the delay.
 [robots.txt](../explanation/robots-txt.md#crawl-delay) explains the pacing.
 
 ## `max_retry_after_seconds`

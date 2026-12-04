@@ -224,11 +224,19 @@ start() {
   compose up --detach origin signer envoy client cloudflare >/dev/null
   for _ in $(seq 100); do
     fetch http://origin.test/
-    [[ ${status} != 000 ]] && return
+    [[ ${status} != 000 ]] && started=$(date +%s) && return
     sleep 0.2
   done
   echo "Envoy did not answer" >&2
   exit 1
+}
+
+# wait_out_start: waits until slow.test's Crawl-delay of 30 seconds has
+# passed since crawl-signer started. Until then crawl-signer refuses the
+# first request to it, as it may have sent one before a restart.
+wait_out_start() {
+  local left=$((started + 31 - $(date +%s)))
+  ((left <= 0)) || sleep "${left}"
 }
 
 # run_checks: the checks, for one signing key.
@@ -323,6 +331,7 @@ run_checks() {
   # Guards: C2, C4
   # crawl-signer's own robots.txt fetch for slow.test goes first. Only if
   # Envoy's listener metadata marks it internal is it left unpaced.
+  wait_out_start
   fetch http://slow.test/page
   check "the first request under a Crawl-delay goes through" is "${status}" 200
   fetch http://slow.test/page
@@ -491,12 +500,23 @@ run_outage_checks() {
       grep -q "^crawl_signer_sign_total{result=\"error\"} [1-9]"'
 }
 
-# run_down_check: crawl-signer itself stops.
+# run_down_check: crawl-signer itself stops, and starts again.
 run_down_check() {
   # Guards: I1
   compose stop signer >/dev/null
   fetch http://origin.test/page
   check "nothing is sent while crawl-signer is down" bash -c "[[ ${status} =~ ^5 ]]"
+
+  # Guards: C2
+  # A restart forgets the last request to slow.test, which may have been a
+  # moment ago, so crawl-signer takes it to have been at its start. Before
+  # it has fetched slow.test's robots.txt it doesn't know the delay either.
+  compose start signer >/dev/null
+  check "crawl-signer answers again after a restart" status_becomes 200 http://origin.test/page
+  fetch http://slow.test/robots.txt
+  check "a robots.txt request then waits, its origin's Crawl-delay unknown" refused 429 crawl-delay
+  fetch http://slow.test/page
+  check "a request under a Crawl-delay then waits for the delay" refused 429 crawl-delay
 }
 
 # rejected: the firewall's reject rules counted a packet. The listing is read
@@ -609,6 +629,7 @@ run_front_checks() {
   # Guards: C2
   # Two gateways pace on their own: only if every spelling of an origin
   # reaches the same one does its Crawl-delay hold.
+  wait_out_start
   fetch http://slow.test/page
   check "the first request under a Crawl-delay goes through" is "${status}" 200
   local url held=0
@@ -637,10 +658,10 @@ sed 's/socket_address: { address: 127.0.0.1, port_value: 3128 }/socket_address: 
 export ENVOY_CONFIG="${WORK}/gateway.yaml"
 compose up --detach origin signer envoy signer2 envoy2 front front-client >/dev/null
 # Both gateways must answer, and the front Envoy must send to both: an
-# origin whose gateway joins late moves to it, unpaced. A gateway whose name
-# didn't resolve when the front Envoy started joins at the next DNS refresh,
-# up to 5 seconds later, so the test asks the front Envoy instead of waiting
-# a fixed time.
+# origin whose gateway joins late moves to it, away from the gateway that
+# paced it. A gateway whose name didn't resolve when the front Envoy started
+# joins at the next DNS refresh, up to 5 seconds later, so the test asks the
+# front Envoy instead of waiting a fixed time.
 for gateway in gateway-1 gateway-2; do
   for _ in $(seq 100); do
     compose exec -T front-client curl -sS -o /dev/null --max-time 5 \
@@ -648,6 +669,7 @@ for gateway in gateway-1 gateway-2; do
     sleep 0.2
   done
 done
+started=$(date +%s)
 for _ in $(seq 100); do
   [[ $(gateways_healthy) == 2 ]] && break
   sleep 0.2

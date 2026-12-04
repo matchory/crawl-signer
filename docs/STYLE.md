@@ -109,4 +109,4 @@ points to the guarantees.
 | The signer should not be exposed. Thus only Envoy connects. | Give crawl-signer's socket mode `0660` and Envoy's group: any process that can connect can ask for signatures. |
 | In most cases, robots.txt is cached for a day. | A robots.txt answer without `Cache-Control: max-age` is used for 24 hours. |
 | The host's firewall must stop it (E3). | The host's firewall must stop Envoy from connecting to internal addresses (environment property [E3](reference/guarantees.md#environment-properties)). |
-| The others take its origins without knowing when each was last fetched, as after a restart: the first request goes through. | The others take its origins. They don't know when each was last fetched, so the first request to each goes through, as after a restart. |
+| The others take its origins without knowing when each was last fetched: the first request goes through. | The others take its origins. They don't know when each was last fetched, so the first request to each goes through. |

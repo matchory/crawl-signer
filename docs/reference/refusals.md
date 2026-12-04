@@ -22,7 +22,7 @@ it came from the origin or from Envoy, not from crawl-signer.
 | `target` | 403 | The authority is malformed, has user information or an IPv6 zone, or names `localhost` or an internal address | Nothing: drop the URL |
 | `robots` | 403 | robots.txt disallows the path | Nothing, until the origin changes its robots.txt: drop the URL |
 | `robots-unavailable` | 503 | robots.txt can't be fetched, or wasn't within 10 seconds, and no usable copy is cached | Send it again later |
-| `crawl-delay` | 429 | The last request let through to the origin was less than its `Crawl-delay` ago | Send it again after `Retry-After` seconds |
+| `crawl-delay` | 429 | The last request let through to the origin, or crawl-signer's start, was less than its `Crawl-delay` ago | Send it again after `Retry-After` seconds |
 | `retry-after` | 429 | The origin answered `429` or `503` with a `Retry-After` that hasn't passed | Send it again after `Retry-After` seconds |
 | `signing` | 503 | The signing key gave no signature and none is cached | Send it again later; the operator checks the key |
 

@@ -8,7 +8,8 @@ import (
 )
 
 // newPaced returns a cache serving robots.txt bodies by host, and a Pacer
-// reading its delays with a 1-minute cap.
+// reading its delays with a 1-minute cap, started long enough ago to refuse
+// no first request.
 func newPaced(t *testing.T, bodies map[string]string, maxBytes int64) (*Cache, *Pacer, *clock) {
 	t.Helper()
 	clk := newClock()
@@ -16,7 +17,109 @@ func newPaced(t *testing.T, bodies map[string]string, maxBytes int64) (*Cache, *
 		return Result{Status: 200, Body: []byte(bodies[o.Authority])}, nil
 	})
 	c := NewCache(f, agent, maxBytes, clk.now)
-	return c, NewPacer(c.Delay, time.Minute, time.Hour, clk.now), clk
+	p := NewPacer(c.Delay, time.Minute, time.Hour, clk.now)
+	clk.advance(time.Minute)
+	return c, p, clk
+}
+
+// The cache knows an origin's delay once it has its rules or the answer that
+// it has none, not before a fetch and not after one that failed.
+func TestDelayKnown(t *testing.T) {
+	results := map[string]Result{
+		"rules.example":  {Status: 200, Body: []byte("User-agent: *\nCrawl-delay: 10\n")},
+		"none.example":   {Status: 404},
+		"broken.example": {Status: 500},
+	}
+	f := newFake(func(o Origin) (Result, error) { return results[o.Authority], nil })
+	c := NewCache(f, agent, 1<<20, newClock().now)
+
+	for _, tc := range []struct {
+		authority string
+		fetch     bool
+		delay     time.Duration
+		known     bool
+	}{
+		{"rules.example", true, 10 * time.Second, true},
+		{"none.example", true, 0, true},
+		{"broken.example", true, 0, false},
+		{"unfetched.example", false, 0, false},
+	} {
+		o := Origin{Scheme: "https", Authority: tc.authority}
+		if tc.fetch {
+			c.Check(context.Background(), o, "/a")
+		}
+		if d, known := c.Delay(o); d != tc.delay || known != tc.known {
+			t.Errorf("Delay(%s) = %v, %v, want %v, %v", tc.authority, d, known, tc.delay, tc.known)
+		}
+	}
+}
+
+// Guards: C2
+//
+// A /robots.txt request is allowed without a fetch, so the origin's delay
+// may not be known when it is paced. Right after the start that is no
+// reason to let it through: the delay could be as long as the cap.
+func TestPaceAfterStartWithoutRobots(t *testing.T) {
+	clk := newClock()
+	f := newFake(func(Origin) (Result, error) {
+		return Result{Status: 200, Body: []byte("User-agent: *\nCrawl-delay: 10\n")}, nil
+	})
+	c := NewCache(f, agent, 1<<20, clk.now)
+	p := NewPacer(c.Delay, time.Minute, time.Hour, clk.now)
+
+	clk.advance(20 * time.Second)
+	if w := p.Pace(example); w != 40*time.Second {
+		t.Fatalf("Pace 20s after the start, the delay unknown = %v, want 40s", w)
+	}
+	c.Check(context.Background(), example, "/a")
+	if w := p.Pace(example); w != 0 {
+		t.Fatalf("Pace once the delay of 10s is known = %v, want 0", w)
+	}
+
+	other := Origin{Scheme: "https", Authority: "other.example"}
+	clk.advance(40 * time.Second)
+	if w := p.Pace(other); w != 0 {
+		t.Fatalf("Pace the cap after the start, the delay unknown = %v, want 0", w)
+	}
+	if w := p.Pace(other); w != 0 {
+		t.Fatalf("Pace after a first request, the delay unknown = %v, want 0", w)
+	}
+}
+
+// Guards: C2
+//
+// A Pacer that just started can't know of the requests before a restart,
+// so an origin's first request waits as if one had gone out at the start.
+func TestPaceAfterStart(t *testing.T) {
+	clk := newClock()
+	f := newFake(func(o Origin) (Result, error) {
+		body := "User-agent: *\nCrawl-delay: 10\n"
+		if o.Authority != example.Authority {
+			body = ""
+		}
+		return Result{Status: 200, Body: []byte(body)}, nil
+	})
+	c := NewCache(f, agent, 1<<20, clk.now)
+	p := NewPacer(c.Delay, time.Minute, time.Hour, clk.now)
+	ctx := context.Background()
+
+	clk.advance(4 * time.Second)
+	c.Check(ctx, example, "/a")
+	if w := p.Pace(example); w != 6*time.Second {
+		t.Fatalf("Pace 4s after the start = %v, want 6s", w)
+	}
+	other := Origin{Scheme: "https", Authority: "other.example"}
+	c.Check(ctx, other, "/a")
+	if w := p.Pace(other); w != 0 {
+		t.Fatalf("Pace for an origin without a Crawl-delay = %v, want 0", w)
+	}
+	clk.advance(6 * time.Second)
+	if w := p.Pace(example); w != 0 {
+		t.Fatalf("Pace 10s after the start = %v, want 0", w)
+	}
+	if w := p.Pace(example); w != 10*time.Second {
+		t.Fatalf("Pace right after = %v, want 10s", w)
+	}
 }
 
 // Guards: C2
@@ -207,7 +310,12 @@ func TestHold(t *testing.T) {
 // Concurrent requests to an origin without a Crawl-delay all go through:
 // none is refused for reading the time before another that got the lock first.
 func TestPaceConcurrentWithoutDelay(t *testing.T) {
-	p := NewPacer(func(Origin) time.Duration { return 0 }, time.Minute, time.Hour, time.Now)
+	p := NewPacer(
+		func(Origin) (time.Duration, bool) { return 0, true },
+		time.Minute,
+		time.Hour,
+		time.Now,
+	)
 	o := Origin{Scheme: "https", Authority: "example.com"}
 
 	var wg sync.WaitGroup

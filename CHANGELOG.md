@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- After a restart, the first request to an origin with a `Crawl-delay` is
+  refused with `429 crawl-delay` until the delay has passed since
+  crawl-signer started. It went through before, though the last request
+  before the restart may have been a moment earlier.
+
 ## [1.3.0] - 2026-12-03
 
 ### Added

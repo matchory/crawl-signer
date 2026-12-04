@@ -9,12 +9,15 @@ import (
 // them back while the origin has asked for a pause with Retry-After. It keeps
 // the time of the last request it let through per origin, apart from the
 // robots.txt cache, so neither an origin dropped from the cache nor a request
-// that came before robots.txt was fetched escapes it.
+// that came before robots.txt was fetched escapes it. It knows nothing of the
+// requests before it started, so it takes an origin without a last request
+// to have had one then.
 type Pacer struct {
 	delay   func(Origin) time.Duration
 	max     time.Duration
 	maxHold time.Duration
 	now     func() time.Time
+	start   time.Time
 
 	mu        sync.Mutex
 	last      map[string]time.Time
@@ -34,6 +37,7 @@ func NewPacer(
 		max:     maxDelay,
 		maxHold: maxHold,
 		now:     now,
+		start:   now(),
 		last:    map[string]time.Time{},
 		until:   map[string]time.Time{},
 	}
@@ -94,7 +98,11 @@ func (p *Pacer) Pace(o Origin) time.Duration {
 	// seem to come before, and be refused without any Crawl-delay.
 	now := p.now()
 	p.sweep(now)
-	if last, ok := p.last[key]; ok && now.Before(last.Add(d)) {
+	last, ok := p.last[key]
+	if !ok {
+		last = p.start
+	}
+	if now.Before(last.Add(d)) {
 		return last.Add(d).Sub(now)
 	}
 	p.last[key] = now

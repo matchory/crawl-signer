@@ -9,7 +9,7 @@ crawl-signer paces requests to an origin only by its `Crawl-delay`, capped at
 `503`. A request that comes too soon is refused with `429` and a `Retry-After`, not held back. Your crawlers'
 scheduler retries it. An origin without either gets no limit, and neither does the gateway overall.
 
-The pacing is per crawl-signer instance and in memory, and a restart forgets it. Two instances in front of the same
+The pacing is per crawl-signer instance and in memory. Two instances in front of the same
 origins let through two requests per delay, and one doesn't know the pause another was asked for. Envoy can't send a
 request's `ext_proc` call to an instance chosen by the request's origin, so make one instance answer for each origin:
 
@@ -89,12 +89,15 @@ Everything crawl-signer knows is in memory, so a restart costs more than the mom
 - Envoy refuses requests with `500` while crawl-signer is down, well under a second.
 - A request whose origin hasn't answered 10 seconds after crawl-signer was told to stop gets a `500`, though the
   origin received it.
-- Each origin's last request and its `Retry-After` hold are forgotten. The first request to an origin after the
-  restart goes through, whatever its `Crawl-delay` or the pause it asked for.
+- Each origin's last request is forgotten, so crawl-signer takes it to have been at the restart. A request to an
+  origin with a `Crawl-delay` is refused with `429 crawl-delay` until that delay has passed since the restart, 60
+  seconds at most by default.
+- Each origin's `Retry-After` hold is forgotten. The first request to an origin after the restart goes through,
+  whatever the pause it asked for.
 - Every robots.txt is fetched again, at most 256 at a time. While a crawl of many origins waits for them, requests
   are refused as `503 robots-unavailable`; `crawl_signer_robots_fetches_in_flight` shows when that is over.
 
-Restart when your crawlers are quiet, and have them retry `500` and `503`.
+Restart when your crawlers are quiet, and have them retry `429`, `500` and `503`.
 
 ## The key directory
 

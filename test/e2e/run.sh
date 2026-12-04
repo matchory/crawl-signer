@@ -493,9 +493,12 @@ run_down_check() {
 
   # Guards: C2
   # A restart forgets the last request to slow.test, which may have been a
-  # moment ago, so crawl-signer takes it to have been at its start.
+  # moment ago, so crawl-signer takes it to have been at its start. Before
+  # it has fetched slow.test's robots.txt it doesn't know the delay either.
   compose start signer >/dev/null
   check "crawl-signer answers again after a restart" status_becomes 200 http://origin.test/page
+  fetch http://slow.test/robots.txt
+  check "a robots.txt request then waits, its origin's Crawl-delay unknown" refused 429 crawl-delay
   fetch http://slow.test/page
   check "a request under a Crawl-delay then waits for the delay" refused 429 crawl-delay
 }

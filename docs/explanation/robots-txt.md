@@ -90,7 +90,8 @@ crawl-signer keeps the time of the last request per origin, apart from the cache
 request counts before the delay is known, and an origin dropped from the cache keeps its pacing. Origins quiet for
 longer than the cap are forgotten. The time is in memory, and each instance keeps its own: the
 [limitations](limitations.md#rates-and-crawl-delay) say what follows. After a restart crawl-signer takes each
-origin's last request to have been when it started, so the first one waits for the delay.
+origin's last request to have been when it started, so the first one waits for the delay. If that one is for
+`/robots.txt` and the delay isn't known yet, it waits for the cap.
 
 A site can also ask for a pause in the moment: a `429` or `503` with `Retry-After`. crawl-signer holds the origin for
 that long, at most [`max_retry_after_seconds`](../reference/config.md#max_retry_after_seconds), and refuses requests

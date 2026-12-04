@@ -54,6 +54,8 @@ forgets the pause.
 
 The origin's robots.txt has a `Crawl-delay`, and the last request through the gateway to it was more recent than that.
 Right after crawl-signer starts, it refuses an origin's first request too, until the delay has passed since the start.
+A `/robots.txt` request to an origin whose robots.txt it hasn't fetched yet is refused for
+[`max_crawl_delay_seconds`](../reference/config.md#max_crawl_delay_seconds) after the start, whatever the origin asks.
 Wait for `Retry-After` seconds and send it again. Many of these from one origin mean your scheduler sends to it faster
 than it asks for; pace it there, so requests aren't refused. If several callers share the gateway, they share each
 origin's delay.

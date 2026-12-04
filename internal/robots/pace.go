@@ -11,9 +11,10 @@ import (
 // robots.txt cache, so neither an origin dropped from the cache nor a request
 // that came before robots.txt was fetched escapes it. It knows nothing of the
 // requests before it started, so it takes an origin without a last request
-// to have had one then.
+// to have had one then, and one whose Crawl-delay it doesn't know either to
+// have the longest.
 type Pacer struct {
-	delay   func(Origin) time.Duration
+	delay   func(Origin) (time.Duration, bool)
 	max     time.Duration
 	maxHold time.Duration
 	now     func() time.Time
@@ -26,9 +27,10 @@ type Pacer struct {
 }
 
 // NewPacer returns a Pacer that reads an origin's Crawl-delay from delay,
-// such as Cache.Delay, and caps it at maxDelay, and caps a hold at maxHold.
+// such as Cache.Delay, which returns false if it doesn't know it. The Pacer
+// caps a delay at maxDelay and a hold at maxHold.
 func NewPacer(
-	delay func(Origin) time.Duration,
+	delay func(Origin) (time.Duration, bool),
 	maxDelay, maxHold time.Duration,
 	now func() time.Time,
 ) *Pacer {
@@ -89,7 +91,8 @@ func (p *Pacer) Pace(o Origin) time.Duration {
 		return 0
 	}
 	key := o.key()
-	d := min(p.delay(o), p.max)
+	d, known := p.delay(o)
+	d = min(d, p.max)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -101,6 +104,10 @@ func (p *Pacer) Pace(o Origin) time.Duration {
 	last, ok := p.last[key]
 	if !ok {
 		last = p.start
+		// A /robots.txt request is allowed before robots.txt was fetched.
+		if !known {
+			d = p.max
+		}
 	}
 	if now.Before(last.Add(d)) {
 		return last.Add(d).Sub(now)

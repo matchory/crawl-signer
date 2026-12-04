@@ -63,8 +63,9 @@ keeps its pacing.
 
 The state is in memory, so crawl-signer doesn't know of the requests before it started. It takes every origin to have
 had one at that moment: an origin's first request is refused as `429 crawl-delay` until its delay has passed since
-crawl-signer started. A `Retry-After` hold doesn't outlast a restart, and a `/robots.txt` request to an origin whose
-robots.txt isn't cached yet goes through at once, because its delay isn't known.
+crawl-signer started. A `/robots.txt` request to an origin whose robots.txt isn't cached has no known delay, so that
+first request waits for the cap. A `Retry-After` hold doesn't outlast a restart: crawl-signer can't know which origins
+had one.
 
 An origin that answers a request crawl-signer let through, its own robots.txt fetches included, with `429` or `503`
 and `Retry-After` (seconds or an HTTP date) is held for that long, capped at

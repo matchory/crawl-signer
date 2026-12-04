@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After a restart, the first request to an origin with a `Crawl-delay` is
   refused with `429 crawl-delay` until the delay has passed since
   crawl-signer started. It went through before, though the last request
-  before the restart may have been a moment earlier.
+  before the restart may have been a moment earlier. A `/robots.txt`
+  request to an origin whose robots.txt isn't cached yet is refused for
+  `max_crawl_delay_seconds` after the start, as its delay isn't known.
 
 ## [1.3.0] - 2026-12-03
 

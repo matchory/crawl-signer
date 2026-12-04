@@ -24,6 +24,38 @@ func newPaced(t *testing.T, bodies map[string]string, maxBytes int64) (*Cache, *
 
 // Guards: C2
 //
+// A /robots.txt request is allowed without a fetch, so the origin's delay
+// may not be known when it is paced. Right after the start that is no
+// reason to let it through: the delay could be as long as the cap.
+func TestPaceAfterStartWithoutRobots(t *testing.T) {
+	clk := newClock()
+	f := newFake(func(Origin) (Result, error) {
+		return Result{Status: 200, Body: []byte("User-agent: *\nCrawl-delay: 10\n")}, nil
+	})
+	c := NewCache(f, agent, 1<<20, clk.now)
+	p := NewPacer(c.Delay, time.Minute, time.Hour, clk.now)
+
+	clk.advance(20 * time.Second)
+	if w := p.Pace(example); w != 40*time.Second {
+		t.Fatalf("Pace 20s after the start, the delay unknown = %v, want 40s", w)
+	}
+	c.Check(context.Background(), example, "/a")
+	if w := p.Pace(example); w != 0 {
+		t.Fatalf("Pace once the delay of 10s is known = %v, want 0", w)
+	}
+
+	other := Origin{Scheme: "https", Authority: "other.example"}
+	clk.advance(40 * time.Second)
+	if w := p.Pace(other); w != 0 {
+		t.Fatalf("Pace the cap after the start, the delay unknown = %v, want 0", w)
+	}
+	if w := p.Pace(other); w != 0 {
+		t.Fatalf("Pace after a first request, the delay unknown = %v, want 0", w)
+	}
+}
+
+// Guards: C2
+//
 // A Pacer that just started can't know of the requests before a restart,
 // so an origin's first request waits as if one had gone out at the start.
 func TestPaceAfterStart(t *testing.T) {
@@ -246,7 +278,12 @@ func TestHold(t *testing.T) {
 // Concurrent requests to an origin without a Crawl-delay all go through:
 // none is refused for reading the time before another that got the lock first.
 func TestPaceConcurrentWithoutDelay(t *testing.T) {
-	p := NewPacer(func(Origin) time.Duration { return 0 }, time.Minute, time.Hour, time.Now)
+	p := NewPacer(
+		func(Origin) (time.Duration, bool) { return 0, true },
+		time.Minute,
+		time.Hour,
+		time.Now,
+	)
 	o := Origin{Scheme: "https", Authority: "example.com"}
 
 	var wg sync.WaitGroup

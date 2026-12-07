@@ -148,6 +148,27 @@ jobs:
             exit 1
           fi
 
+      # One Debian package per architecture, holding the binary just compared,
+      # for publish-deb below. SHA256SUMS then lists the packages too.
+      - name: Package
+        id: package
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          # The tagged commit's time in the package, so the same tag gives
+          # the same bytes
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          for arch in amd64 arm64; do
+            cp "dist/crawl-signer_${version}_linux_${arch}" bin/crawl-signer
+            VERSION="$version" ARCH="$arch" \
+              go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0 package \
+              --config nfpm.yaml --packager deb \
+              --target "dist/crawl-signer_${version}_${arch}.deb"
+          done
+          (cd dist && sha256sum crawl-signer_* > SHA256SUMS && cat SHA256SUMS)
+
       # The release notes are the version's section of the changelog; a
       # tag without one is a mistake
       - name: Release notes
@@ -165,7 +186,7 @@ jobs:
             exit 1
           fi
 
-      - name: Attest the binaries
+      - name: Attest the binaries and packages
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -178,6 +199,29 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md dist/*
+
+  # deb.matchory.net downloads the packages from the release and checks each
+  # one's attestation from the job above. It accepts this workflow file only,
+  # at a version tag, so this job has to stay in this file. A failed run
+  # leaves the release without its packages in the apt repository: run the
+  # job again, as a package published once is reported unchanged.
+  publish-deb:
+    name: Publish to the apt repository
+    needs: [release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Download the release assets
+      contents: read
+      # OIDC token for the publisher
+      id-token: write
+      # Fetch the attestations
+      attestations: read
+
+    steps:
+      - name: Publish
+        id: publish
+        uses: matchory/deb-repository/publish@36a5cc250ebb13832bf2d54449924dedc3ea0350 # v1.0.0
 
   # The container image holds the released binaries, checked against
   # SHA256SUMS, so it is the reproduced build too.

@@ -1,0 +1,20 @@
+# The Debian package of a release: the binary release.yml built, and nothing
+# else. release.yml sets VERSION (without the v) and ARCH, and copies the
+# binary to bin/crawl-signer: nfpm does not expand variables in a src.
+name: crawl-signer
+version: ${VERSION}
+arch: ${ARCH}
+platform: linux
+section: net
+maintainer: Matchory GmbH <engineering@matchory.com>
+description: >-
+  Envoy external processor that turns Envoy into a crawl gateway: it enforces
+  robots.txt and signs requests with Web Bot Auth (RFC 9421)
+homepage: https://github.com/matchory/crawl-signer
+license: MPL-2.0
+
+contents:
+  - src: bin/crawl-signer
+    dst: /usr/bin/crawl-signer
+    file_info:
+      mode: 0755

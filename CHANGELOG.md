@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Each release has a Debian package per architecture,
+  `crawl-signer_<version>_<arch>.deb`, attested like the binaries. It
+  installs the release's binary as `/usr/bin/crawl-signer`, and nothing
+  else.
+
 ### Changed
 
 - After a restart, the first request to an origin with a `Crawl-delay` is

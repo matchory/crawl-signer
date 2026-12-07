@@ -199,7 +199,7 @@ func TestRequestValid(t *testing.T) {
 	}
 	for _, set := range []func(*Request){
 		func(r *Request) { r.Path = "/a\x01b" },
-		func(r *Request) { r.Path = "/caf\xc3\xa9" },
+		func(r *Request) { r.Path = "/\xc3\xa9" },
 		func(r *Request) { r.Received = "a b" },
 		func(r *Request) { r.Method = "GET\n" },
 	} {

@@ -35,17 +35,10 @@ impl SignedMessage for Request {
             CoveredComponent::Derived(DerivedComponent::Method { .. }) => vec![self.method.clone()],
             CoveredComponent::Derived(DerivedComponent::Path { .. }) => {
                 let path = self.target.split('?').next().unwrap_or_default();
-                vec![if path.is_empty() {
-                    "/".into()
-                } else {
-                    path.into()
-                }]
+                vec![if path.is_empty() { "/".into() } else { path.into() }]
             }
             CoveredComponent::Derived(DerivedComponent::Query { .. }) => {
-                vec![format!(
-                    "?{}",
-                    self.target.split_once('?').map_or("", |(_, q)| q)
-                )]
+                vec![format!("?{}", self.target.split_once('?').map_or("", |(_, q)| q))]
             }
             CoveredComponent::Derived(DerivedComponent::TargetUri { .. }) => {
                 vec![format!("{}://{}{}", self.scheme, self.host, self.target)]
@@ -93,26 +86,15 @@ fn member(field: &str, key: &str) -> Option<String> {
 }
 
 fn run() -> Result<(), String> {
-    let x = std::env::args()
-        .nth(1)
-        .ok_or("usage: wba-verify <x> < answer.json")?;
+    let x = std::env::args().nth(1).ok_or("usage: wba-verify <x> < answer.json")?;
     let mut input = String::new();
-    std::io::stdin()
-        .read_to_string(&mut input)
-        .map_err(|e| e.to_string())?;
+    std::io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
     let answer: Value = serde_json::from_str(&input).map_err(|e| e.to_string())?;
     let request = Request {
         method: answer["method"].as_str().unwrap_or("GET").to_string(),
-        host: answer["host"]
-            .as_str()
-            .ok_or("answer has no host")?
-            .to_string(),
+        host: answer["host"].as_str().ok_or("answer has no host")?.to_string(),
         target: answer["path"].as_str().unwrap_or("/").to_string(),
-        scheme: if answer["tls"].as_bool() == Some(true) {
-            "https"
-        } else {
-            "http"
-        },
+        scheme: if answer["tls"].as_bool() == Some(true) { "https" } else { "http" },
         headers: answer["headers"].clone(),
     };
 
@@ -126,9 +108,7 @@ fn run() -> Result<(), String> {
     }
 
     let verifier = WebBotAuthVerifier::parse(&request).map_err(|e| format!("parse: {e:?}"))?;
-    verifier
-        .verify(&keyring, None)
-        .map_err(|e| format!("verify: {e:?}"))?;
+    verifier.verify(&keyring, None).map_err(|e| format!("verify: {e:?}"))?;
     Ok(())
 }
 

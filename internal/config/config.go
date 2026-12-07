@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/matchory/crawl-signer/internal/authority"
+	"github.com/matchory/crawl-signer/internal/sign"
 )
 
 // Config is the whole configuration file. docs/reference/config.md describes
@@ -38,7 +39,7 @@ type Config struct {
 	// form than SignatureAgentForm; the longest host that matches decides.
 	SignatureAgentFormByHost map[string]string `json:"signature_agent_form_by_host"`
 	// SignatureComponents are what signatures cover beyond @authority and
-	// Signature-Agent, from Components. Empty by default.
+	// Signature-Agent, from sign.Order. Empty by default.
 	SignatureComponents []string `json:"signature_components"`
 	// SignatureNonce adds a random nonce to each signature.
 	SignatureNonce   bool   `json:"signature_nonce"`
@@ -332,16 +333,13 @@ func (c Config) validateListeners() error {
 
 func form(f string) bool { return f == FormString || f == FormDictionary }
 
-// Components are the values signature_components accepts.
-var Components = []string{"@method", "@path", "@query", "@target-uri"}
-
 // validateComponents refuses a component crawl-signer can't cover, and one
 // listed twice, which would sign the same line twice.
 func (c Config) validateComponents() error {
 	for i, id := range c.SignatureComponents {
-		if !slices.Contains(Components, id) {
+		if !slices.Contains(sign.Order, id) {
 			return fmt.Errorf("config: signature_components: %q must be one of %s",
-				id, strings.Join(Components, ", "))
+				id, strings.Join(sign.Order, ", "))
 		}
 
 		if slices.Contains(c.SignatureComponents[:i], id) {

@@ -41,7 +41,7 @@ func FuzzSignatureAuthority(f *testing.F) {
 			t.Fatalf("%q gives @authority %q, not lowercase", auth, a)
 		}
 
-		base, _ := Base(req(a), Agent{URL: "https://bot.example.com"}, Cover{}, "K", "", 1, 2)
+		base, _ := Base(req(a), Agent{URL: "https://bot.example.com"}, nil, "K", "", 1, 2)
 		if n := strings.Count(base, "\n"); n != 2 {
 			t.Fatalf("%q gives a signature base of %d lines", auth, n+1)
 		}

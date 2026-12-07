@@ -101,32 +101,30 @@ type Cover struct {
 	Nonce      bool
 }
 
-// Narrow reports whether c adds nothing, so one signature serves every
+// narrow reports whether c adds nothing, so one signature serves every
 // request to an authority.
-func (c Cover) Narrow() bool { return len(c.Components) == 0 && !c.Nonce }
+func (c Cover) narrow() bool { return len(c.Components) == 0 && !c.Nonce }
 
 // Base returns the RFC 9421 signature base of a Web Bot Auth request
-// signature and the Signature-Input value. nonce is left out when empty.
+// signature covering components from Order, and the Signature-Input value.
+// nonce is left out when empty.
 func Base(
 	r Request,
 	agent Agent,
-	c Cover,
+	components []string,
 	keyid, nonce string,
 	created, expires int64,
 ) (string, string) {
-	components := []Component{{ID: `"@authority"`, Value: r.Authority}}
+	covered := []Component{{ID: `"@authority"`, Value: r.Authority}}
 	for _, id := range Order {
-		if slices.Contains(c.Components, id) {
-			components = append(components, Component{ID: strconv.Quote(id), Value: r.value(id)})
+		if slices.Contains(components, id) {
+			covered = append(covered, Component{ID: strconv.Quote(id), Value: r.value(id)})
 		}
 	}
-	components = append(
-		components,
-		Component{ID: agent.component(), Value: strconv.Quote(agent.URL)},
-	)
+	covered = append(covered, Component{ID: agent.component(), Value: strconv.Quote(agent.URL)})
 
 	base, params := Params{
-		Components: components,
+		Components: covered,
 		Created:    created,
 		Expires:    expires,
 		Nonce:      nonce,
@@ -135,6 +133,14 @@ func Base(
 	}.Base()
 
 	return base, "sig1=" + params
+}
+
+// Valid reports whether every value of r that can become a line of the
+// signature base is visible ASCII: another byte would end the line, or fail
+// to match what Envoy sends.
+func (r Request) Valid() bool {
+	return authority.Visible(r.Method) && authority.Visible(r.Scheme) &&
+		authority.Visible(r.Authority) && authority.Visible(r.Received) && authority.Visible(r.Path)
 }
 
 // value is the RFC 9421 value of derived component id (section 2.2).

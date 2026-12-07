@@ -91,6 +91,9 @@ is() { [[ $1 == "$2" ]]; }
 # cloudflare_verifies X: Cloudflare's verifier accepts the signature of the
 # request in body, for the public key X (base64url).
 cloudflare_verifies() { compose exec -T cloudflare wba-verify "$1" <<<"${body}" >/dev/null; }
+# public_x FILE: the base64 public key in FILE as base64url without padding,
+# the form cloudflare_verifies takes.
+public_x() { base64 -d <"$1" | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 # cloudflare_validates_directory: Cloudflare's validator accepts the key
 # directory the bot's site forwards to crawl-signer.
 cloudflare_validates_directory() {
@@ -180,7 +183,8 @@ signer_config() {
 EOF
 }
 
-# setup_file: a private key in a file, as a secret manager would deliver it.
+# setup_file [MORE_FIELDS]: a private key in a file, as a secret manager
+# would deliver it; MORE_FIELDS go into the configuration as they are.
 # Every configuration sets the Signature-Agent form Cloudflare verifies, the
 # string, as its checks need it; dictionary.test gets the default form.
 # The key comes from Go: macOS's LibreSSL can't make an Ed25519 key.
@@ -190,7 +194,7 @@ setup_file() {
   mkdir -p "${WORK}/next"
   (cd "${root}" && go run ./test/e2e/origin -genkey "${WORK}/next")
   signer_config '{"private_key": {"filename": "/e2e/signing.pem"}}' \
-    '[{"private_key": {"filename": "/e2e/next/signing.pem"}}]'
+    '[{"private_key": {"filename": "/e2e/next/signing.pem"}}]' "${1:-}"
   directory_keys=2
   transit_service=""
 }
@@ -260,7 +264,7 @@ run_checks() {
 
   # Guards: I1
   local x
-  x=$(base64 -d <"${WORK}/public-key" | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+  x=$(public_x "${WORK}/public-key")
   fetch http://origin.test/page
   check "Cloudflare's verifier accepts the signature" cloudflare_verifies "${x}"
 
@@ -465,7 +469,7 @@ run_reload_checks() {
     -e 's|"@"|"/e2e/next/signing.pem"|' "${config}")
   cat >"${config}" <<<"${swapped}"
   compose kill --signal HUP signer >/dev/null
-  next_x=$(base64 -d <"${WORK}/next/public-key" | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+  next_x=$(public_x "${WORK}/next/public-key")
 
   # Guards: I3
   check "SIGHUP makes crawl-signer read its keys again" reloaded
@@ -751,8 +755,8 @@ run_component_checks() {
   check "a signature with every component and a nonce verifies" body_is '.signature == "valid"'
   check "it covers every component" body_is ".components == ${all}"
   check "it has a nonce" body_is '.nonce == true'
-  check "Cloudflare's crate verifies it over the values the wrapper derives" cloudflare_verifies "$(base64 -d <"${WORK}/public-key" |
-    openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+  check "Cloudflare's crate verifies it over the values the wrapper derives" \
+    cloudflare_verifies "$(public_x "${WORK}/public-key")"
   fetch --head http://origin.test/page
   check "a HEAD request's signature verifies" is "${status}" 200
   fetch --path-as-is 'http://origin.test/x/../page?q=%41'
@@ -764,10 +768,7 @@ run_component_checks() {
 }
 
 echo "Envoy ${ENVOY_VERSION}, signature components"
-setup_file
-signer_config '{"private_key": {"filename": "/e2e/signing.pem"}}' \
-  '[{"private_key": {"filename": "/e2e/next/signing.pem"}}]' \
-  '"signature_components": ["@target-uri", "@query", "@path", "@method"], "signature_nonce": true'
+setup_file '"signature_components": ["@target-uri", "@query", "@path", "@method"], "signature_nonce": true'
 start
 run_component_checks
 compose down --volumes --timeout 1 >/dev/null 2>&1

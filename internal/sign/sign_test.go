@@ -31,7 +31,7 @@ const wantStringBase = `"@authority": example.com
 
 func TestBaseString(t *testing.T) {
 	base, input := Base(req("example.com"), Agent{URL: "https://bot.example.com"},
-		Cover{}, "K", "",
+		nil, "K", "",
 		1795425000,
 		1795425060,
 	)
@@ -52,7 +52,7 @@ const wantDictionaryBase = `"@authority": example.com
 
 func TestBaseDictionary(t *testing.T) {
 	a := Agent{URL: "https://bot.example.com", Dictionary: true}
-	base, input := Base(req("example.com"), a, Cover{}, "K", "", 1795425000, 1795425060)
+	base, input := Base(req("example.com"), a, nil, "K", "", 1795425000, 1795425060)
 	if base != wantDictionaryBase {
 		t.Errorf("base:\n%s\nwant:\n%s", base, wantDictionaryBase)
 	}
@@ -127,11 +127,8 @@ func TestSignatureVerifiesInTheFormOfItsHost(t *testing.T) {
 		if wantAgent := a.For(authority).Header(); m["Signature-Agent"] != wantAgent {
 			t.Errorf("%s: Signature-Agent %q, want %q", authority, m["Signature-Agent"], wantAgent)
 		}
-		sig, err := base64.StdEncoding.DecodeString(
-			strings.TrimSuffix(strings.TrimPrefix(m["Signature"], "sig1=:"), ":"),
-		)
-		if err != nil || !ed25519.Verify(pub, []byte(want), sig) {
-			t.Errorf("%s: the signature doesn't verify over its base (%v)", authority, err)
+		if !verifies(pub, want, m["Signature"]) {
+			t.Errorf("%s: the signature doesn't verify over its base", authority)
 		}
 	}
 }
@@ -169,6 +166,15 @@ func newFake(t *testing.T) (*fakeBackend, ed25519.PublicKey) {
 
 var agent = Agent{URL: "https://bot.example.com"}
 
+// verifies reports whether the Signature header value sig1=:…: is pub's
+// signature over base.
+func verifies(pub ed25519.PublicKey, base, header string) bool {
+	sig, err := base64.StdEncoding.DecodeString(
+		strings.TrimSuffix(strings.TrimPrefix(header, "sig1=:"), ":"),
+	)
+	return err == nil && ed25519.Verify(pub, []byte(base), sig)
+}
+
 func hmap(hs []rules.Header) map[string]string {
 	m := map[string]string{}
 	for _, h := range hs {
@@ -190,14 +196,12 @@ func TestSignatureVerifies(t *testing.T) {
 	if m["Signature-Agent"] != `"https://bot.example.com"` {
 		t.Errorf("Signature-Agent: %q", m["Signature-Agent"])
 	}
-	base, input := Base(req("example.com"), agent, Cover{}, "K", "", 1795425000, 1795425060)
+	base, input := Base(req("example.com"), agent, nil, "K", "", 1795425000, 1795425060)
 	if m["Signature-Input"] != input {
 		t.Errorf("Signature-Input: %q, want %q", m["Signature-Input"], input)
 	}
-	v := strings.TrimSuffix(strings.TrimPrefix(m["Signature"], "sig1=:"), ":")
-	sig, err := base64.StdEncoding.DecodeString(v)
-	if err != nil || !ed25519.Verify(pub, []byte(base), sig) {
-		t.Errorf("signature does not verify: %q (%v)", m["Signature"], err)
+	if !verifies(pub, base, m["Signature"]) {
+		t.Errorf("signature does not verify: %q", m["Signature"])
 	}
 }
 

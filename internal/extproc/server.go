@@ -262,18 +262,18 @@ func (s *Server) decide(
 		return s.refuse(md, http.StatusForbidden, "target"), nil
 	}
 
-	// The path is a line of the signature base when a signature covers it.
-	if !authority.Visible(r.path) {
-		return s.refuse(md, http.StatusForbidden, "target"), nil
-	}
-
-	sig, err := s.signer.Headers(ctx, sign.Request{
+	sr := sign.Request{
 		Method:    r.method,
 		Scheme:    scheme,
 		Authority: sigAuthority,
 		Received:  r.authority,
 		Path:      r.path,
-	})
+	}
+	if !sr.Valid() {
+		return s.refuse(md, http.StatusForbidden, "target"), nil
+	}
+
+	sig, err := s.signer.Headers(ctx, sr)
 	if err != nil || len(sig) == 0 {
 		return s.refuse(md, http.StatusServiceUnavailable, "signing"), nil
 	}

@@ -105,14 +105,13 @@ type fakeSigner struct {
 func (f *fakeSigner) Headers(_ context.Context, r sign.Request) ([]rules.Header, error) {
 	f.calls = append(f.calls, r.Authority)
 	f.reqs = append(f.reqs, r)
-	authority := r.Authority
 	if f.err != nil || f.empty {
 		return nil, f.err
 	}
 	return []rules.Header{
 		{Name: "Signature-Agent", Value: `"https://bot.example.com"`},
 		{Name: "Signature-Input", Value: "sig1=(...)"},
-		{Name: "Signature", Value: "sig1=:" + authority + ":"},
+		{Name: "Signature", Value: "sig1=:" + r.Authority + ":"},
 	}, nil
 }
 

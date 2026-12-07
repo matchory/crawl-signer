@@ -2,8 +2,6 @@ package sign
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"errors"
 	"regexp"
 	"strings"
@@ -35,7 +33,7 @@ func TestBaseAllComponents(t *testing.T) {
 			Path:      "/page?x=1",
 		},
 		Agent{URL: "https://bot.example.com", Dictionary: true},
-		Cover{Components: []string{"@target-uri", "@method", "@query", "@path"}, Nonce: true},
+		[]string{"@target-uri", "@method", "@query", "@path"},
 		"K",
 		"N",
 		1795425000,
@@ -61,22 +59,23 @@ func line(base, id string) string {
 }
 
 func TestComponentValues(t *testing.T) {
-	all := Cover{Components: Order}
 	for _, c := range []struct {
-		r         Request
-		id, value string
+		method, scheme, path string
+		id, value            string
 	}{
-		{Request{Method: "GET", Scheme: "https", Authority: "a.example", Received: "a.example", Path: "/page"}, "@path", "/page"},
-		{Request{Method: "GET", Scheme: "https", Authority: "a.example", Received: "a.example", Path: "/page"}, "@query", "?"},
-		{Request{Method: "GET", Scheme: "https", Authority: "a.example", Received: "a.example", Path: "/page?"}, "@query", "?"},
-		{Request{Method: "GET", Scheme: "https", Authority: "a.example", Received: "a.example", Path: "/p?a=1?b"}, "@query", "?a=1?b"},
-		{Request{Method: "GET", Scheme: "https", Authority: "a.example", Received: "a.example", Path: ""}, "@path", "/"},
-		{Request{Method: "HEAD", Scheme: "https", Authority: "a.example", Received: "a.example", Path: "/"}, "@method", "HEAD"},
-		{Request{Method: "GET", Scheme: "http", Authority: "a.example", Received: "a.example", Path: "/x?y"}, "@target-uri", "http://a.example/x?y"},
+		{"GET", "https", "/page", "@path", "/page"},
+		{"GET", "https", "/page", "@query", "?"},
+		{"GET", "https", "/page?", "@query", "?"},
+		{"GET", "https", "/p?a=1?b", "@query", "?a=1?b"},
+		{"GET", "https", "", "@path", "/"},
+		{"HEAD", "https", "/", "@method", "HEAD"},
+		{"GET", "http", "/x?y", "@target-uri", "http://a.example/x?y"},
 	} {
-		base, _ := Base(c.r, agent, all, "K", "", 1, 2)
+		r := req("a.example")
+		r.Method, r.Scheme, r.Path = c.method, c.scheme, c.path
+		base, _ := Base(r, agent, Order, "K", "", 1, 2)
 		if got := line(base, c.id); got != c.value {
-			t.Errorf("%+v: %s is %q, want %q", c.r, c.id, got, c.value)
+			t.Errorf("%+v: %s is %q, want %q", r, c.id, got, c.value)
 		}
 	}
 }
@@ -92,7 +91,7 @@ func TestTargetURIUsesTheReceivedAuthority(t *testing.T) {
 		Received:  "Example.com:443",
 		Path:      "/page",
 	}
-	base, _ := Base(r, agent, Cover{Components: []string{"@target-uri"}}, "K", "", 1, 2)
+	base, _ := Base(r, agent, []string{"@target-uri"}, "K", "", 1, 2)
 	if got := line(base, "@authority"); got != "example.com" {
 		t.Errorf("@authority %q", got)
 	}
@@ -135,15 +134,12 @@ func TestOptedInSignerSignsEachRequest(t *testing.T) {
 			t.Fatalf("%s: calls %d, want %d", path, fb.calls.Load(), i+1)
 		}
 		m := hmap(hs)
-		base, input := Base(r, agent, cover, "K", "", 1795425007, 1795425067)
+		base, input := Base(r, agent, cover.Components, "K", "", 1795425007, 1795425067)
 		if m["Signature-Input"] != input {
 			t.Errorf("%s: Signature-Input %q, want %q", path, m["Signature-Input"], input)
 		}
-		sig, err := base64.StdEncoding.DecodeString(
-			strings.TrimSuffix(strings.TrimPrefix(m["Signature"], "sig1=:"), ":"),
-		)
-		if err != nil || !ed25519.Verify(pub, []byte(base), sig) {
-			t.Errorf("%s: signature doesn't verify (%v)", path, err)
+		if !verifies(pub, base, m["Signature"]) {
+			t.Errorf("%s: signature doesn't verify", path)
 		}
 	}
 }
@@ -193,5 +189,24 @@ func TestNonceReadFailureRefuses(t *testing.T) {
 	}
 	if fb.calls.Load() != 0 {
 		t.Errorf("backend called %d times", fb.calls.Load())
+	}
+}
+
+// Guards: I3
+func TestRequestValid(t *testing.T) {
+	if !req("example.com").Valid() {
+		t.Error("a plain request is not valid")
+	}
+	for _, set := range []func(*Request){
+		func(r *Request) { r.Path = "/a\x01b" },
+		func(r *Request) { r.Path = "/caf\xc3\xa9" },
+		func(r *Request) { r.Received = "a b" },
+		func(r *Request) { r.Method = "GET\n" },
+	} {
+		r := req("example.com")
+		set(&r)
+		if r.Valid() {
+			t.Errorf("%+v is valid", r)
+		}
 	}
 }

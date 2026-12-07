@@ -83,7 +83,7 @@ func (s *Signer) Headers(ctx context.Context, r Request) ([]rules.Header, error)
 	}
 	now := s.now().Unix()
 
-	if !s.cover.Narrow() {
+	if !s.cover.narrow() {
 		// A signature that covers the path or a nonce serves one request,
 		// so caching it would only cost memory.
 		return s.sign(ctx, r, now, now+validity)
@@ -117,7 +117,7 @@ func (s *Signer) sign(
 	}
 
 	agent := s.agent.For(r.Authority)
-	base, input := Base(r, agent, s.cover, s.keyid, nonce, created, expires)
+	base, input := Base(r, agent, s.cover.Components, s.keyid, nonce, created, expires)
 	sig, err := s.b.Sign(context.WithoutCancel(ctx), []byte(base))
 	if err != nil {
 		return nil, err

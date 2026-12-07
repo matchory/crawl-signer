@@ -56,10 +56,8 @@ func Canonical(scheme, authority string) string {
 func Signature(scheme, authority string) string {
 	// The signature base is text: a byte outside visible ASCII would end a
 	// line or fail to match what Envoy sends.
-	for i := range len(authority) {
-		if authority[i] <= ' ' || authority[i] >= 0x7f {
-			return ""
-		}
+	if !Visible(authority) {
+		return ""
 	}
 
 	a := strings.ToLower(authority)
@@ -110,5 +108,17 @@ func resolvable(a string) bool {
 			return false
 		}
 	}
+	return true
+}
+
+// Visible reports whether every byte of s is visible ASCII, so s can be a
+// line of a signature base as it is.
+func Visible(s string) bool {
+	for i := range len(s) {
+		if s[i] <= ' ' || s[i] >= 0x7f {
+			return false
+		}
+	}
+
 	return true
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/matchory/crawl-signer/internal/authority"
 	"github.com/matchory/crawl-signer/internal/robots"
 	"github.com/matchory/crawl-signer/internal/rules"
+	"github.com/matchory/crawl-signer/internal/sign"
 )
 
 const (
@@ -44,10 +45,10 @@ type Pacer interface {
 	Held(o robots.Origin) time.Duration
 }
 
-// Signer returns the signature headers for an authority; *sign.Signer
+// Signer returns the signature headers for a request; *sign.Signer
 // implements it.
 type Signer interface {
-	Headers(ctx context.Context, authority string) ([]rules.Header, error)
+	Headers(ctx context.Context, r sign.Request) ([]rules.Header, error)
 }
 
 // Server is Envoy's external processor: one verdict per request.
@@ -261,7 +262,18 @@ func (s *Server) decide(
 		return s.refuse(md, http.StatusForbidden, "target"), nil
 	}
 
-	sig, err := s.signer.Headers(ctx, sigAuthority)
+	// The path is a line of the signature base when a signature covers it.
+	if !authority.Visible(r.path) {
+		return s.refuse(md, http.StatusForbidden, "target"), nil
+	}
+
+	sig, err := s.signer.Headers(ctx, sign.Request{
+		Method:    r.method,
+		Scheme:    scheme,
+		Authority: sigAuthority,
+		Received:  r.authority,
+		Path:      r.path,
+	})
 	if err != nil || len(sig) == 0 {
 		return s.refuse(md, http.StatusServiceUnavailable, "signing"), nil
 	}

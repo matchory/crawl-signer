@@ -5,6 +5,7 @@ package sign
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -74,21 +75,85 @@ func (a Agent) component() string {
 	return `"signature-agent"`
 }
 
+// Request is what a signature can cover of a request, as Envoy forwards it.
+type Request struct {
+	// Method is the method, GET or HEAD.
+	Method string
+	// Scheme is the scheme of the fetch, http or https.
+	Scheme string
+	// Authority is the @authority value: authority.Signature of :authority.
+	Authority string
+	// Received is :authority as Envoy forwards it, which a verifier
+	// rebuilds @target-uri from.
+	Received string
+	// Path is :path, with its query.
+	Path string
+}
+
+// Order lists the components a Cover can add, in the order a signature
+// covers them, between @authority and signature-agent.
+var Order = []string{"@method", "@path", "@query", "@target-uri"}
+
+// Cover is what a signature covers beyond @authority and signature-agent:
+// components from Order, and a nonce.
+type Cover struct {
+	Components []string
+	Nonce      bool
+}
+
+// Narrow reports whether c adds nothing, so one signature serves every
+// request to an authority.
+func (c Cover) Narrow() bool { return len(c.Components) == 0 && !c.Nonce }
+
 // Base returns the RFC 9421 signature base of a Web Bot Auth request
-// signature and the Signature-Input value.
-func Base(sigAuthority string, agent Agent, keyid string, created, expires int64) (string, string) {
+// signature and the Signature-Input value. nonce is left out when empty.
+func Base(
+	r Request,
+	agent Agent,
+	c Cover,
+	keyid, nonce string,
+	created, expires int64,
+) (string, string) {
+	components := []Component{{ID: `"@authority"`, Value: r.Authority}}
+	for _, id := range Order {
+		if slices.Contains(c.Components, id) {
+			components = append(components, Component{ID: strconv.Quote(id), Value: r.value(id)})
+		}
+	}
+	components = append(
+		components,
+		Component{ID: agent.component(), Value: strconv.Quote(agent.URL)},
+	)
+
 	base, params := Params{
-		Components: []Component{
-			{ID: `"@authority"`, Value: sigAuthority},
-			{ID: agent.component(), Value: strconv.Quote(agent.URL)},
-		},
-		Created: created,
-		Expires: expires,
-		KeyID:   keyid,
-		Tag:     "web-bot-auth",
+		Components: components,
+		Created:    created,
+		Expires:    expires,
+		Nonce:      nonce,
+		KeyID:      keyid,
+		Tag:        "web-bot-auth",
 	}.Base()
 
 	return base, "sig1=" + params
+}
+
+// value is the RFC 9421 value of derived component id (section 2.2).
+func (r Request) value(id string) string {
+	path, query, _ := strings.Cut(r.Path, "?")
+	if path == "" {
+		path = "/"
+	}
+
+	switch id {
+	case "@method":
+		return r.Method
+	case "@path":
+		return path
+	case "@query":
+		return "?" + query
+	default: // @target-uri
+		return r.Scheme + "://" + r.Received + r.Path
+	}
 }
 
 // Component is a component a signature covers: its identifier as the
@@ -98,10 +163,11 @@ type Component struct {
 }
 
 // Params are an Ed25519 signature's covered components, in order, and its
-// parameters.
+// parameters. An empty Nonce is left out.
 type Params struct {
 	Components       []Component
 	Created, Expires int64
+	Nonce            string
 	KeyID, Tag       string
 }
 
@@ -116,11 +182,17 @@ func (p Params) Base() (string, string) {
 		b.WriteString(c.ID + ": " + c.Value + "\n")
 	}
 
+	nonce := ""
+	if p.Nonce != "" {
+		nonce = fmt.Sprintf(";nonce=%q", p.Nonce)
+	}
+
 	params := fmt.Sprintf(
-		`(%s);created=%d;expires=%d;keyid=%q;alg="ed25519";tag=%q`,
+		`(%s);created=%d;expires=%d%s;keyid=%q;alg="ed25519";tag=%q`,
 		strings.Join(ids, " "),
 		p.Created,
 		p.Expires,
+		nonce,
 		p.KeyID,
 		p.Tag,
 	)

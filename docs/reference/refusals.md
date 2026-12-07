@@ -19,7 +19,7 @@ it came from the origin or from Envoy, not from crawl-signer.
 | `body` | 413 | The request has `Transfer-Encoding`, `Content-Length` other than `0`, or a body after its headers | Send it without a body |
 | `scheme` | 403 | The scheme header isn't exactly one `http` or `https` | Send [`scheme_header`](config.md#scheme_header) once, as `http` or `https`, or leave it out |
 | `port` | 403 | The port isn't the scheme's default: 443 for https, 80 for http | Nothing: other ports aren't fetched |
-| `target` | 403 | The authority is malformed, has user information or an IPv6 zone, or names `localhost` or an internal address | Nothing: drop the URL |
+| `target` | 403 | The authority is malformed, has user information or an IPv6 zone, or names `localhost` or an internal address; or the path has a byte outside visible ASCII | Nothing: drop the URL |
 | `robots` | 403 | robots.txt disallows the path | Nothing, until the origin changes its robots.txt: drop the URL |
 | `robots-unavailable` | 503 | robots.txt can't be fetched, or wasn't within 10 seconds, and no usable copy is cached | Send it again later |
 | `crawl-delay` | 429 | The last request let through to the origin, or crawl-signer's start, was less than its `Crawl-delay` ago | Send it again after `Retry-After` seconds |

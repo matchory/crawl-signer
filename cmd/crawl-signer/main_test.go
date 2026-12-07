@@ -276,9 +276,11 @@ func signed(
 	input := strings.TrimPrefix(set["signature-input"], "sig1=")
 	created, expires := params(t, input)
 	base, _ := sign.Base(
-		"example.com",
+		sign.Request{Authority: "example.com"},
 		sign.Agent{URL: "https://bot.example.com", Dictionary: true},
+		sign.Cover{},
 		keyid,
+		"",
 		created,
 		expires,
 	)

@@ -43,7 +43,13 @@ func BenchmarkDecide(b *testing.B) {
 		b.Run(c.name, func(b *testing.B) {
 			cache := robots.NewCache(benchFetcher{}, "ExampleBot", 1<<30, time.Now)
 			pacer := robots.NewPacer(cache.Delay, time.Minute, time.Hour, time.Now)
-			signer := sign.NewSigner(key, sign.Agent{URL: "https://bot.example.com"}, "k", time.Now)
+			signer := sign.NewSigner(
+				key,
+				sign.Agent{URL: "https://bot.example.com"},
+				sign.Cover{},
+				"k",
+				time.Now,
+			)
 			srv := New(cfg, cache, pacer, signer)
 
 			var n atomic.Uint64

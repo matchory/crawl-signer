@@ -19,6 +19,7 @@ import (
 
 	"github.com/matchory/crawl-signer/internal/robots"
 	"github.com/matchory/crawl-signer/internal/rules"
+	"github.com/matchory/crawl-signer/internal/sign"
 )
 
 type fakeStream struct {
@@ -98,10 +99,13 @@ type fakeSigner struct {
 	err   error
 	empty bool
 	calls []string
+	reqs  []sign.Request
 }
 
-func (f *fakeSigner) Headers(_ context.Context, authority string) ([]rules.Header, error) {
-	f.calls = append(f.calls, authority)
+func (f *fakeSigner) Headers(_ context.Context, r sign.Request) ([]rules.Header, error) {
+	f.calls = append(f.calls, r.Authority)
+	f.reqs = append(f.reqs, r)
+	authority := r.Authority
 	if f.err != nil || f.empty {
 		return nil, f.err
 	}
@@ -243,6 +247,35 @@ func mutation(
 	remove := slices.Clone(cr.GetHeaderMutation().GetRemoveHeaders())
 	sort.Strings(remove)
 	return set, remove
+}
+
+// Guards: I3
+// A verifier rebuilds @target-uri from the authority as Envoy forwards it,
+// so the signer gets that beside the normalised one.
+func TestSignerGetsTheRequest(t *testing.T) {
+	f := newFixture()
+	f.run(t, request(":method", "HEAD", ":authority", "Example.com:443", ":path", "/a?b"))
+	want := sign.Request{
+		Method:    "HEAD",
+		Scheme:    "https",
+		Authority: "example.com",
+		Received:  "Example.com:443",
+		Path:      "/a?b",
+	}
+	if len(f.signer.reqs) != 1 || f.signer.reqs[0] != want {
+		t.Errorf("signer got %+v, want %+v", f.signer.reqs, want)
+	}
+}
+
+// Guards: I3
+// The signature base is text: a byte outside visible ASCII in the path would
+// end a line of it.
+func TestPathOutsideVisibleASCIIRefused(t *testing.T) {
+	f := newFixture()
+	assertRefusal(t, f.run(t, request(":path", "/a\x01b")), 403, "target")
+	if len(f.signer.calls) != 0 {
+		t.Error("a path outside visible ASCII reached the signer")
+	}
 }
 
 // Guards: C3

@@ -30,10 +30,8 @@ const wantStringBase = `"@authority": example.com
 "@signature-params": ("@authority" "signature-agent");created=1795425000;expires=1795425060;keyid="K";alg="ed25519";tag="web-bot-auth"`
 
 func TestBaseString(t *testing.T) {
-	base, input := Base(
-		"example.com",
-		Agent{URL: "https://bot.example.com"},
-		"K",
+	base, input := Base(req("example.com"), Agent{URL: "https://bot.example.com"},
+		Cover{}, "K", "",
 		1795425000,
 		1795425060,
 	)
@@ -54,7 +52,7 @@ const wantDictionaryBase = `"@authority": example.com
 
 func TestBaseDictionary(t *testing.T) {
 	a := Agent{URL: "https://bot.example.com", Dictionary: true}
-	base, input := Base("example.com", a, "K", 1795425000, 1795425060)
+	base, input := Base(req("example.com"), a, Cover{}, "K", "", 1795425000, 1795425060)
 	if base != wantDictionaryBase {
 		t.Errorf("base:\n%s\nwant:\n%s", base, wantDictionaryBase)
 	}
@@ -111,13 +109,13 @@ func TestSignatureVerifiesInTheFormOfItsHost(t *testing.T) {
 	fb, pub := newFake(t)
 	now := time.Unix(1795425007, 0)
 	a := Agent{URL: "https://bot.example.com", ByHost: map[string]bool{"example.net": true}}
-	s := NewSigner(fb, a, "K", func() time.Time { return now })
+	s := NewSigner(fb, a, Cover{}, "K", func() time.Time { return now })
 
 	for authority, want := range map[string]string{
 		"example.com":     wantStringBase,
 		"www.example.net": strings.Replace(wantDictionaryBase, "example.com", "www.example.net", 1),
 	} {
-		hs, err := s.Headers(context.Background(), authority)
+		hs, err := s.Headers(context.Background(), req(authority))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,8 +181,8 @@ func hmap(hs []rules.Header) map[string]string {
 func TestSignatureVerifies(t *testing.T) {
 	fb, pub := newFake(t)
 	now := time.Unix(1795425007, 0)
-	s := NewSigner(fb, agent, "K", func() time.Time { return now })
-	hs, err := s.Headers(context.Background(), "example.com")
+	s := NewSigner(fb, agent, Cover{}, "K", func() time.Time { return now })
+	hs, err := s.Headers(context.Background(), req("example.com"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +190,7 @@ func TestSignatureVerifies(t *testing.T) {
 	if m["Signature-Agent"] != `"https://bot.example.com"` {
 		t.Errorf("Signature-Agent: %q", m["Signature-Agent"])
 	}
-	base, input := Base("example.com", agent, "K", 1795425000, 1795425060)
+	base, input := Base(req("example.com"), agent, Cover{}, "K", "", 1795425000, 1795425060)
 	if m["Signature-Input"] != input {
 		t.Errorf("Signature-Input: %q, want %q", m["Signature-Input"], input)
 	}
@@ -207,10 +205,10 @@ func TestSignatureVerifies(t *testing.T) {
 func TestWindowCache(t *testing.T) {
 	fb, _ := newFake(t)
 	now := time.Unix(1795425007, 0)
-	s := NewSigner(fb, agent, "K", func() time.Time { return now })
+	s := NewSigner(fb, agent, Cover{}, "K", func() time.Time { return now })
 	ctx := context.Background()
-	h1, _ := s.Headers(ctx, "example.com")
-	h2, _ := s.Headers(ctx, "example.com")
+	h1, _ := s.Headers(ctx, req("example.com"))
+	h2, _ := s.Headers(ctx, req("example.com"))
 	if fb.calls.Load() != 1 {
 		t.Fatalf("calls = %d, want 1", fb.calls.Load())
 	}
@@ -218,12 +216,12 @@ func TestWindowCache(t *testing.T) {
 		hmap(h1)["Signature"] != hmap(h2)["Signature"] {
 		t.Errorf("unexpected headers %v", h1)
 	}
-	s.Headers(ctx, "other.example")
+	s.Headers(ctx, req("other.example"))
 	if fb.calls.Load() != 2 {
 		t.Errorf("other authority: calls = %d, want 2", fb.calls.Load())
 	}
 	now = time.Unix(1795425050, 0)
-	h3, _ := s.Headers(ctx, "example.com")
+	h3, _ := s.Headers(ctx, req("example.com"))
 	if fb.calls.Load() != 3 {
 		t.Errorf("past expires-10: calls = %d, want 3", fb.calls.Load())
 	}
@@ -241,12 +239,12 @@ func TestWindowCache(t *testing.T) {
 func TestBackgroundRefresh(t *testing.T) {
 	fb, _ := newFake(t)
 	now := time.Unix(1795425007, 0)
-	s := NewSigner(fb, agent, "K", func() time.Time { return now })
+	s := NewSigner(fb, agent, Cover{}, "K", func() time.Time { return now })
 	ctx := context.Background()
-	s.Headers(ctx, "example.com")
+	s.Headers(ctx, req("example.com"))
 
 	now = time.Unix(1795425041, 0)
-	h, _ := s.Headers(ctx, "example.com")
+	h, _ := s.Headers(ctx, req("example.com"))
 	if in := hmap(h)["Signature-Input"]; !strings.Contains(in, "created=1795425000;") {
 		t.Errorf("served %q, want the cached signature", in)
 	}
@@ -254,7 +252,7 @@ func TestBackgroundRefresh(t *testing.T) {
 	if fb.calls.Load() != 2 {
 		t.Fatalf("calls = %d, want 2", fb.calls.Load())
 	}
-	h, _ = s.Headers(ctx, "example.com")
+	h, _ = s.Headers(ctx, req("example.com"))
 	if in := hmap(h)["Signature-Input"]; !strings.Contains(in, "created=1795425030;") {
 		t.Errorf("after the refresh: %q", in)
 	}
@@ -264,30 +262,30 @@ func TestBackgroundRefresh(t *testing.T) {
 func TestTransitDown(t *testing.T) {
 	fb, _ := newFake(t)
 	now := time.Unix(1795425007, 0)
-	s := NewSigner(fb, agent, "K", func() time.Time { return now })
+	s := NewSigner(fb, agent, Cover{}, "K", func() time.Time { return now })
 	ctx := context.Background()
-	if _, err := s.Headers(ctx, "example.com"); err != nil {
+	if _, err := s.Headers(ctx, req("example.com")); err != nil {
 		t.Fatal(err)
 	}
 	fb.err = errors.New("down")
-	if _, err := s.Headers(ctx, "example.com"); err != nil {
+	if _, err := s.Headers(ctx, req("example.com")); err != nil {
 		t.Errorf("cached entry should be served: %v", err)
 	}
-	if _, err := s.Headers(ctx, "fresh.example"); err == nil {
+	if _, err := s.Headers(ctx, req("fresh.example")); err == nil {
 		t.Error("want error with no cache entry")
 	}
 	// The failure is remembered: no call to the backend for 5 seconds.
 	calls := fb.calls.Load()
-	if _, err := s.Headers(ctx, "fresh.example"); err == nil || fb.calls.Load() != calls {
+	if _, err := s.Headers(ctx, req("fresh.example")); err == nil || fb.calls.Load() != calls {
 		t.Errorf("right after a failure: %v, %d calls", err, fb.calls.Load()-calls)
 	}
 	// Refresh window failing: the still-valid entry is served.
 	now = time.Unix(1795425055, 0)
-	if _, err := s.Headers(ctx, "example.com"); err != nil {
+	if _, err := s.Headers(ctx, req("example.com")); err != nil {
 		t.Errorf("still-valid entry should be served on refresh failure: %v", err)
 	}
 	now = time.Unix(1795425061, 0)
-	if _, err := s.Headers(ctx, "example.com"); err == nil {
+	if _, err := s.Headers(ctx, req("example.com")); err == nil {
 		t.Error("expired entry must not be served")
 	}
 }
@@ -421,11 +419,11 @@ func TestConcurrentMissesShareOneCall(t *testing.T) {
 	fb, _ := newFake(t)
 	fb.gate = make(chan struct{})
 	fb.entered = make(chan struct{}, 8)
-	s := NewSigner(fb, agent, "K", func() time.Time { return time.Unix(1795425007, 0) })
+	s := NewSigner(fb, agent, Cover{}, "K", func() time.Time { return time.Unix(1795425007, 0) })
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	errs := make(chan error, 8)
 	call := func(ctx context.Context) {
-		_, err := s.Headers(ctx, "example.com")
+		_, err := s.Headers(ctx, req("example.com"))
 		errs <- err
 	}
 	go call(ctx1)
@@ -456,9 +454,9 @@ func TestConcurrentMissesShareOneCall(t *testing.T) {
 
 func TestInvalidAuthorityNotSigned(t *testing.T) {
 	fb, _ := newFake(t)
-	s := NewSigner(fb, agent, "K", func() time.Time { return time.Unix(1795425007, 0) })
+	s := NewSigner(fb, agent, Cover{}, "K", func() time.Time { return time.Unix(1795425007, 0) })
 	for _, a := range []string{"", ".", ":443"} {
-		if _, err := s.Headers(context.Background(), a); err == nil {
+		if _, err := s.Headers(context.Background(), req(a)); err == nil {
 			t.Errorf("%q: want error", a)
 		}
 	}
@@ -487,10 +485,10 @@ func TestTransitRefusesAKeyThatNamesAnotherPath(t *testing.T) {
 
 func TestHeadersAreCopies(t *testing.T) {
 	fb, _ := newFake(t)
-	s := NewSigner(fb, agent, "K", func() time.Time { return time.Unix(1795425007, 0) })
-	h1, _ := s.Headers(context.Background(), "example.com")
+	s := NewSigner(fb, agent, Cover{}, "K", func() time.Time { return time.Unix(1795425007, 0) })
+	h1, _ := s.Headers(context.Background(), req("example.com"))
 	h1[0].Value = "x"
-	h2, _ := s.Headers(context.Background(), "example.com")
+	h2, _ := s.Headers(context.Background(), req("example.com"))
 	if h2[0].Value == "x" {
 		t.Error("cached slice was mutated through the returned one")
 	}

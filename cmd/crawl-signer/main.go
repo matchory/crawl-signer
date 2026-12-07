@@ -438,7 +438,7 @@ func withKeys(
 		RefusalHeader:        cfg.RefusalHeader,
 		SkipRobotsTxt:        cfg.SkipRobotsTxt,
 		AllowInternalTargets: cfg.AllowInternalTargets,
-	}, cache, pacer, sign.NewSigner(backend, signatureAgent(cfg), keyid, time.Now))
+	}, cache, pacer, sign.NewSigner(backend, signatureAgent(cfg), sign.Cover{}, keyid, time.Now))
 	k.srv.Count = m.Verdict
 
 	return k, nil

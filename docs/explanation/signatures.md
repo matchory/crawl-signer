@@ -91,8 +91,9 @@ authority without a cached signature is refused at once, where it would otherwis
 call to fail. A crawl of many new hosts then adds no load to a key that is down. crawl-signer logs a warning when
 signing starts to fail and a line when it works again. At most 64 calls to Transit run at once; the rest wait for a
 connection within their 2 seconds, so a slow Transit isn't sent more the slower it gets. A Transit outage shorter than
-about 20 seconds goes unnoticed by most authorities. A signature that covers more is never cached, so while the key
-fails, every such request is refused as `signing`.
+about 20 seconds goes unnoticed by most authorities. A signature that covers more is never cached, so one failed call
+refuses every such request as `signing` for that second, and for as long as the call that tests the key again takes,
+up to 2 seconds.
 
 ## The key ID
 

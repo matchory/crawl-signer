@@ -67,8 +67,8 @@ Those come from their own address, not the gateway's.
 
 [`signature_components`](../reference/config.md#signature_components) ties a signature to one URL, and
 [`signature_nonce`](../reference/config.md#signature_nonce) lets a verifier refuse it a second time. Each request is
-then signed on its own: with a Transit key that is a call per request, and while Transit doesn't answer, requests are
-refused as `503 signing` at once instead of when the cached signature expires.
+then signed on its own: with a Transit key that is a call per request, and one failed call refuses every request as
+`503 signing` for a second or more, where a cached signature would have been sent until it expired.
 
 ## robots.txt changes
 

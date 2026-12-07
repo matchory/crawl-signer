@@ -292,8 +292,9 @@ a signature is good for, as [Signatures](../explanation/signatures.md#what-is-si
 - A signature covers them in the order of the table, whatever order the list has. A value not in the table, or one
   listed twice, stops startup.
 - With any of them, or with [`signature_nonce`](#signature_nonce), each request is signed on its own and no signature
-  is cached. With a [Transit key](#signing_keytransit) that is one call to Transit per request, and while Transit
-  doesn't answer, every request is refused as [`signing`](refusals.md).
+  is cached. With a [Transit key](#signing_keytransit) that is one call to Transit per request. One failed call
+  pauses the key for a second, then lets one call at a time test it: meanwhile every request is refused as
+  [`signing`](refusals.md), as there is no cached signature to send instead.
 - The values are those crawl-signer sees. A route that rewrites the path or the host after `ext_proc` breaks the
   signature: [Deploy with Envoy](../guides/deploy-with-envoy.md).
 

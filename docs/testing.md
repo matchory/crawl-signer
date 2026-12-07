@@ -110,8 +110,9 @@ suffix reaches the origin under the name without it, with a signature for that n
 refusal of internal addresses apply to that name.
 
 A sixth run has signatures cover `@method`, `@path`, `@query` and `@target-uri`, with a nonce. It checks that the
-test origin and Cloudflare's verifier accept such a signature, that a `HEAD` request's verifies, and that so does one
-for a path Envoy forwards as received, a host in upper case and a host with the scheme's port.
+test origin accepts such a signature; that Cloudflare's crate verifies it over the component values the wrapper
+derives as RFC 9421 does; that a `HEAD` request's verifies; and that so does one for a path Envoy forwards as
+received, a host in upper case and a host with the scheme's port.
 
 A seventh run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
 private address, as a public name that resolves to an internal address has, so a request that went through before

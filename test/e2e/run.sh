@@ -751,7 +751,7 @@ run_component_checks() {
   check "a signature with every component and a nonce verifies" body_is '.signature == "valid"'
   check "it covers every component" body_is ".components == ${all}"
   check "it has a nonce" body_is '.nonce == true'
-  check "Cloudflare's verifier accepts it" cloudflare_verifies "$(base64 -d <"${WORK}/public-key" |
+  check "Cloudflare's crate verifies it over the values the wrapper derives" cloudflare_verifies "$(base64 -d <"${WORK}/public-key" |
     openssl base64 -A | tr '+/' '-_' | tr -d '=')"
   fetch --head http://origin.test/page
   check "a HEAD request's signature verifies" is "${status}" 200

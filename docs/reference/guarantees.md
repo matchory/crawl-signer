@@ -132,19 +132,23 @@ configured one, or none, so a request never names someone else. A caller's copie
 removed when no `From` is configured, never passed on. crawl-signer changes no other header; Web Bot Auth doesn't
 limit what a bot may ask for.
 
-### I3: A signature covers exactly the authority the request goes to, and names its key
+### I3: A signature covers exactly the request it goes with, as far as configured, and names its key
 
 Relies on: E4.
 
-The signature covers `@authority` as Envoy forwards it, lowercased and without the scheme's default port, and the
-`Signature-Agent` header. In the [dictionary form](config.md#signature_agent_form) it covers the member `sig1` of
+The signature covers `@authority` as Envoy forwards it, lowercased and without the scheme's default port, the
+components [`signature_components`](config.md#signature_components) adds, with the values the origin receives, and
+the `Signature-Agent` header. In the [dictionary form](config.md#signature_agent_form) it covers the member `sig1` of
 that header, the one crawl-signer sets, and no member added on the way. A byte outside visible ASCII in the
-authority refuses the request, so a caller can't add a line to the signed text.
+authority or the path refuses the request, so a caller can't add a line to the signed text.
 
-A signature is created on a 30-second boundary and expires 60 seconds after it. It is renewed
+A signature that adds no component and no [nonce](config.md#signature_nonce) is created on a 30-second boundary and
+expires 60 seconds after it. It is renewed
 in the background from 20 seconds before it expires, and a request waits for the renewal from 10 seconds before, so
 a request leaves with a signature valid for at least 10 more seconds. While the key fails to sign, the cached
-signature is still sent until it expires, with less time left, as I1 says.
+signature is still sent until it expires, with less time left, as I1 says. A signature that adds either covers one
+request: it is created when the request is decided, expires 60 seconds later, and is never cached, so while the key
+fails to sign, such requests are refused.
 
 The `keyid` is the signing key's RFC 7638 thumbprint. For a private key crawl-signer computes it; a Transit key's
 public part is read from Transit at startup and on a [reload](config.md#reload). A configured `keyid` that differs

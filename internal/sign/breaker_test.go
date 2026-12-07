@@ -100,14 +100,14 @@ func TestBreakerPauseIsNotAFailureOfTheAuthority(t *testing.T) {
 	fb, _ := newFake(t)
 	now := time.Unix(1795425007, 0)
 	clock := func() time.Time { return now }
-	s := NewSigner(Breaker(fb, clock), agent, "K", clock)
+	s := NewSigner(Breaker(fb, clock), agent, Cover{}, "K", clock)
 	ctx := context.Background()
 
 	fb.err = errors.New("down")
-	if _, err := s.Headers(ctx, "example.com"); err == nil {
+	if _, err := s.Headers(ctx, req("example.com")); err == nil {
 		t.Fatal("want an error while the key is down")
 	}
-	if _, err := s.Headers(ctx, "fresh.example"); !errors.Is(err, ErrPaused) {
+	if _, err := s.Headers(ctx, req("fresh.example")); !errors.Is(err, ErrPaused) {
 		t.Fatalf("within the pause: %v", err)
 	}
 	if fb.calls.Load() != 1 {
@@ -116,7 +116,7 @@ func TestBreakerPauseIsNotAFailureOfTheAuthority(t *testing.T) {
 
 	fb.err = nil
 	now = now.Add(breakerWait)
-	if _, err := s.Headers(ctx, "fresh.example"); err != nil {
+	if _, err := s.Headers(ctx, req("fresh.example")); err != nil {
 		t.Errorf("after the pause: %v", err)
 	}
 }

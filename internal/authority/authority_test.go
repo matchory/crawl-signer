@@ -106,3 +106,19 @@ func FuzzPlain(f *testing.F) {
 		}
 	})
 }
+
+func TestVisible(t *testing.T) {
+	for in, want := range map[string]bool{
+		"example.com": true,
+		"/a?b=%41":    true,
+		"":            true,
+		"a b":         false,
+		"a\nb":        false,
+		"a\x7f":       false,
+		"é":           false,
+	} {
+		if got := Visible(in); got != want {
+			t.Errorf("Visible(%q) = %v, want %v", in, got, want)
+		}
+	}
+}

@@ -276,9 +276,11 @@ func signed(
 	input := strings.TrimPrefix(set["signature-input"], "sig1=")
 	created, expires := params(t, input)
 	base, _ := sign.Base(
-		"example.com",
-		sign.Agent{URL: "https://bot.example.com"},
+		sign.Request{Authority: "example.com"},
+		sign.Agent{URL: "https://bot.example.com", Dictionary: true},
+		nil,
 		keyid,
+		"",
 		created,
 		expires,
 	)
@@ -586,17 +588,8 @@ func TestReloadAppliesTheForms(t *testing.T) {
 		t,
 		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
 	)
-	agent := func() string {
-		t.Helper()
-		for _, h := range answer(t, conn).GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders() {
-			if h.GetHeader().GetKey() == "signature-agent" {
-				return string(h.GetHeader().GetRawValue())
-			}
-		}
-		t.Fatal("no Signature-Agent")
-		return ""
-	}
-	if got := agent(); got != `"https://bot.example.com"` {
+	agent := func() string { return setHeader(t, conn, "signature-agent") }
+	if got := agent(); got != `sig1="https://bot.example.com"` {
 		t.Fatalf("Signature-Agent %s before the reload", got)
 	}
 
@@ -619,21 +612,34 @@ func TestReloadAppliesTheForms(t *testing.T) {
 
 	write(
 		`"robots_agent"`,
-		`"signature_agent_form_by_host": {"example.com": "dictionary"}, "robots_agent"`,
+		`"signature_agent_form_by_host": {"example.com": "string"}, "robots_agent"`,
 	)
-	if got := agent(); got != `sig1="https://bot.example.com"` {
-		t.Errorf("Signature-Agent %s after a reload gave the host the dictionary form", got)
+	if got := agent(); got != `"https://bot.example.com"` {
+		t.Errorf("Signature-Agent %s after a reload gave the host the string form", got)
 	}
 
 	write(`"robots_agent"`, `"signature_agent_form": "list", "robots_agent"`)
-	if got := agent(); got != `sig1="https://bot.example.com"` {
+	if got := agent(); got != `"https://bot.example.com"` {
 		t.Errorf("Signature-Agent %s after a reload that failed", got)
 	}
 
-	write(`"robots_agent"`, `"signature_agent_form": "string", "robots_agent"`)
-	if got := agent(); got != `"https://bot.example.com"` {
+	write(`"robots_agent"`, `"signature_agent_form": "dictionary", "robots_agent"`)
+	if got := agent(); got != `sig1="https://bot.example.com"` {
 		t.Errorf("Signature-Agent %s after a reload took the host's form away", got)
 	}
+}
+
+// setHeader sends a request over conn and returns the value crawl-signer
+// sets for the header name.
+func setHeader(t *testing.T, conn *grpc.ClientConn, name string) string {
+	t.Helper()
+	for _, h := range answer(t, conn).GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders() {
+		if h.GetHeader().GetKey() == name {
+			return string(h.GetHeader().GetRawValue())
+		}
+	}
+	t.Fatalf("no %s", name)
+	return ""
 }
 
 // params reads created and expires from a Signature-Input value.
@@ -734,4 +740,51 @@ func thumbprint(t *testing.T, pub ed25519.PublicKey) string {
 		t.Fatal(err)
 	}
 	return keyid
+}
+
+// Guards: I3
+// A reload that turns components on or off serves no signature minted
+// under the settings before it.
+func TestReloadAppliesSignatureComponents(t *testing.T) {
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	conn, path, reload := started(
+		t,
+		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
+	)
+	input := func() string { return setHeader(t, conn, "signature-input") }
+	narrow := func(in string) bool {
+		return strings.HasPrefix(in, `sig1=("@authority" "signature-agent";key="sig1");`) &&
+			!strings.Contains(in, "nonce=")
+	}
+	if in := input(); !narrow(in) {
+		t.Fatalf("Signature-Input %s before the reload", in)
+	}
+
+	config, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reload <- syscall.SIGHUP
+		reload <- syscall.SIGHUP
+	}
+
+	write(strings.Replace(string(config), `"robots_agent"`,
+		`"signature_components": ["@path"], "signature_nonce": true, "robots_agent"`, 1))
+	if in := input(); !strings.HasPrefix(
+		in,
+		`sig1=("@authority" "@path" "signature-agent";key="sig1");`,
+	) ||
+		!strings.Contains(in, ";nonce=") {
+		t.Errorf("Signature-Input %s after a reload added @path and a nonce", in)
+	}
+
+	write(string(config))
+	if in := input(); !narrow(in) {
+		t.Errorf("Signature-Input %s after a reload took them away", in)
+	}
 }

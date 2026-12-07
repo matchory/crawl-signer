@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/matchory/crawl-signer/internal/authority"
+	"github.com/matchory/crawl-signer/internal/sign"
 )
 
 // Config is the whole configuration file. docs/reference/config.md describes
@@ -30,14 +31,20 @@ type Config struct {
 	UserAgent       string `json:"user_agent"`
 	From            string `json:"from"`
 	SignatureAgent  string `json:"signature_agent"`
-	// SignatureAgentForm is how Signature-Agent is sent: "string" (the
-	// default) or "dictionary".
+	// SignatureAgentForm is how Signature-Agent is sent: "dictionary" (the
+	// default, which the Web Bot Auth drafts require of signers) or
+	// "string", the legacy form some verifiers still expect.
 	SignatureAgentForm string `json:"signature_agent_form"`
 	// SignatureAgentFormByHost gives a host and its subdomains another
 	// form than SignatureAgentForm; the longest host that matches decides.
 	SignatureAgentFormByHost map[string]string `json:"signature_agent_form_by_host"`
-	RobotsAgent              string            `json:"robots_agent"`
-	RobotsCacheBytes         int64             `json:"robots_cache_bytes"`
+	// SignatureComponents are what signatures cover beyond @authority and
+	// Signature-Agent, from sign.Order. Empty by default.
+	SignatureComponents []string `json:"signature_components"`
+	// SignatureNonce adds a random nonce to each signature.
+	SignatureNonce   bool   `json:"signature_nonce"`
+	RobotsAgent      string `json:"robots_agent"`
+	RobotsCacheBytes int64  `json:"robots_cache_bytes"`
 	// MaxCrawlDelaySeconds caps the Crawl-delay crawl-signer applies.
 	MaxCrawlDelaySeconds int `json:"max_crawl_delay_seconds"`
 	// MaxRetryAfterSeconds caps how long a Retry-After holds an origin.
@@ -149,7 +156,7 @@ func Load(path string) (Config, error) {
 	}
 
 	if c.SignatureAgentForm == "" {
-		c.SignatureAgentForm = FormString
+		c.SignatureAgentForm = FormDictionary
 	}
 
 	if c.LogFormat == "" {
@@ -282,7 +289,7 @@ func (c Config) validate() error {
 // validateForms checks the log format and the Signature-Agent form, and that
 // each host given a form of its own is written the way a request's host is
 // compared with it: a lowercase DNS name in its A-label form, without a port
-// or a trailing dot.
+// or a trailing dot. Then it checks the signature components.
 func (c Config) validateForms() error {
 	if c.LogFormat != LogText && c.LogFormat != LogJSON {
 		return errors.New(`config: log_format must be "text" or "json"`)
@@ -311,7 +318,7 @@ func (c Config) validateForms() error {
 		}
 	}
 
-	return nil
+	return c.validateComponents()
 }
 
 // validateListeners refuses one address for two listeners: the second
@@ -325,6 +332,23 @@ func (c Config) validateListeners() error {
 }
 
 func form(f string) bool { return f == FormString || f == FormDictionary }
+
+// validateComponents refuses a component crawl-signer can't cover, and one
+// listed twice, which would sign the same line twice.
+func (c Config) validateComponents() error {
+	for i, id := range c.SignatureComponents {
+		if !slices.Contains(sign.Order, id) {
+			return fmt.Errorf("config: signature_components: %q must be one of %s",
+				id, strings.Join(sign.Order, ", "))
+		}
+
+		if slices.Contains(c.SignatureComponents[:i], id) {
+			return fmt.Errorf("config: signature_components: %q is listed twice", id)
+		}
+	}
+
+	return nil
+}
 
 // validateReloads checks what a reload reads again: how often to look, and
 // the published keys.

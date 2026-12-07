@@ -438,7 +438,7 @@ func withKeys(
 		RefusalHeader:        cfg.RefusalHeader,
 		SkipRobotsTxt:        cfg.SkipRobotsTxt,
 		AllowInternalTargets: cfg.AllowInternalTargets,
-	}, cache, pacer, sign.NewSigner(backend, signatureAgent(cfg), keyid, time.Now))
+	}, cache, pacer, sign.NewSigner(backend, signatureAgent(cfg), signatureCover(cfg), keyid, time.Now))
 	k.srv.Count = m.Verdict
 
 	return k, nil
@@ -570,6 +570,12 @@ func reloadable(dst *config.Config, src config.Config) {
 	dst.SigningKey, dst.PublishedKeys = src.SigningKey, src.PublishedKeys
 	dst.SignatureAgentForm = src.SignatureAgentForm
 	dst.SignatureAgentFormByHost = src.SignatureAgentFormByHost
+	dst.SignatureComponents, dst.SignatureNonce = src.SignatureComponents, src.SignatureNonce
+}
+
+// signatureCover is what cfg has signatures cover beyond the minimum.
+func signatureCover(cfg config.Config) sign.Cover {
+	return sign.Cover{Components: cfg.SignatureComponents, Nonce: cfg.SignatureNonce}
 }
 
 // reloaded reads the configuration at path again, opens its signing_key and
@@ -591,7 +597,7 @@ func reloaded(
 	reloadable(&rest, cfg)
 	if !reflect.DeepEqual(rest, cfg) {
 		slog.Warn(
-			"a reload applies the keys and the Signature-Agent forms only; restart for other changes",
+			"a reload applies the keys and the signature settings only; restart for other changes",
 		)
 	}
 
@@ -600,7 +606,12 @@ func reloaded(
 	if err != nil {
 		return reloadedKeys{}, err
 	}
-	slog.Info("crawl-signer reloaded its keys and Signature-Agent forms", "keyid", k.keyid)
+	slog.Info(
+		"crawl-signer reloaded its keys and Signature-Agent forms",
+		"keyid", k.keyid,
+		"signature_components", cfg.SignatureComponents,
+		"signature_nonce", cfg.SignatureNonce,
+	)
 
 	return reloadedKeys{keyed: k, cfg: cfg}, nil
 }

@@ -8,12 +8,12 @@ only by whoever holds the key.
 ## What is signed
 
 ```text
-Signature-Agent: "https://bot.example.com"
-Signature-Input: sig1=("@authority" "signature-agent");created=1795425000;expires=1795425060;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";tag="web-bot-auth"
+Signature-Agent: sig1="https://bot.example.com"
+Signature-Input: sig1=("@authority" "signature-agent";key="sig1");created=1795425000;expires=1795425060;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";tag="web-bot-auth"
 Signature: sig1=:<64 bytes, base64>:
 ```
 
-The signature covers two components, the ones Web Bot Auth requires:
+By default the signature covers two components, the ones Web Bot Auth requires:
 
 - `@authority`: the host, and the port if it isn't the scheme's default, lowercased. It's the authority Envoy
   forwards, so the origin computes the same value. A trailing dot stays, because Envoy forwards it.
@@ -22,8 +22,29 @@ The signature covers two components, the ones Web Bot Auth requires:
 The parameters are `created` and `expires` (Unix seconds), `keyid` (the key's
 [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) thumbprint), `alg="ed25519"` and `tag="web-bot-auth"`.
 
-The path, the query and the method are not covered. A signature says that this bot sent a request to this host
-within this minute, not which request.
+Without more, the path, the query and the method are not covered. A signature says that this bot sent a request to
+this host within this minute, not which request. Whoever sees it, such as the origin, can send other requests to that
+host with it until it expires.
+
+### Narrowing a signature
+
+The Web Bot Auth draft recommends that a signer who wants to narrow a signature cover more of the request. With
+[`signature_components`](../reference/config.md#signature_components) crawl-signer adds any of `@method`, `@path`,
+`@query` and `@target-uri`, and with [`signature_nonce`](../reference/config.md#signature_nonce) a `nonce` parameter:
+
+```text
+Signature-Input: sig1=("@authority" "@method" "@path" "@query" "signature-agent";key="sig1");created=1795425007;expires=1795425067;nonce="Vb4u…";keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";tag="web-bot-auth"
+```
+
+- `@path` and `@query`, or `@target-uri`, tie the signature to one URL. A copy of it works for no other.
+- `@method` ties it to `GET` or `HEAD`. crawl-signer sends nothing else, so it adds little.
+- A nonce lets a verifier that remembers the nonces it saw refuse a signature sent twice. The drafts leave to the
+  verifier whether it does.
+
+Each of these makes the signature good for one request, so crawl-signer signs each request on its own and caches
+nothing: `created` is the moment of the request. With a local key that costs microseconds; with Transit it is a
+round trip to OpenBao or Vault per request. The values are what crawl-signer sees, which is what the origin receives
+as long as Envoy changes neither the path nor the host after `ext_proc`.
 
 ## The Signature-Agent form
 
@@ -41,16 +62,18 @@ A request carries one form or the other, and a verifier need not accept both. Cl
 a request in the dictionary form, or with any `key` parameter. A verifier that follows the later drafts expects the
 dictionary. No request satisfies both.
 
-crawl-signer sends the string form unless you set
-[`signature_agent_form`](../reference/config.md#signature_agent_form) to `dictionary`. If you register with
+crawl-signer sends the dictionary form, which the working group's draft requires, unless you set
+[`signature_agent_form`](../reference/config.md#signature_agent_form) to `string`, for a verifier of the first form
+such as Cloudflare's. If you register with
 verifiers that differ, name the origins behind the other one in
 [`signature_agent_form_by_host`](../reference/config.md#signature_agent_form_by_host). crawl-signer can't tell which
 verifier an origin uses, so you have to keep that list yourself.
 
 ## Caching
 
-Signing costs a call to the signing key: nothing for a local key, a round trip to OpenBao or Vault for Transit. So
-crawl-signer signs once per authority and time window, and reuses the signature:
+Signing costs a call to the signing key: nothing for a local key, a round trip to OpenBao or Vault for Transit. So,
+unless a signature [covers more](#narrowing-a-signature), crawl-signer signs once per authority and time window, and
+reuses the signature:
 
 - `created` is the current time rounded down to a multiple of 30 seconds, and `expires` is 60 seconds later;
 - from 20 seconds before it expires, a cached signature is renewed in the background while it is still sent; from 10
@@ -68,7 +91,9 @@ authority without a cached signature is refused at once, where it would otherwis
 call to fail. A crawl of many new hosts then adds no load to a key that is down. crawl-signer logs a warning when
 signing starts to fail and a line when it works again. At most 64 calls to Transit run at once; the rest wait for a
 connection within their 2 seconds, so a slow Transit isn't sent more the slower it gets. A Transit outage shorter than
-about 20 seconds goes unnoticed by most authorities.
+about 20 seconds goes unnoticed by most authorities. A signature that covers more is never cached, so one failed call
+refuses every such request as `signing` for that second, and for as long as the call that tests the key again takes,
+up to 2 seconds.
 
 ## The key ID
 

@@ -39,7 +39,7 @@ changelog says so.
 | OpenBao | 2.7, the version the end-to-end test runs |
 | Vault | 2.2, the version the end-to-end test runs |
 | Platforms | Linux on amd64 and arm64 |
-| Web Bot Auth | `Signature-Agent` as the structured string of [draft-meunier-http-message-signatures-directory-03](https://datatracker.ietf.org/doc/draft-meunier-http-message-signatures-directory/03/) by default, or as the dictionary of later drafts with [`signature_agent_form`](config.md#signature_agent_form). The end-to-end test checks the string form with Cloudflare's [`web-bot-auth`](https://crates.io/crates/web-bot-auth) 0.8 and the directory with [`http-signature-directory`](https://crates.io/crates/http-signature-directory) 0.8 |
+| Web Bot Auth | [draft-ietf-webbotauth-httpsig-protocol-01](https://datatracker.ietf.org/doc/draft-ietf-webbotauth-httpsig-protocol/01/): `Signature-Agent` as its dictionary by default, or as the structured string of [draft-meunier-http-message-signatures-directory-03](https://datatracker.ietf.org/doc/draft-meunier-http-message-signatures-directory/03/) with [`signature_agent_form`](config.md#signature_agent_form). The end-to-end test checks the string form with Cloudflare's [`web-bot-auth`](https://crates.io/crates/web-bot-auth) 0.8 and the directory with [`http-signature-directory`](https://crates.io/crates/http-signature-directory) 0.8 |
 
 crawl-signer uses only Envoy's `ext_proc` API and Transit's `sign` and key-read endpoints. Other versions aren't
 tested.

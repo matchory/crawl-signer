@@ -61,9 +61,14 @@ fetch an origin over plain http, set the [scheme header](../reference/config.md#
 
 ## Replay
 
-A Web Bot Auth signature covers the host, not the path, and has no nonce. Whoever sees a signed request, such as the
-origin, can send other requests to the same host with it until it expires, at most 60 seconds later. Those come from
-their own address, not the gateway's. This is a property of Web Bot Auth as verifiers implement it.
+By default a Web Bot Auth signature covers the host, not the path, and has no nonce. Whoever sees a signed request,
+such as the origin, can send other requests to the same host with it until it expires, at most 60 seconds later.
+Those come from their own address, not the gateway's.
+
+[`signature_components`](../reference/config.md#signature_components) ties a signature to one URL, and
+[`signature_nonce`](../reference/config.md#signature_nonce) lets a verifier refuse it a second time. Each request is
+then signed on its own: with a Transit key that is a call per request, and one failed call refuses every request as
+`503 signing` for a second or more, where a cached signature would have been sent until it expired.
 
 ## robots.txt changes
 
@@ -74,8 +79,8 @@ crawl-signer doesn't learn of a change sooner by itself. When you know of one, y
 ## Configuration and keys
 
 crawl-signer reads its configuration at startup. A [reload](../reference/config.md#reload) reads `signing_key`,
-`published_keys` and the `Signature-Agent` forms again, so a key rotation or a change of form needs no restart; every
-other setting does. Two instances behind one Envoy
+`published_keys`, the `Signature-Agent` forms, `signature_components` and `signature_nonce` again, so a key rotation
+or a change to what signatures cover needs no restart; every other setting does. Two instances behind one Envoy
 cluster would avoid that, but each would pace the same origins on its own, which breaks Crawl-delay (E6).
 
 A reload happens on `SIGHUP`, or by itself when a file changes if you set
@@ -116,5 +121,7 @@ form fails every signature until you list it in
 
 ## Signature components
 
-Signatures cover `@authority` and `signature-agent` only, which is what Web Bot Auth requires. crawl-signer can't be
-configured to cover more, such as `@path` or a nonce.
+Signatures cover `@authority` and `signature-agent`, which is what Web Bot Auth requires, and any of `@method`,
+`@path`, `@query` and `@target-uri` you [add](../reference/config.md#signature_components). crawl-signer can't cover
+`@query-param`, which names one parameter per component, or a header. `@query` and `@target-uri` cover the whole
+query.

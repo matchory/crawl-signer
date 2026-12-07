@@ -91,6 +91,9 @@ is() { [[ $1 == "$2" ]]; }
 # cloudflare_verifies X: Cloudflare's verifier accepts the signature of the
 # request in body, for the public key X (base64url).
 cloudflare_verifies() { compose exec -T cloudflare wba-verify "$1" <<<"${body}" >/dev/null; }
+# public_x FILE: the base64 public key in FILE as base64url without padding,
+# the form cloudflare_verifies takes.
+public_x() { base64 -d <"$1" | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 # cloudflare_validates_directory: Cloudflare's validator accepts the key
 # directory the bot's site forwards to crawl-signer.
 cloudflare_validates_directory() {
@@ -143,17 +146,21 @@ certificates() {
   chmod 644 "${WORK}"/*.crt "${WORK}"/*.key
 }
 
-# signer_config SIGNING_KEY_JSON [PUBLISHED_KEYS_JSON]: writes
+# signer_config SIGNING_KEY_JSON [PUBLISHED_KEYS_JSON [MORE_FIELDS]]: writes
 # crawl-signer's configuration, to a file of its own name each time, which
 # SIGNER_CONFIG names for compose.yaml. Docker's file sharing on macOS can
 # show a container the cached size of a file an earlier run read under the
 # same name, replaced or rewritten, and crawl-signer then reads half a file.
 configs=0
 signer_config() {
-  local published=""
+  local published="" more=""
   if [[ -n ${2:-} ]]; then
     published=",
   \"published_keys\": $2"
+  fi
+  if [[ -n ${3:-} ]]; then
+    more=",
+  $3"
   fi
   configs=$((configs + 1))
   export SIGNER_CONFIG="/e2e/signer-${configs}.json"
@@ -167,16 +174,19 @@ signer_config() {
   "user_agent": "Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)",
   "from": "bot@example.com",
   "signature_agent": "https://bot.example.com",
+  "signature_agent_form": "string",
   "signature_agent_form_by_host": {"dictionary.test": "dictionary"},
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 1048576,
-  "signing_key": $1${published}
+  "signing_key": $1${published}${more}
 }
 EOF
 }
 
-# setup_file: a private key in a file, as a secret manager would deliver it,
-# and the Signature-Agent form Cloudflare verifies.
+# setup_file [MORE_FIELDS]: a private key in a file, as a secret manager
+# would deliver it; MORE_FIELDS go into the configuration as they are.
+# Every configuration sets the Signature-Agent form Cloudflare verifies, the
+# string, as its checks need it; dictionary.test gets the default form.
 # The key comes from Go: macOS's LibreSSL can't make an Ed25519 key.
 setup_file() {
   (cd "${root}" && go run ./test/e2e/origin -genkey "${WORK}")
@@ -184,7 +194,7 @@ setup_file() {
   mkdir -p "${WORK}/next"
   (cd "${root}" && go run ./test/e2e/origin -genkey "${WORK}/next")
   signer_config '{"private_key": {"filename": "/e2e/signing.pem"}}' \
-    '[{"private_key": {"filename": "/e2e/next/signing.pem"}}]'
+    '[{"private_key": {"filename": "/e2e/next/signing.pem"}}]' "${1:-}"
   directory_keys=2
   transit_service=""
 }
@@ -254,7 +264,7 @@ run_checks() {
 
   # Guards: I1
   local x
-  x=$(base64 -d <"${WORK}/public-key" | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+  x=$(public_x "${WORK}/public-key")
   fetch http://origin.test/page
   check "Cloudflare's verifier accepts the signature" cloudflare_verifies "${x}"
 
@@ -459,7 +469,7 @@ run_reload_checks() {
     -e 's|"@"|"/e2e/next/signing.pem"|' "${config}")
   cat >"${config}" <<<"${swapped}"
   compose kill --signal HUP signer >/dev/null
-  next_x=$(base64 -d <"${WORK}/next/public-key" | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+  next_x=$(public_x "${WORK}/next/public-key")
 
   # Guards: I3
   check "SIGHUP makes crawl-signer read its keys again" reloaded
@@ -734,6 +744,34 @@ run_suffix_checks
 check "crawl-signer finds this configuration to meet E1 too" check_envoy
 compose down --volumes --timeout 1 >/dev/null 2>&1
 unset ENVOY_CONFIG
+
+# run_component_checks: every signature component and a nonce, through the
+# real Envoy, verified by the test origin's other RFC 9421 implementation.
+run_component_checks() {
+  local all='["\"@authority\"","\"@method\"","\"@path\"","\"@query\"","\"@target-uri\"","\"signature-agent\""]'
+
+  # Guards: I3
+  fetch 'http://origin.test/page?x=1'
+  check "a signature with every component and a nonce verifies" body_is '.signature == "valid"'
+  check "it covers every component" body_is ".components == ${all}"
+  check "it has a nonce" body_is '.nonce == true'
+  check "Cloudflare's crate verifies it over the values the wrapper derives" \
+    cloudflare_verifies "$(public_x "${WORK}/public-key")"
+  fetch --head http://origin.test/page
+  check "a HEAD request's signature verifies" is "${status}" 200
+  fetch --path-as-is 'http://origin.test/x/../page?q=%41'
+  check "a path Envoy forwards as received is signed as received" body_is '.signature == "valid"'
+  fetch http://ORIGIN.test/page
+  check "an upper-case host is signed as the origin receives it" body_is '.signature == "valid"'
+  fetch http://origin.test:443/page
+  check "a host with the scheme's port is signed as the origin receives it" body_is '.signature == "valid"'
+}
+
+echo "Envoy ${ENVOY_VERSION}, signature components"
+setup_file '"signature_components": ["@target-uri", "@query", "@path", "@method"], "signature_nonce": true'
+start
+run_component_checks
+compose down --volumes --timeout 1 >/dev/null 2>&1
 
 echo "Envoy ${ENVOY_VERSION}, firewall"
 setup_file

@@ -9,7 +9,8 @@ commit, as [Guarantees](reference/guarantees.md) describes them:
    workflow runs the same checks on the tag and stops if one fails.
 2. The weekly fuzz run on `main` succeeded within the last 7 days. Check by hand whether a failing input is
    still open.
-3. `CHANGELOG.md` has a section for the version, with its date, and `[Unreleased]` is empty.
+3. `CHANGELOG.md` has a section for the version, with its date, and `[Unreleased]` is empty. The links at its
+   end compare `[Unreleased]` from the new tag, and the version from the tag before it.
 4. A build of the commit with the toolchain `go.mod` names gives a checksum. The release workflow builds the
    tag again on an arm64 runner and refuses to publish if the two differ:
 

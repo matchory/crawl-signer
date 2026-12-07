@@ -263,10 +263,6 @@ func (c Config) validate() error {
 		return err
 	}
 
-	if err := c.validateComponents(); err != nil {
-		return err
-	}
-
 	// Verifiers fetch the key directory from this URL.
 	if u, err := url.Parse(c.SignatureAgent); err != nil || u.Scheme != "https" || u.Host == "" ||
 		u.User != nil {
@@ -292,7 +288,7 @@ func (c Config) validate() error {
 // validateForms checks the log format and the Signature-Agent form, and that
 // each host given a form of its own is written the way a request's host is
 // compared with it: a lowercase DNS name in its A-label form, without a port
-// or a trailing dot.
+// or a trailing dot. Then it checks the signature components.
 func (c Config) validateForms() error {
 	if c.LogFormat != LogText && c.LogFormat != LogJSON {
 		return errors.New(`config: log_format must be "text" or "json"`)
@@ -321,7 +317,7 @@ func (c Config) validateForms() error {
 		}
 	}
 
-	return nil
+	return c.validateComponents()
 }
 
 // validateListeners refuses one address for two listeners: the second

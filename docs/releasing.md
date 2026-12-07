@@ -25,10 +25,14 @@ git tag -s v0.2.0 -m v0.2.0
 git push origin v0.2.0
 ```
 
-The workflow builds both architectures, writes `SHA256SUMS`, attests each binary and creates the GitHub
-release with the version's section of `CHANGELOG.md` as its notes. It then builds the container image from the
-released binaries, pushes it to `ghcr.io/matchory/crawl-signer` as the version and `latest`, and attests it. A new
-package on GHCR is private: after the first release, make it public in the package's settings.
+The workflow builds both architectures and packs each binary into a Debian package, as `nfpm.yaml` describes. That
+job holds no signing identity. The `attest` reusable workflow of `matchory/deb-repository` attests the packages:
+`deb.matchory.net` accepts their provenance from it only. The workflow then attests the binaries itself and creates
+the GitHub release with the binaries, the packages, `SHA256SUMS` and the version's section of `CHANGELOG.md` as its
+notes. It publishes the packages to the apt repository at `deb.matchory.net`. A failed publish leaves the release
+without its packages in the repository: run the job again. It also builds the container image from the released
+binaries, pushes it to `ghcr.io/matchory/crawl-signer` as the version and `latest`, and attests it. A new package on
+GHCR is private: after the first release, make it public in the package's settings.
 
 After it finishes, check the release as a user would: [Verify a release](guides/verify-a-release.md).
 

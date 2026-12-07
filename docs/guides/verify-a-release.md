@@ -31,7 +31,7 @@ It prints that the verification succeeded, with the workflow and the tag the bin
 that was changed after the build, or built anywhere else, fails this check.
 
 A release's Debian packages, such as `crawl-signer_<version>_amd64.deb`, hold the same binaries and are attested the
-same way: pass the package's file name to `gh attestation verify`.
+same way: pass the package's filename to `gh attestation verify`.
 
 The container image from v1.0.0 on holds the same binaries, checked against `SHA256SUMS` when it is built, and has
 its own attestation:

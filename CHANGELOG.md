@@ -10,9 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Each release has a Debian package per architecture,
-  `crawl-signer_<version>_<arch>.deb`, attested like the binaries. It
-  installs the release's binary as `/usr/bin/crawl-signer`, and nothing
-  else.
+  `crawl-signer_<version>_<arch>.deb`, with a build provenance
+  attestation. It installs the release's binary as `/usr/bin/crawl-signer`,
+  and nothing else.
 
 ### Changed
 

@@ -94,16 +94,15 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-  release:
-    name: Build, attest and publish
+  # Builds the binaries and the Debian packages without the identity that
+  # signs their provenance: the packages are attested by the attest job,
+  # which runs nothing from this repository.
+  build:
+    name: Build and package
     needs: [on-main, ci, e2e, reproduce]
     runs-on: ubuntu-latest
     permissions:
-      # Create the release
-      contents: write
-      # Sign the build provenance as this workflow
-      id-token: write
-      attestations: write
+      contents: read
 
     steps:
       - name: Checkout
@@ -180,17 +179,82 @@ jobs:
           awk -v version="$version" '
             /^## \[/ { printing = ($2 == "[" version "]") ; next }
             printing { print }
-          ' CHANGELOG.md > notes.md
-          if ! grep -q '[^[:space:]]' notes.md; then
+          ' CHANGELOG.md > dist/notes.md
+          if ! grep -q '[^[:space:]]' dist/notes.md; then
             echo "::error::CHANGELOG.md has no section for ${version}"
             exit 1
           fi
 
-      - name: Attest the binaries and packages
+      - name: Upload the binaries
+        id: upload-binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries
+          path: |
+            dist/crawl-signer_*_linux_*
+            dist/SHA256SUMS
+            dist/notes.md
+          if-no-files-found: error
+
+      - name: Upload the packages
+        id: upload-debs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debs
+          path: dist/*.deb
+          if-no-files-found: error
+
+  # deb.matchory.net accepts a package's provenance only from this reusable
+  # workflow (SLSA Build L3), so the packages are not attested in this file.
+  attest:
+    name: Attest the packages
+    needs: [build]
+    permissions:
+      id-token: write
+      attestations: write
+    uses: matchory/deb-repository/.github/workflows/attest.yml@83901c5dc433026417d030438c360a184f07f1e1 # v2.0.0
+    with:
+      artifacts: debs
+
+  release:
+    name: Attest the binaries and publish
+    needs: [build, attest]
+    runs-on: ubuntu-latest
+    permissions:
+      # Create the release
+      contents: write
+      # Sign the binaries' build provenance as this workflow
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Download the binaries
+        id: download-binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries
+          path: dist
+
+      - name: Download the packages
+        id: download-debs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: debs
+          path: dist
+
+      # What is released is what the build job checked and the attest job
+      # attested
+      - name: Check the checksums
+        id: check
+        run: (cd dist && sha256sum -c SHA256SUMS)
+
+      # Not the packages: deb.matchory.net refuses any attestation of them
+      # other than the attest job's
+      - name: Attest the binaries
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/crawl-signer_*
+          subject-path: dist/crawl-signer_*_linux_*
 
       - name: Create release
         id: release
@@ -198,13 +262,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md dist/*
+        run: |
+          gh release create "$TAG" --verify-tag --title "$TAG" \
+            --notes-file dist/notes.md dist/crawl-signer_* dist/SHA256SUMS
 
   # deb.matchory.net downloads the packages from the release and checks each
-  # one's attestation from the job above. It accepts this workflow file only,
-  # at a version tag, so this job has to stay in this file. A failed run
-  # leaves the release without its packages in the apt repository: run the
-  # job again, as a package published once is reported unchanged.
+  # one's attestation from the attest job. It accepts only the workflow file
+  # that called attest, at a version tag, so this job has to stay in this
+  # file. A failed run leaves the release without its packages in the apt
+  # repository: run the job again, as a package published once is reported
+  # unchanged.
   publish-deb:
     name: Publish to the apt repository
     needs: [release]
@@ -221,7 +288,7 @@ jobs:
     steps:
       - name: Publish
         id: publish
-        uses: matchory/deb-repository/publish@36a5cc250ebb13832bf2d54449924dedc3ea0350 # v1.0.0
+        uses: matchory/deb-repository/publish@83901c5dc433026417d030438c360a184f07f1e1 # v2.0.0
 
   # The container image holds the released binaries, checked against
   # SHA256SUMS, so it is the reproduced build too.

@@ -48,6 +48,7 @@ Allow: /
 `
 
 type answer struct {
+	Method    string              `json:"method"`
 	Host      string              `json:"host"`
 	Path      string              `json:"path"`
 	TLS       bool                `json:"tls"`
@@ -56,6 +57,21 @@ type answer struct {
 	// AgentForm is "string" or "dictionary": the Signature-Agent form the
 	// request used.
 	AgentForm string `json:"agent_form"`
+	// Components are the components sig1 covers, as Signature-Input lists
+	// them, and Nonce whether it has a nonce parameter.
+	Components []string `json:"components"`
+	Nonce      bool     `json:"nonce"`
+}
+
+// covered reads the components and whether there is a nonce from the
+// Signature-Input value of sig1.
+func covered(input string) ([]string, bool) {
+	inner, params, ok := strings.Cut(strings.TrimPrefix(input, "sig1=("), ")")
+	if !ok {
+		return nil, false
+	}
+
+	return strings.Fields(inner), strings.Contains(params, ";nonce=")
 }
 
 func main() {
@@ -204,7 +220,13 @@ func handler(site http.Handler, publicKey func() ed25519.PublicKey) http.Handler
 			return
 		}
 
-		a := answer{Host: r.Host, Path: r.URL.RequestURI(), TLS: r.TLS != nil, Headers: r.Header}
+		a := answer{
+			Method:  r.Method,
+			Host:    r.Host,
+			Path:    r.URL.RequestURI(),
+			TLS:     r.TLS != nil,
+			Headers: r.Header,
+		}
 
 		a.Signature = "valid"
 		a.AgentForm = "string"
@@ -215,6 +237,15 @@ func handler(site http.Handler, publicKey func() ed25519.PublicKey) http.Handler
 
 		if err := verify(r, publicKey()); err != nil {
 			a.Signature = err.Error()
+		}
+
+		a.Components, a.Nonce = covered(r.Header.Get("Signature-Input"))
+
+		// A HEAD answer has no body to report the verdict in.
+		if r.Method == http.MethodHead && a.Signature != "valid" {
+			w.WriteHeader(http.StatusUnauthorized)
+
+			return
 		}
 
 		w.Header().Set("Content-Type", "application/json")

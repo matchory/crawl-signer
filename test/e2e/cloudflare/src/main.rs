@@ -1,6 +1,7 @@
 //! Verifies the Web Bot Auth signature of a request with Cloudflare's own
 //! verifier. Reads the end-to-end origin's JSON answer, which echoes the
-//! request's host and headers, on stdin; the argument is the signing key's
+//! request's method, host, path, whether it came over TLS, and its headers,
+//! on stdin; the argument is the signing key's
 //! public part, base64url without padding. Exits 0 if the signature verifies.
 
 use std::io::Read;
@@ -15,7 +16,11 @@ use web_bot_auth::{
 };
 
 struct Request {
+    method: String,
     host: String,
+    // The request target: the path and the query.
+    target: String,
+    scheme: &'static str,
     headers: Value,
 }
 
@@ -24,6 +29,26 @@ impl SignedMessage for Request {
         match name {
             CoveredComponent::Derived(DerivedComponent::Authority { .. }) => {
                 vec![self.host.to_lowercase()]
+            }
+            // The crate leaves derived components to the message too: these
+            // are RFC 9421 section 2.2's values for what the origin received.
+            CoveredComponent::Derived(DerivedComponent::Method { .. }) => vec![self.method.clone()],
+            CoveredComponent::Derived(DerivedComponent::Path { .. }) => {
+                let path = self.target.split('?').next().unwrap_or_default();
+                vec![if path.is_empty() {
+                    "/".into()
+                } else {
+                    path.into()
+                }]
+            }
+            CoveredComponent::Derived(DerivedComponent::Query { .. }) => {
+                vec![format!(
+                    "?{}",
+                    self.target.split_once('?').map_or("", |(_, q)| q)
+                )]
+            }
+            CoveredComponent::Derived(DerivedComponent::TargetUri { .. }) => {
+                vec![format!("{}://{}{}", self.scheme, self.host, self.target)]
             }
             CoveredComponent::HTTP(HTTPField { name, parameters }) => {
                 let values = self
@@ -68,12 +93,26 @@ fn member(field: &str, key: &str) -> Option<String> {
 }
 
 fn run() -> Result<(), String> {
-    let x = std::env::args().nth(1).ok_or("usage: wba-verify <x> < answer.json")?;
+    let x = std::env::args()
+        .nth(1)
+        .ok_or("usage: wba-verify <x> < answer.json")?;
     let mut input = String::new();
-    std::io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|e| e.to_string())?;
     let answer: Value = serde_json::from_str(&input).map_err(|e| e.to_string())?;
     let request = Request {
-        host: answer["host"].as_str().ok_or("answer has no host")?.to_string(),
+        method: answer["method"].as_str().unwrap_or("GET").to_string(),
+        host: answer["host"]
+            .as_str()
+            .ok_or("answer has no host")?
+            .to_string(),
+        target: answer["path"].as_str().unwrap_or("/").to_string(),
+        scheme: if answer["tls"].as_bool() == Some(true) {
+            "https"
+        } else {
+            "http"
+        },
         headers: answer["headers"].clone(),
     };
 
@@ -87,7 +126,9 @@ fn run() -> Result<(), String> {
     }
 
     let verifier = WebBotAuthVerifier::parse(&request).map_err(|e| format!("parse: {e:?}"))?;
-    verifier.verify(&keyring, None).map_err(|e| format!("verify: {e:?}"))?;
+    verifier
+        .verify(&keyring, None)
+        .map_err(|e| format!("verify: {e:?}"))?;
     Ok(())
 }
 

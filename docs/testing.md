@@ -88,7 +88,7 @@ It runs three times: with a private key file, with a Transit key in OpenBao and 
 with a Transit key in Vault. Each run
 checks that an allowed request arrives over TLS with a signature that both the test origin and Cloudflare's verifier
 accept, the configured identity and the caller's other headers, without those the route removes; that a host given
-the dictionary form of `Signature-Agent` gets a signature the test origin accepts; that Cloudflare's
+the dictionary form of `Signature-Agent`, the default, gets a signature the test origin accepts; that Cloudflare's
 validator accepts the key directory; that a caller can't replace the signature, the `User-Agent` or the scheme; that
 robots.txt is applied through a 404, a 503 and a redirect, and `Crawl-delay` with a 429; that a site's changed
 robots.txt applies once the command, the admin listener or `SIGUSR1` asks for it again; that the rules refuse a POST,
@@ -109,7 +109,11 @@ A fifth run adds `examples/suffix.lua`, unchanged, before `ext_proc`. It checks 
 suffix reaches the origin under the name without it, with a signature for that name, and that robots.txt and the
 refusal of internal addresses apply to that name.
 
-A sixth run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
+A sixth run has signatures cover `@method`, `@path`, `@query` and `@target-uri`, with a nonce. It checks that the
+test origin and Cloudflare's verifier accept such a signature, that a `HEAD` request's verifies, and that so does one
+for a path Envoy forwards as received, a host in upper case and a host with the scheme's port.
+
+A seventh run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
 private address, as a public name that resolves to an internal address has, so a request that went through before
 must now end at the firewall: the robots.txt fetch for a name not asked for before fails to connect, the request is
 refused as `robots-unavailable`, and the table's reject counter has counted the connection. The rules reach Envoy's

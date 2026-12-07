@@ -61,9 +61,14 @@ fetch an origin over plain http, set the [scheme header](../reference/config.md#
 
 ## Replay
 
-A Web Bot Auth signature covers the host, not the path, and has no nonce. Whoever sees a signed request, such as the
-origin, can send other requests to the same host with it until it expires, at most 60 seconds later. Those come from
-their own address, not the gateway's. This is a property of Web Bot Auth as verifiers implement it.
+By default a Web Bot Auth signature covers the host, not the path, and has no nonce. Whoever sees a signed request,
+such as the origin, can send other requests to the same host with it until it expires, at most 60 seconds later.
+Those come from their own address, not the gateway's.
+
+[`signature_components`](../reference/config.md#signature_components) ties a signature to one URL, and
+[`signature_nonce`](../reference/config.md#signature_nonce) lets a verifier refuse it a second time. Each request is
+then signed on its own: with a Transit key that is a call per request, and while Transit doesn't answer, requests are
+refused as `503 signing` at once instead of when the cached signature expires.
 
 ## robots.txt changes
 
@@ -116,5 +121,7 @@ form fails every signature until you list it in
 
 ## Signature components
 
-Signatures cover `@authority` and `signature-agent` only, which is what Web Bot Auth requires. crawl-signer can't be
-configured to cover more, such as `@path` or a nonce.
+Signatures cover `@authority` and `signature-agent`, which is what Web Bot Auth requires, and any of `@method`,
+`@path`, `@query` and `@target-uri` you [add](../reference/config.md#signature_components). crawl-signer can't cover
+`@query-param`, which names one parameter per component, or a header. `@query` and `@target-uri` cover the whole
+query.

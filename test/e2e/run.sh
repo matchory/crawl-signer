@@ -143,17 +143,21 @@ certificates() {
   chmod 644 "${WORK}"/*.crt "${WORK}"/*.key
 }
 
-# signer_config SIGNING_KEY_JSON [PUBLISHED_KEYS_JSON]: writes
+# signer_config SIGNING_KEY_JSON [PUBLISHED_KEYS_JSON [MORE_FIELDS]]: writes
 # crawl-signer's configuration, to a file of its own name each time, which
 # SIGNER_CONFIG names for compose.yaml. Docker's file sharing on macOS can
 # show a container the cached size of a file an earlier run read under the
 # same name, replaced or rewritten, and crawl-signer then reads half a file.
 configs=0
 signer_config() {
-  local published=""
+  local published="" more=""
   if [[ -n ${2:-} ]]; then
     published=",
   \"published_keys\": $2"
+  fi
+  if [[ -n ${3:-} ]]; then
+    more=",
+  $3"
   fi
   configs=$((configs + 1))
   export SIGNER_CONFIG="/e2e/signer-${configs}.json"
@@ -171,7 +175,7 @@ signer_config() {
   "signature_agent_form_by_host": {"dictionary.test": "dictionary"},
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 1048576,
-  "signing_key": $1${published}
+  "signing_key": $1${published}${more}
 }
 EOF
 }
@@ -736,6 +740,37 @@ run_suffix_checks
 check "crawl-signer finds this configuration to meet E1 too" check_envoy
 compose down --volumes --timeout 1 >/dev/null 2>&1
 unset ENVOY_CONFIG
+
+# run_component_checks: every signature component and a nonce, through the
+# real Envoy, verified by the test origin's other RFC 9421 implementation.
+run_component_checks() {
+  local all='["\"@authority\"","\"@method\"","\"@path\"","\"@query\"","\"@target-uri\"","\"signature-agent\""]'
+
+  # Guards: I3
+  fetch 'http://origin.test/page?x=1'
+  check "a signature with every component and a nonce verifies" body_is '.signature == "valid"'
+  check "it covers every component" body_is ".components == ${all}"
+  check "it has a nonce" body_is '.nonce == true'
+  check "Cloudflare's verifier accepts it" cloudflare_verifies "$(base64 -d <"${WORK}/public-key" |
+    openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+  fetch --head http://origin.test/page
+  check "a HEAD request's signature verifies" is "${status}" 200
+  fetch --path-as-is 'http://origin.test/x/../page?q=%41'
+  check "a path Envoy forwards as received is signed as received" body_is '.signature == "valid"'
+  fetch http://ORIGIN.test/page
+  check "an upper-case host is signed as the origin receives it" body_is '.signature == "valid"'
+  fetch http://origin.test:443/page
+  check "a host with the scheme's port is signed as the origin receives it" body_is '.signature == "valid"'
+}
+
+echo "Envoy ${ENVOY_VERSION}, signature components"
+setup_file
+signer_config '{"private_key": {"filename": "/e2e/signing.pem"}}' \
+  '[{"private_key": {"filename": "/e2e/next/signing.pem"}}]' \
+  '"signature_components": ["@target-uri", "@query", "@path", "@method"], "signature_nonce": true'
+start
+run_component_checks
+compose down --volumes --timeout 1 >/dev/null 2>&1
 
 echo "Envoy ${ENVOY_VERSION}, firewall"
 setup_file

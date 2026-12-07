@@ -82,6 +82,10 @@ parts, which the [guarantees](../reference/guarantees.md#environment-properties)
 - the `crawl.internal` metadata on the internal listener, and on no other;
 - an access log with the caller's address and the `crawl` metadata, to know who sent what.
 
+If you set [`signature_components`](../reference/config.md#signature_components), don't rewrite the path or the host
+after `ext_proc`, with a route's `prefix_rewrite`, `regex_rewrite` or `host_rewrite_literal`, or a filter after it:
+the signature covers them as crawl-signer saw them, and the origin would receive others.
+
 Keep the routes' `request_headers_to_remove` as well. It removes the scheme header, `x-forwarded-proto`, Envoy's own
 headers and the cookies, credentials and traces your callers must not pass on. crawl-signer removes none of them, so
 add any header your callers use that the list doesn't name.

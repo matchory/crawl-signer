@@ -41,8 +41,9 @@ A request carries one form or the other, and a verifier need not accept both. Cl
 a request in the dictionary form, or with any `key` parameter. A verifier that follows the later drafts expects the
 dictionary. No request satisfies both.
 
-crawl-signer sends the string form unless you set
-[`signature_agent_form`](../reference/config.md#signature_agent_form) to `dictionary`. If you register with
+crawl-signer sends the dictionary form, which the working group's draft requires, unless you set
+[`signature_agent_form`](../reference/config.md#signature_agent_form) to `string`, for a verifier of the first form
+such as Cloudflare's. If you register with
 verifiers that differ, name the origins behind the other one in
 [`signature_agent_form_by_host`](../reference/config.md#signature_agent_form_by_host). crawl-signer can't tell which
 verifier an origin uses, so you have to keep that list yourself.

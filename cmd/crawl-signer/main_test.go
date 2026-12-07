@@ -277,7 +277,7 @@ func signed(
 	created, expires := params(t, input)
 	base, _ := sign.Base(
 		"example.com",
-		sign.Agent{URL: "https://bot.example.com"},
+		sign.Agent{URL: "https://bot.example.com", Dictionary: true},
 		keyid,
 		created,
 		expires,
@@ -596,7 +596,7 @@ func TestReloadAppliesTheForms(t *testing.T) {
 		t.Fatal("no Signature-Agent")
 		return ""
 	}
-	if got := agent(); got != `"https://bot.example.com"` {
+	if got := agent(); got != `sig1="https://bot.example.com"` {
 		t.Fatalf("Signature-Agent %s before the reload", got)
 	}
 
@@ -619,19 +619,19 @@ func TestReloadAppliesTheForms(t *testing.T) {
 
 	write(
 		`"robots_agent"`,
-		`"signature_agent_form_by_host": {"example.com": "dictionary"}, "robots_agent"`,
+		`"signature_agent_form_by_host": {"example.com": "string"}, "robots_agent"`,
 	)
-	if got := agent(); got != `sig1="https://bot.example.com"` {
-		t.Errorf("Signature-Agent %s after a reload gave the host the dictionary form", got)
+	if got := agent(); got != `"https://bot.example.com"` {
+		t.Errorf("Signature-Agent %s after a reload gave the host the string form", got)
 	}
 
 	write(`"robots_agent"`, `"signature_agent_form": "list", "robots_agent"`)
-	if got := agent(); got != `sig1="https://bot.example.com"` {
+	if got := agent(); got != `"https://bot.example.com"` {
 		t.Errorf("Signature-Agent %s after a reload that failed", got)
 	}
 
-	write(`"robots_agent"`, `"signature_agent_form": "string", "robots_agent"`)
-	if got := agent(); got != `"https://bot.example.com"` {
+	write(`"robots_agent"`, `"signature_agent_form": "dictionary", "robots_agent"`)
+	if got := agent(); got != `sig1="https://bot.example.com"` {
 		t.Errorf("Signature-Agent %s after a reload took the host's form away", got)
 	}
 }

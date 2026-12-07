@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `Signature-Agent` is sent in the dictionary form by default,
+  `sig1="https://…"`, covered as `"signature-agent";key="sig1"`: the
+  working group's draft-ietf-webbotauth-httpsig-protocol requires it of
+  signers. This breaks verification behind a verifier of the older string
+  form, such as Cloudflare's: set `signature_agent_form` to `string`, or
+  name those origins in `signature_agent_form_by_host`, to keep it.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added

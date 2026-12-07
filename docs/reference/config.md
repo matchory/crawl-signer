@@ -40,7 +40,7 @@ and prints which. A change takes effect at the next start, except to the keys an
 | [`robots_cache_bytes`](#robots_cache_bytes) | integer, bytes | yes, unless `skip_robots_txt` | |
 | [`signing_key`](#signing_key) | a private key or a Transit key | yes | |
 | [`from`](#from) | string | no | none |
-| [`signature_agent_form`](#signature_agent_form) | `"string"` or `"dictionary"` | no | `"string"` |
+| [`signature_agent_form`](#signature_agent_form) | `"dictionary"` or `"string"` | no | `"dictionary"` |
 | [`signature_agent_form_by_host`](#signature_agent_form_by_host) | object: hostname to form | no | none |
 | [`admin_listen`](#admin_listen) | TCP address | no | none: no admin listener |
 | [`metrics_listen`](#metrics_listen) | TCP address | no | none: no metrics-only listener |
@@ -226,14 +226,14 @@ may contain only printable ASCII other than `"` and `\`, since it is sent inside
 
 | Type | Default |
 | --- | --- |
-| `"string"` or `"dictionary"` | `"string"` |
+| `"dictionary"` or `"string"` | `"dictionary"` |
 
 How `Signature-Agent` is sent and covered by the signature.
 
 | Form | `Signature-Agent` | Covered component |
 | --- | --- | --- |
-| `string` | `"https://bot.example.com"` | `"signature-agent"` |
 | `dictionary` | `sig1="https://bot.example.com"` | `"signature-agent";key="sig1"` |
+| `string` | `"https://bot.example.com"` | `"signature-agent"` |
 
 The two forms come from different revisions of the Web Bot Auth drafts, and a verifier need not accept both.
 [Signatures](../explanation/signatures.md#the-signature-agent-form) explains which.

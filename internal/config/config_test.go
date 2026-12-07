@@ -28,7 +28,7 @@ func TestLoadValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr := c.SigningKey.Transit
-	if c.SignatureAgentForm != FormString || len(c.SignatureAgentFormByHost) != 0 {
+	if c.SignatureAgentForm != FormDictionary || len(c.SignatureAgentFormByHost) != 0 {
 		t.Errorf(
 			"signature_agent_form defaults to %q, %v",
 			c.SignatureAgentForm,
@@ -165,6 +165,17 @@ func TestLoadSignatureAgentForms(t *testing.T) {
 	if c.SignatureAgentFormByHost["example.com"] != FormString ||
 		c.SignatureAgentFormByHost["xn--bcher-kva.example"] != FormDictionary {
 		t.Errorf("signature_agent_form_by_host %v", c.SignatureAgentFormByHost)
+	}
+}
+
+func TestLoadSignatureAgentFormString(t *testing.T) {
+	c, err := Load(write(t, strings.Replace(valid, `"robots_agent"`,
+		`"signature_agent_form":"string","robots_agent"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SignatureAgentForm != FormString {
+		t.Errorf("signature_agent_form %q, want %q", c.SignatureAgentForm, FormString)
 	}
 }
 

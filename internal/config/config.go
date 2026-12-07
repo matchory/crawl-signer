@@ -30,8 +30,9 @@ type Config struct {
 	UserAgent       string `json:"user_agent"`
 	From            string `json:"from"`
 	SignatureAgent  string `json:"signature_agent"`
-	// SignatureAgentForm is how Signature-Agent is sent: "string" (the
-	// default) or "dictionary".
+	// SignatureAgentForm is how Signature-Agent is sent: "dictionary" (the
+	// default, which the Web Bot Auth drafts require of signers) or
+	// "string", the legacy form some verifiers still expect.
 	SignatureAgentForm string `json:"signature_agent_form"`
 	// SignatureAgentFormByHost gives a host and its subdomains another
 	// form than SignatureAgentForm; the longest host that matches decides.
@@ -149,7 +150,7 @@ func Load(path string) (Config, error) {
 	}
 
 	if c.SignatureAgentForm == "" {
-		c.SignatureAgentForm = FormString
+		c.SignatureAgentForm = FormDictionary
 	}
 
 	if c.LogFormat == "" {

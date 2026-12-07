@@ -167,6 +167,7 @@ signer_config() {
   "user_agent": "Mozilla/5.0 (compatible; ExampleBot/1.0; +https://bot.example.com)",
   "from": "bot@example.com",
   "signature_agent": "https://bot.example.com",
+  "signature_agent_form": "string",
   "signature_agent_form_by_host": {"dictionary.test": "dictionary"},
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 1048576,
@@ -175,8 +176,9 @@ signer_config() {
 EOF
 }
 
-# setup_file: a private key in a file, as a secret manager would deliver it,
-# and the Signature-Agent form Cloudflare verifies.
+# setup_file: a private key in a file, as a secret manager would deliver it.
+# Every configuration sets the Signature-Agent form Cloudflare verifies, the
+# string, as its checks need it; dictionary.test gets the default form.
 # The key comes from Go: macOS's LibreSSL can't make an Ed25519 key.
 setup_file() {
   (cd "${root}" && go run ./test/e2e/origin -genkey "${WORK}")

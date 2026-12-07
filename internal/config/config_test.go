@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -342,5 +343,32 @@ func TestLoadPublishedKeys(t *testing.T) {
 	); err == nil ||
 		!strings.Contains(err.Error(), "published_keys[0]") {
 		t.Errorf("an invalid published key: %v", err)
+	}
+}
+
+func TestLoadSignatureComponents(t *testing.T) {
+	c, err := Load(write(t, valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.SignatureComponents) != 0 || c.SignatureNonce {
+		t.Errorf("defaults: components %v, nonce %v", c.SignatureComponents, c.SignatureNonce)
+	}
+
+	c, err = Load(write(t, strings.Replace(valid, `"robots_agent"`,
+		`"signature_components":["@path","@method"],"signature_nonce":true,"robots_agent"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.SignatureComponents, []string{"@path", "@method"}) || !c.SignatureNonce {
+		t.Errorf("components %v, nonce %v", c.SignatureComponents, c.SignatureNonce)
+	}
+
+	for _, bad := range []string{`["@query-param"]`, `["@path","@path"]`, `["path"]`, `[""]`} {
+		_, err := Load(write(t, strings.Replace(valid, `"robots_agent"`,
+			`"signature_components":`+bad+`,"robots_agent"`, 1)))
+		if err == nil || !strings.Contains(err.Error(), "signature_components") {
+			t.Errorf("%s: error %v, want one naming signature_components", bad, err)
+		}
 	}
 }

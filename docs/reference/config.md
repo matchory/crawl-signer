@@ -42,6 +42,8 @@ and prints which. A change takes effect at the next start, except to the keys an
 | [`from`](#from) | string | no | none |
 | [`signature_agent_form`](#signature_agent_form) | `"dictionary"` or `"string"` | no | `"dictionary"` |
 | [`signature_agent_form_by_host`](#signature_agent_form_by_host) | object: hostname to form | no | none |
+| [`signature_components`](#signature_components) | list of components | no | none |
+| [`signature_nonce`](#signature_nonce) | boolean | no | `false` |
 | [`admin_listen`](#admin_listen) | TCP address | no | none: no admin listener |
 | [`metrics_listen`](#metrics_listen) | TCP address | no | none: no metrics-only listener |
 | [`directory_listen`](#directory_listen) | TCP address | no | none: no key directory |
@@ -62,23 +64,25 @@ shows one.
 
 On `SIGHUP`, crawl-signer reads the file again and applies [`signing_key`](#signing_key) and
 [`published_keys`](#published_keys): it opens the keys, checks each `keyid`, and from then on signs requests and the
-key directory with them. It also applies [`signature_agent_form`](#signature_agent_form) and
-[`signature_agent_form_by_host`](#signature_agent_form_by_host). The robots.txt cache and each origin's pacing stay,
-and no request is refused meanwhile.
+key directory with them. It also applies [`signature_agent_form`](#signature_agent_form),
+[`signature_agent_form_by_host`](#signature_agent_form_by_host), [`signature_components`](#signature_components) and
+[`signature_nonce`](#signature_nonce). The robots.txt cache and each origin's pacing stay, and no request is refused
+meanwhile.
 
 ```bash
 systemctl reload crawl-signer    # or: kill -HUP <pid>, docker compose kill -s HUP crawl-signer
 ```
 
 - Every other setting keeps the value crawl-signer started with. If one differs in the file, crawl-signer logs a
-  warning and applies the keys and the forms anyway.
+  warning and applies the keys and the signature settings anyway.
 - If the file doesn't parse, a key can't be opened, Transit doesn't answer or a `keyid` isn't its key's thumbprint,
-  crawl-signer logs the error and keeps the running keys and forms.
+  crawl-signer logs the error and keeps the running keys and signature settings.
 - A secret in a file is read again. One in an `environment_variable` can't change while the process runs.
-- A signature made with the old key or in the old form is no longer sent: the first request to each authority after
-  a reload is signed again.
+- A signature made with the old key or settings is no longer sent: the first request to each authority after a
+  reload is signed again.
 
-crawl-signer logs `crawl-signer reloaded its keys and Signature-Agent forms` with the `keyid` now signing, and counts
+crawl-signer logs `crawl-signer reloaded its keys and Signature-Agent forms` with the `keyid` now signing and the
+signature components and nonce setting, and counts
 every reload in
 [`crawl_signer_reloads_total`](metrics.md) as `ok` or `error`.
 
@@ -264,6 +268,48 @@ A hostname is written in lowercase, without a port, a trailing dot or a wildcard
 written in its `xn--` form. Any other key stops startup.
 
 A [reload](#reload) applies a change to this list and to `signature_agent_form`, without a restart.
+
+## `signature_components`
+
+| Type | Default |
+| --- | --- |
+| list of `"@method"`, `"@path"`, `"@query"`, `"@target-uri"` | none |
+
+What a signature covers beyond `@authority` and `Signature-Agent`, which it always covers. Each narrows the requests
+a signature is good for, as [Signatures](../explanation/signatures.md#what-is-signed) explains:
+
+| Component | Value | Example |
+| --- | --- | --- |
+| `@method` | The method | `GET` |
+| `@path` | The path, without the query | `/page` |
+| `@query` | `?` and the query; `?` alone without one | `?x=1` |
+| `@target-uri` | The URL the origin receives, with the host as the caller sent it | `https://example.com/page?x=1` |
+
+```json
+"signature_components": ["@method", "@path", "@query"]
+```
+
+- A signature covers them in the order of the table, whatever order the list has. A value not in the table, or one
+  listed twice, stops startup.
+- With any of them, or with [`signature_nonce`](#signature_nonce), each request is signed on its own and no signature
+  is cached. With a [Transit key](#signing_keytransit) that is one call to Transit per request, and while Transit
+  doesn't answer, every request is refused as [`signing`](refusals.md).
+- The values are those crawl-signer sees. A route that rewrites the path or the host after `ext_proc` breaks the
+  signature: [Deploy with Envoy](../guides/deploy-with-envoy.md).
+
+A [reload](#reload) applies a change.
+
+## `signature_nonce`
+
+| Type | Default |
+| --- | --- |
+| boolean | `false` |
+
+Adds a `nonce` parameter to each signature: 32 random bytes, base64url without padding. A verifier that remembers
+the nonces it has seen can refuse a signature sent twice. What a verifier does with it is up to the verifier.
+
+Like a component, a nonce has each request signed on its own: see
+[`signature_components`](#signature_components). A [reload](#reload) applies a change.
 
 ## `robots_agent`
 

@@ -737,3 +737,69 @@ func thumbprint(t *testing.T, pub ed25519.PublicKey) string {
 	}
 	return keyid
 }
+
+// config can't import sign, so each lists the components; they must agree.
+func TestConfigComponentsAreTheSignersOrder(t *testing.T) {
+	if !slices.Equal(
+		slices.Sorted(slices.Values(config.Components)),
+		slices.Sorted(slices.Values(sign.Order)),
+	) {
+		t.Errorf("config allows %v, the signer covers %v", config.Components, sign.Order)
+	}
+}
+
+// Guards: I3
+// A reload that turns components on or off serves no signature minted
+// under the settings before it.
+func TestReloadAppliesSignatureComponents(t *testing.T) {
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	conn, path, reload := started(
+		t,
+		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
+	)
+	input := func() string {
+		t.Helper()
+		for _, h := range answer(t, conn).GetRequestHeaders().GetResponse().GetHeaderMutation().GetSetHeaders() {
+			if h.GetHeader().GetKey() == "signature-input" {
+				return string(h.GetHeader().GetRawValue())
+			}
+		}
+		t.Fatal("no Signature-Input")
+		return ""
+	}
+	narrow := func(in string) bool {
+		return strings.HasPrefix(in, `sig1=("@authority" "signature-agent";key="sig1");`) &&
+			!strings.Contains(in, "nonce=")
+	}
+	if in := input(); !narrow(in) {
+		t.Fatalf("Signature-Input %s before the reload", in)
+	}
+
+	config, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reload <- syscall.SIGHUP
+		reload <- syscall.SIGHUP
+	}
+
+	write(strings.Replace(string(config), `"robots_agent"`,
+		`"signature_components": ["@path"], "signature_nonce": true, "robots_agent"`, 1))
+	if in := input(); !strings.HasPrefix(
+		in,
+		`sig1=("@authority" "@path" "signature-agent";key="sig1");`,
+	) ||
+		!strings.Contains(in, ";nonce=") {
+		t.Errorf("Signature-Input %s after a reload added @path and a nonce", in)
+	}
+
+	write(string(config))
+	if in := input(); !narrow(in) {
+		t.Errorf("Signature-Input %s after a reload took them away", in)
+	}
+}

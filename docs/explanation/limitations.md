@@ -74,8 +74,8 @@ crawl-signer doesn't learn of a change sooner by itself. When you know of one, y
 ## Configuration and keys
 
 crawl-signer reads its configuration at startup. A [reload](../reference/config.md#reload) reads `signing_key`,
-`published_keys` and the `Signature-Agent` forms again, so a key rotation or a change of form needs no restart; every
-other setting does. Two instances behind one Envoy
+`published_keys`, the `Signature-Agent` forms, `signature_components` and `signature_nonce` again, so a key rotation
+or a change to what signatures cover needs no restart; every other setting does. Two instances behind one Envoy
 cluster would avoid that, but each would pace the same origins on its own, which breaks Crawl-delay (E6).
 
 A reload happens on `SIGHUP`, or by itself when a file changes if you set

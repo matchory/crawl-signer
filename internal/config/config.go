@@ -37,8 +37,13 @@ type Config struct {
 	// SignatureAgentFormByHost gives a host and its subdomains another
 	// form than SignatureAgentForm; the longest host that matches decides.
 	SignatureAgentFormByHost map[string]string `json:"signature_agent_form_by_host"`
-	RobotsAgent              string            `json:"robots_agent"`
-	RobotsCacheBytes         int64             `json:"robots_cache_bytes"`
+	// SignatureComponents are what signatures cover beyond @authority and
+	// Signature-Agent, from Components. Empty by default.
+	SignatureComponents []string `json:"signature_components"`
+	// SignatureNonce adds a random nonce to each signature.
+	SignatureNonce   bool   `json:"signature_nonce"`
+	RobotsAgent      string `json:"robots_agent"`
+	RobotsCacheBytes int64  `json:"robots_cache_bytes"`
 	// MaxCrawlDelaySeconds caps the Crawl-delay crawl-signer applies.
 	MaxCrawlDelaySeconds int `json:"max_crawl_delay_seconds"`
 	// MaxRetryAfterSeconds caps how long a Retry-After holds an origin.
@@ -258,6 +263,10 @@ func (c Config) validate() error {
 		return err
 	}
 
+	if err := c.validateComponents(); err != nil {
+		return err
+	}
+
 	// Verifiers fetch the key directory from this URL.
 	if u, err := url.Parse(c.SignatureAgent); err != nil || u.Scheme != "https" || u.Host == "" ||
 		u.User != nil {
@@ -326,6 +335,26 @@ func (c Config) validateListeners() error {
 }
 
 func form(f string) bool { return f == FormString || f == FormDictionary }
+
+// Components are the values signature_components accepts.
+var Components = []string{"@method", "@path", "@query", "@target-uri"}
+
+// validateComponents refuses a component crawl-signer can't cover, and one
+// listed twice, which would sign the same line twice.
+func (c Config) validateComponents() error {
+	for i, id := range c.SignatureComponents {
+		if !slices.Contains(Components, id) {
+			return fmt.Errorf("config: signature_components: %q must be one of %s",
+				id, strings.Join(Components, ", "))
+		}
+
+		if slices.Contains(c.SignatureComponents[:i], id) {
+			return fmt.Errorf("config: signature_components: %q is listed twice", id)
+		}
+	}
+
+	return nil
+}
 
 // validateReloads checks what a reload reads again: how often to look, and
 // the published keys.

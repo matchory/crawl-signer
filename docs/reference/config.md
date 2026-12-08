@@ -378,20 +378,22 @@ crawl-signer writes the file:
 At startup, it restores:
 
 - the holds, from any snapshot, each capped at [`max_retry_after_seconds`](#max_retry_after_seconds) from the start;
-- the last requests, only from a clean snapshot. If that was written under a lower
-  [`max_crawl_delay_seconds`](#max_crawl_delay_seconds), the origins absent from it are paced as after a start
-  without the file;
+- the last requests, only from a clean snapshot written less than
+  [`max_crawl_delay_seconds`](#max_crawl_delay_seconds) before the start. An older one can predate a run without the
+  file, whose requests it doesn't hold, and its last requests are past the cap anyway. If the snapshot was written
+  under a lower `max_crawl_delay_seconds`, the origins absent from it are paced as after a start without the file;
 - the robots.txt copies, only if the snapshot was written by the same crawl-signer version for the same
   [`robots_agent`](#robots_agent). They keep the times of their fetch, and the least recently used are dropped past
   [`robots_cache_bytes`](#robots_cache_bytes).
 
-A last request or a fetch time in the file that lies in the future is taken as now, and a copy expires at most 24
-hours after the start.
+If the file was written later than the start, the clock has gone back since. Each copy's fetch and expiry times then
+move back by as much. A last request or a fetch time that still lies in the future is taken as now, and a copy
+expires at most 24 hours after the start.
 
 crawl-signer then logs `state restored` with `clean` and the counts `paced`, `holds` and `copies`. When the origins
 absent from the file wait their delay from the start, `pacing` says why: `crash snapshot` for a file no clean shutdown
-wrote, or `written under a lower max_crawl_delay_seconds`. [Restarts](../explanation/limitations.md#restarts) says
-what each case means for your crawl.
+wrote, `older than max_crawl_delay_seconds`, or `written under a lower max_crawl_delay_seconds`.
+[Restarts](../explanation/limitations.md#restarts) says what each case means for your crawl.
 
 | At startup | Then |
 | --- | --- |
@@ -404,13 +406,21 @@ what each case means for your crawl.
 The size bound is twice `robots_cache_bytes` plus 16 MiB. A write that would exceed it leaves out robots.txt copies,
 least recently used first; then all last requests, which makes the snapshot not clean; then holds, those ending
 soonest first. crawl-signer logs `state_file left out entries to fit its size bound` and counts them in
-[`crawl_signer_state_entries_dropped_total`](metrics.md).
+[`crawl_signer_state_entries_dropped_total`](metrics.md). A file written under a larger `robots_cache_bytes` than the
+current one can exceed the current bound. It is then ignored as a whole, holds included.
 
 A write goes to a temporary file in the same directory, `<state_file>.tmp-` and a suffix, with mode `0600`. That
 file is then renamed over `state_file`, so a reader finds the old snapshot or the new one, never part of one. A write
 that fails while crawl-signer runs is logged as `state_file not written; the next tick tries again` and doesn't stop
 it. One that fails at shutdown is logged as `state_file not written at shutdown; the next start restores no pacing`.
-Both count in [`crawl_signer_state_writes_total`](metrics.md).
+One whose new file is in place, but whose directory couldn't be synced, is logged as
+`state_file written at shutdown, but a power loss may undo it`. All of these count in
+[`crawl_signer_state_writes_total`](metrics.md).
+
+The shutdown write comes after the last requests are answered or 10 seconds have passed. A supervisor that kills
+crawl-signer before then leaves the file as after a crash, so its stop timeout must exceed 10 seconds plus the
+write. systemd's default of 90 seconds and Kubernetes' default grace period of 30 seconds are enough. Docker
+Compose's default of 10 seconds isn't: `examples/compose.yaml` sets `stop_grace_period: 20s`.
 
 ## `reload_interval_seconds`
 

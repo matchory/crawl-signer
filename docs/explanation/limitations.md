@@ -111,7 +111,11 @@ With `state_file`, crawl-signer restores holds, pacing and robots.txt copies fro
 restores depends on how the last run ended:
 
 - After a clean stop, on `SIGTERM` or `SIGINT` with a shutdown write that succeeded, all three are as they were.
-  Pacing continues where it stopped.
+  Pacing continues where it stopped. An origin whose robots.txt copy wasn't restored has no known delay, so its
+  `/robots.txt` request waits the cap from its last request.
+- A clean snapshot written `max_crawl_delay_seconds` or more before the start restores no pacing. It can predate a
+  run without the file, whose requests it doesn't hold. The startup log says
+  `pacing="older than max_crawl_delay_seconds"`.
 - After a crash, a `SIGKILL` or a power loss, holds recorded in the last 10 seconds before it are lost. So are
   robots.txt copies fetched in the last 70 seconds, which are fetched again. Pacing isn't restored: every origin
   waits its `Crawl-delay` from the start, as without the file. The same applies when crawl-signer stops on an error of
@@ -136,8 +140,9 @@ parser included.
 
 The file can't tell that the wall clock jumped forward while crawl-signer was stopped. The restored last requests
 then look older than they are, and an origin's next request can go out before its delay has passed. Holds end
-early the same way. A clock that went backwards does no such harm: a last request or a fetch time in the future is
-taken as now, and a hold still ends at most `max_retry_after_seconds` after the start.
+early the same way. A clock that went backwards does no such harm. If the file was written later than the start,
+each robots.txt copy's times move back by as much, so a copy is no fresher than it was. A last request in the future
+is taken as now, and a hold still ends at most `max_retry_after_seconds` after the start.
 
 Restart when your crawlers are quiet, and have them retry `429`, `500` and `503`.
 

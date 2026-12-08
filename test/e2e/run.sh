@@ -512,9 +512,11 @@ run_outage_checks() {
 }
 
 # robots_fetches_zero: crawl-signer has fetched no robots.txt since it started.
+# Its metrics are there, so an absent sample means no fetch, not no answer.
 robots_fetches_zero() {
   local metrics
-  metrics=$(compose exec -T client curl -sS http://signer:9100/metrics) &&
+  metrics=$(compose exec -T client curl -fsS http://signer:9100/metrics) &&
+    grep -q '^crawl_signer_build_info' <<<"${metrics}" &&
     ! grep -Eq '^crawl_signer_robots_fetch_total(\{.*\})? [1-9]' <<<"${metrics}"
 }
 

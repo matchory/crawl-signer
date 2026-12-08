@@ -30,6 +30,9 @@ services:
       timeout: 3s
       start_period: 10s
     restart: unless-stopped
+    # crawl-signer waits up to 10 s for its last requests, then writes its
+    # state file; Compose's default of 10 s would kill it before the write.
+    stop_grace_period: 20s
 
   envoy:
     image: envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb

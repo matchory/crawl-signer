@@ -247,17 +247,31 @@ func decodeCopies(dec *json.Decoder) ([]robots.Copy, error) {
 // it is the file now, but a power loss may undo the rename.
 var ErrNotDurable = errors.New("state file replaced, but its directory not synced")
 
+// Written is what a Write put in the file and left out.
+type Written struct {
+	// Dropped counts the copies, last requests and holds left out to fit the
+	// limit.
+	Dropped int
+	// Holds are the holds the file has.
+	Holds map[string]time.Time
+}
+
 // Write replaces the file with f, leaving out what does not fit the limit,
-// and returns how many copies, last-request entries and holds it left out.
-// f's maps and slices are not modified. An error wrapping ErrNotDurable leaves
-// the new file in place; any other leaves the old one.
-func (s *Store) Write(f File) (int, error) {
+// and says what it left out and which holds it kept. f's maps and slices are
+// not modified. An error wrapping ErrNotDurable leaves the new file in place;
+// any other leaves the old one.
+func (s *Store) Write(f File) (Written, error) {
 	f.Version = Version
 	p, dropped, err := fit(f, s.limit)
+	w := Written{Dropped: dropped}
 	if err != nil {
-		return dropped, err
+		return w, err
 	}
-	return dropped, s.replace(p)
+	w.Holds = make(map[string]time.Time, len(p.holds))
+	for _, e := range p.holds {
+		w.Holds[e.key] = e.at
+	}
+	return w, s.replace(p)
 }
 
 func (s *Store) replace(p plan) error {
@@ -445,16 +459,10 @@ func fit(f File, limit int64) (plan, int, error) {
 	}
 
 	dropped := 0
-	all := len(f.Copies)
-	nCopies := all
-	for nCopies > 0 && total(nCopies, len(last), len(holds)) > limit {
-		copiesSum -= copySizes[all-nCopies]
-		nCopies--
-		dropped++
-	}
-
-	// Pacing is trusted only whole, so it goes whole.
-	if len(last) > 0 && total(nCopies, len(last), len(holds)) > limit {
+	// Pacing is trusted only whole, so it goes whole. It goes before any copy
+	// when leaving out every copy wouldn't make room for it: copies left out
+	// first would then be lost for nothing.
+	if len(last) > 0 && total(0, len(last), len(holds)) > limit {
 		dropped += len(last)
 		last, lastSum = nil, 0
 		f.Last = nil
@@ -462,6 +470,14 @@ func fit(f File, limit int64) (plan, int, error) {
 		if headBytes, err = head(f); err != nil {
 			return plan{}, dropped, err
 		}
+	}
+
+	all := len(f.Copies)
+	nCopies := all
+	for nCopies > 0 && total(nCopies, len(last), len(holds)) > limit {
+		copiesSum -= copySizes[all-nCopies]
+		nCopies--
+		dropped++
 	}
 
 	slices.SortFunc(holds, func(a, b entry) int {

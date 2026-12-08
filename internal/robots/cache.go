@@ -377,11 +377,19 @@ func (c *Cache) Generation() uint64 {
 
 // Snapshot returns every copy, the least recently used first.
 func (c *Cache) Snapshot() []Copy {
+	// Under the lock only the entries are copied, which requests wait for;
+	// their rules are replaced on an update, never changed in place, so they
+	// can be read after it.
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	out := make([]Copy, 0, len(c.entries))
+	es := make([]entry, 0, len(c.entries))
 	for el := c.lru.Back(); el != nil; el = el.Prev() {
 		e, _ := el.Value.(*entry)
+		es = append(es, *e)
+	}
+	c.mu.Unlock()
+
+	out := make([]Copy, 0, len(es))
+	for _, e := range es {
 		cp := Copy{
 			Key: e.key, TooMany: e.rules.tooMany, Delay: e.rules.Delay, ETag: e.etag,
 			Good: e.good, GoodAt: e.goodAt, BodyAt: e.bodyAt, MaxAge: e.maxAge,

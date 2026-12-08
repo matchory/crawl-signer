@@ -242,13 +242,16 @@ func (p *Pacer) sweep(now time.Time) {
 	}
 }
 
-// restoredKey canonicalises a key from a state file. ParseOrigin reads a key
-// without a scheme as https, which a key written by Holds or Last never is.
+// restoredKey canonicalises a key from a state file as the key was made, so
+// that every key Holds, Last or Snapshot writes comes back: ParseOrigin's
+// url.Parse refuses some authorities canonical keeps, such as a port that
+// isn't a number.
 func restoredKey(k string) (string, bool) {
-	if !strings.Contains(k, "://") {
+	scheme, auth, ok := strings.Cut(k, "://")
+	if !ok {
 		return "", false
 	}
-	o, ok := ParseOrigin(k)
+	o, ok := canonical(Origin{Scheme: scheme, Authority: auth})
 	if !ok {
 		return "", false
 	}

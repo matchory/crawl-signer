@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -62,8 +63,8 @@ func fileSize(t *testing.T, path string) int64 {
 func TestRoundTrip(t *testing.T) {
 	s, path := open(t, big)
 	f := sample()
-	if dropped, err := s.Write(f); err != nil || dropped != 0 {
-		t.Fatalf("Write = %d, %v", dropped, err)
+	if w, err := s.Write(f); err != nil || w.Dropped != 0 || len(w.Holds) != len(f.Holds) {
+		t.Fatalf("Write = %+v, %v", w, err)
 	}
 	got, found, err := s.Read()
 	if err != nil || !found {
@@ -258,12 +259,12 @@ func TestWriteFits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, path := open(t, limit)
 			in := mk()
-			dropped, err := s.Write(in)
+			w, err := s.Write(in)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if dropped != wantDropped {
-				t.Errorf("dropped = %d, want %d", dropped, wantDropped)
+			if w.Dropped != wantDropped {
+				t.Errorf("dropped = %d, want %d", w.Dropped, wantDropped)
 			}
 			if n := fileSize(t, path); n > limit {
 				t.Errorf("file is %d bytes, limit %d", n, limit)
@@ -274,6 +275,15 @@ func TestWriteFits(t *testing.T) {
 			got, _, err := s.Read()
 			if err != nil {
 				t.Fatal(err)
+			}
+			// What Write says it kept is what the file has.
+			if len(w.Holds) != len(got.Holds) {
+				t.Errorf("Write kept holds %v, the file has %v", w.Holds, got.Holds)
+			}
+			for k, at := range got.Holds {
+				if !w.Holds[k].Equal(at) {
+					t.Errorf("Write kept holds %v, the file has %v", w.Holds, got.Holds)
+				}
 			}
 			check(got)
 		})
@@ -295,6 +305,58 @@ func TestWriteFits(t *testing.T) {
 			t.Errorf("holds %v, clean %v", g.Holds, g.Clean)
 		}
 	})
+}
+
+// Pacing that can't fit even without copies is left out first, so the copies
+// that fit beside the rest are kept.
+func TestWriteLastTooLargeKeepsCopies(t *testing.T) {
+	mk := func() File {
+		f := sample()
+		f.Last = map[string]time.Time{}
+		for i := range 50 {
+			f.Last[fmt.Sprintf("https://%d.example", i)] = t0
+		}
+		f.Copies = nil
+		for _, k := range []string{"1", "2", "3", "4"} {
+			f.Copies = append(f.Copies, robots.Copy{
+				Key: "https://" + k + ".example", Good: true, GoodAt: t0, BodyAt: t0, Expires: t0,
+			})
+		}
+		return f
+	}
+	sizeOf := func(f File) int64 {
+		s, path := open(t, big)
+		if _, err := s.Write(f); err != nil {
+			t.Fatal(err)
+		}
+		return fileSize(t, path)
+	}
+	twoCopies := mk()
+	twoCopies.Last, twoCopies.Clean, twoCopies.Copies = nil, false, twoCopies.Copies[2:]
+	limit := sizeOf(twoCopies)
+	noCopies := mk()
+	noCopies.Copies = nil
+	if sizeOf(noCopies) <= limit {
+		t.Fatal("the last requests fit without copies; the test needs more of them")
+	}
+
+	s, _ := open(t, limit)
+	w, err := s.Write(mk())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Dropped != 50+2 {
+		t.Errorf("dropped = %d, want %d", w.Dropped, 50+2)
+	}
+	got, _, err := s.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Clean || len(got.Last) != 0 || len(got.Holds) != 1 || len(got.Copies) != 2 ||
+		got.Copies[0].Key != "https://3.example" {
+		t.Errorf("got clean %v, %d last, %d holds, copies %v",
+			got.Clean, len(got.Last), len(got.Holds), got.Copies)
+	}
 }
 
 // The file is what json.Marshal makes of the File, though written in parts.
@@ -338,8 +400,8 @@ func TestWriteExactLimit(t *testing.T) {
 	}
 	size := fileSize(t, path)
 	s2, path2 := open(t, size)
-	if dropped, err := s2.Write(sample()); err != nil || dropped != 0 {
-		t.Fatalf("Write = %d, %v", dropped, err)
+	if w, err := s2.Write(sample()); err != nil || w.Dropped != 0 {
+		t.Fatalf("Write = %+v, %v", w, err)
 	}
 	if n := fileSize(t, path2); n != size {
 		t.Errorf("file is %d bytes, want %d", n, size)

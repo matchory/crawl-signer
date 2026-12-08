@@ -382,8 +382,8 @@ At startup, it restores:
   [`max_crawl_delay_seconds`](#max_crawl_delay_seconds) before the start. An older one can predate a run without the
   file, whose requests it doesn't hold, and its last requests are past the cap anyway. An origin absent from it
   waits from when that run started pacing such origins, or from the cap before the start if that is later: a run
-  that started after a crash and stopped within the cap passes its start on. If the snapshot was written under a lower `max_crawl_delay_seconds`, the origins absent from
-  it are paced as after a start without the file;
+  that started after a crash and stopped within the cap passes its start on. If the snapshot was written under a
+  lower `max_crawl_delay_seconds`, the origins absent from it are paced as after a start without the file;
 - the robots.txt copies, only if the snapshot was written by the same crawl-signer version for the same
   [`robots_agent`](#robots_agent). They keep the times of their fetch, and the least recently used are dropped past
   [`robots_cache_bytes`](#robots_cache_bytes).
@@ -408,7 +408,7 @@ wrote, `older than max_crawl_delay_seconds`, or `written under a lower max_crawl
 The size bound is twice `robots_cache_bytes` plus 16 MiB. A write that would exceed it leaves out robots.txt copies,
 least recently used first; then all last requests, which makes the snapshot not clean; then holds, those ending
 soonest first. crawl-signer logs `state_file left out entries to fit its size bound` and counts them in
-[`crawl_signer_state_entries_dropped_total`](metrics.md). A file written under a larger `robots_cache_bytes` than the
+[`crawl_signer_state_entries_dropped_total`](metrics.md). A hold left out is tried again at the next tick. A file written under a larger `robots_cache_bytes` than the
 current one can exceed the current bound. It is then ignored as a whole, holds included.
 
 A write goes to a temporary file in the same directory, `<state_file>.tmp-` and a suffix, with mode `0600`. That

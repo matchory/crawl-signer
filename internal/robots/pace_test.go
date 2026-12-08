@@ -483,6 +483,28 @@ func TestPacerRestoreKeys(t *testing.T) {
 	}
 }
 
+// Every key a Pacer writes comes back, even one url.Parse would refuse, and
+// a key with more than an authority after the scheme is still dropped.
+func TestPacerRestoreOwnKeys(t *testing.T) {
+	clk := newClock()
+	delay := func(Origin) (time.Duration, bool) { return 0, true }
+	p := NewPacer(delay, time.Minute, time.Hour, clk.now)
+	odd := Origin{Scheme: "https", Authority: "example.com:abc"}
+	p.Hold(odd, time.Minute)
+	if len(p.Holds()) != 1 {
+		t.Fatalf("no hold for %v", odd)
+	}
+
+	q := NewPacer(delay, time.Minute, time.Hour, clk.now)
+	if n := q.RestoreHolds(p.Holds()); n != 1 || q.Held(odd) != time.Minute {
+		t.Errorf("RestoreHolds = %d, Held = %v; want 1, 1m", n, q.Held(odd))
+	}
+	until := map[string]time.Time{"https://example.com/path": clk.now().Add(time.Minute)}
+	if n := q.RestoreHolds(until); n != 0 {
+		t.Errorf("RestoreHolds took up %v", until)
+	}
+}
+
 // A closed Pacer lets nothing through and records nothing.
 func TestPacerClose(t *testing.T) {
 	_, p, _ := newPaced(t, map[string]string{"example.com": "User-agent: *\n"}, 1<<20)

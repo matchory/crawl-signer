@@ -59,6 +59,9 @@ services:
       - envoy-run:/run/envoy
       - signer-run:/run/crawl-signer
       - signer-state:/var/lib/crawl-signer
+    # run_down_check's stop must not kill crawl-signer before its shutdown
+    # write, which can come 10 seconds after the signal.
+    stop_grace_period: 20s
 
   envoy:
     image: ${ENVOY_IMAGE}

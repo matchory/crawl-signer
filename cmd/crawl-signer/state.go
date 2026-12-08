@@ -247,16 +247,18 @@ func (p *persister) write(now time.Time, clean, copies bool) error {
 	if clean {
 		f.Last, f.Unseen = p.pacer.Last(), p.pacer.Unseen()
 	}
-	dropped, err := p.store.Write(f)
+	w, err := p.store.Write(f)
 	p.m.StateWrite(err == nil)
 	if err != nil && !errors.Is(err, state.ErrNotDurable) {
 		return err
 	}
-	if dropped > 0 {
-		p.m.StateDropped(dropped)
-		slog.Warn("state_file left out entries to fit its size bound", "dropped", dropped)
+	if w.Dropped > 0 {
+		p.m.StateDropped(w.Dropped)
+		slog.Warn("state_file left out entries to fit its size bound", "dropped", w.Dropped)
 	}
-	p.holds = holds
+	// Only the holds the file has: one left out is written again at the
+	// next tick.
+	p.holds = w.Holds
 	if copies {
 		p.generation, p.copies, p.copiesAt = generation, snapshot, now
 	}

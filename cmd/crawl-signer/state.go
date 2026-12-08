@@ -63,7 +63,7 @@ func openState(
 		p.release()
 		return nil, fmt.Errorf("state_file %s: %w", cfg.StateFile, err)
 	case found:
-		p.restore(f)
+		p.restore(f, now())
 	}
 
 	// Replaces a clean snapshot, so a crash before the next write can't
@@ -76,14 +76,18 @@ func openState(
 }
 
 // restore takes up f: holds always, as they only make crawl-signer more
-// cautious; pacing only from a clean snapshot, which has every request let
-// through; copies only if parsed as this crawl-signer would parse them.
-func (p *persister) restore(f state.File) {
+// cautious; pacing only from a recent clean snapshot, which has every request
+// let through; copies only if parsed as this crawl-signer would parse them.
+func (p *persister) restore(f state.File, now time.Time) {
 	var last map[string]time.Time
 	fresh, reason := false, ""
 	switch {
 	case !f.Clean:
 		reason = "crash snapshot"
+	case now.Sub(f.Written) >= p.maxCrawlDelay():
+		// It may predate a run without the file, whose requests it lacks;
+		// and its last requests are past the cap anyway.
+		reason = "older than max_crawl_delay_seconds"
 	case f.MaxCrawlDelay < p.maxCrawlDelay():
 		// An origin the old cap forgot may be within the new one.
 		last, reason = f.Last, "written under a lower max_crawl_delay_seconds"
@@ -92,7 +96,7 @@ func (p *persister) restore(f state.File) {
 	}
 	// A nil last restores no pacing, and a clean file without paced origins
 	// decodes to nil.
-	if f.Clean && last == nil {
+	if fresh && last == nil {
 		last = map[string]time.Time{}
 	}
 	p.pacer.Restore(last, f.Holds, fresh)

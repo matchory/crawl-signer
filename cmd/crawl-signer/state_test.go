@@ -223,6 +223,45 @@ func TestStateLowerCap(t *testing.T) {
 }
 
 // Guards: C2
+// A clean snapshot at least max_crawl_delay_seconds old may predate a run
+// without the file, whose requests it lacks, so the start-time rule applies
+// as after a crash. One written in the future, by a clock since set back,
+// counts as recent.
+func TestStateOldCleanSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		after    time.Duration
+		wantWait time.Duration
+		wantLog  string
+	}{
+		{
+			"older than the cap", 90 * time.Second, 30 * time.Second,
+			`"clean":true,"paced":0,"holds":1,"copies":2,"pacing":"older than max_crawl_delay_seconds"}`,
+		},
+		{
+			"from the future", -10 * time.Second, 0,
+			`"clean":true,"paced":1,"holds":1,"copies":2}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+			cfg := stateConfig(t)
+			a := crawled(t, cfg, clk)
+			a.st.shutdown(clk.now())
+
+			clk.advance(tc.after)
+			out := captureLog(t)
+			b := boot(t, cfg, clk)
+			t.Cleanup(func() { b.st.shutdown(clk.now()) })
+			restored(t, out, tc.wantLog)
+			if d := b.pacer.Pace(other); d != tc.wantWait {
+				t.Errorf("%v waits %v, want %v", other, d, tc.wantWait)
+			}
+		})
+	}
+}
+
+// Guards: C2
 // The startup write replaces a clean snapshot with one that isn't, so a
 // crash before the next write can't restore pacing older than this run's
 // requests.

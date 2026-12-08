@@ -13,8 +13,9 @@ import (
 // robots.txt cache, so neither an origin dropped from the cache nor a request
 // that came before robots.txt was fetched escapes it. It knows nothing of the
 // requests before it started, so it takes an origin without a last request
-// to have had one then, and one whose Crawl-delay it doesn't know either to
-// have the longest, unless Restore gives it the state of an earlier run.
+// to have had one then, unless Restore gives it the state of an earlier run;
+// and until it lets a request through to an origin whose Crawl-delay it
+// doesn't know, it takes that delay to be the longest.
 type Pacer struct {
 	delay   func(Origin) (time.Duration, bool)
 	max     time.Duration
@@ -27,6 +28,9 @@ type Pacer struct {
 	until     map[string]time.Time
 	lastSweep time.Time
 	closed    bool
+	// The keys whose last request came from Restore, until this run lets
+	// one through: the delay a restored copy would have given may be lost.
+	restored map[string]bool
 }
 
 // NewPacer returns a Pacer that reads an origin's Crawl-delay from delay,
@@ -38,13 +42,14 @@ func NewPacer(
 	now func() time.Time,
 ) *Pacer {
 	return &Pacer{
-		delay:   delay,
-		max:     maxDelay,
-		maxHold: maxHold,
-		now:     now,
-		start:   now(),
-		last:    map[string]time.Time{},
-		until:   map[string]time.Time{},
+		delay:    delay,
+		max:      maxDelay,
+		maxHold:  maxHold,
+		now:      now,
+		start:    now(),
+		last:     map[string]time.Time{},
+		until:    map[string]time.Time{},
+		restored: map[string]bool{},
 	}
 }
 
@@ -108,17 +113,19 @@ func (p *Pacer) Pace(o Origin) time.Duration {
 	}
 	p.sweep(now)
 	last, ok := p.last[key]
+	// A /robots.txt request is allowed before robots.txt was fetched, and
+	// an earlier run's copy, with its delay, may not have been restored.
+	if (!ok || p.restored[key]) && !known {
+		d = p.max
+	}
 	if !ok {
 		last = p.start
-		// A /robots.txt request is allowed before robots.txt was fetched.
-		if !known {
-			d = p.max
-		}
 	}
 	if now.Before(last.Add(d)) {
 		return last.Add(d).Sub(now)
 	}
 	p.last[key] = now
+	delete(p.restored, key)
 	return 0
 }
 
@@ -145,7 +152,8 @@ func (p *Pacer) Snapshot() (map[string]time.Time, map[string]time.Time) {
 // that is no http or https origin is dropped. Of two keys for one origin the
 // later time wins. A nil last restores no pacing; otherwise fresh says that an
 // origin absent from last had no request within the cap, so the start-time
-// rule no longer applies to it.
+// rule no longer applies to it. A restored origin whose Crawl-delay Pace
+// doesn't know waits the cap from its last request.
 func (p *Pacer) Restore(last, until map[string]time.Time, fresh bool) {
 	now := p.now()
 
@@ -158,6 +166,7 @@ func (p *Pacer) Restore(last, until map[string]time.Time, fresh bool) {
 		for k, t := range last {
 			if key, ok := restoredKey(k); ok {
 				p.last[key] = laterOf(p.last[key], earlierOf(t, now))
+				p.restored[key] = true
 			}
 		}
 	}
@@ -187,6 +196,7 @@ func (p *Pacer) sweep(now time.Time) {
 	for k, t := range p.last {
 		if now.Sub(t) >= p.max {
 			delete(p.last, k)
+			delete(p.restored, k)
 		}
 	}
 	for k, t := range p.until {

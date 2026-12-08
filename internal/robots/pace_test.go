@@ -492,3 +492,32 @@ func TestPacerClose(t *testing.T) {
 		t.Errorf("Snapshot changed after Close: %v, was %v", after, before)
 	}
 }
+
+// Guards: C2
+//
+// A restored last request doesn't say what the origin's Crawl-delay is: with
+// the delay unknown, as for a /robots.txt request whose copy wasn't restored,
+// the request waits the cap from that last request, not from the start, and
+// only until this run lets a request through to the origin.
+func TestPacerRestoredLastUnknownDelay(t *testing.T) {
+	clk := newClock()
+	known := false
+	delay := func(Origin) (time.Duration, bool) { return 0, known }
+	p := NewPacer(delay, time.Minute, time.Hour, clk.now)
+	clk.advance(10 * time.Minute)
+
+	p.Restore(map[string]time.Time{example.key(): clk.now().Add(-2 * time.Second)}, nil, true)
+	if w := p.Pace(example); w != 58*time.Second {
+		t.Fatalf("Pace 2s after a restored last request, the delay unknown = %v, want 58s", w)
+	}
+
+	known = true
+	clk.advance(58 * time.Second)
+	if w := p.Pace(example); w != 0 {
+		t.Fatalf("Pace once the cap has passed = %v, want 0", w)
+	}
+	known = false
+	if w := p.Pace(example); w != 0 {
+		t.Fatalf("Pace after this run's request, the delay unknown = %v, want 0", w)
+	}
+}

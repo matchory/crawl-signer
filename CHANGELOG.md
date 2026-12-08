@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   crawl-signer can't open, write or lock stops startup. The image has
   `/var/lib/crawl-signer` for it, and the examples set it, on a volume of
   their own.
+- `pacing_store` keeps `Retry-After` holds and `Crawl-delay` slots in
+  Redis, so several gateways that share it pace an origin as one, and
+  any gateway can take any request. A request is refused as the new
+  `503 pacing`, with `Retry-After: 1`, while Redis doesn't answer within
+  `timeout_ms` (50 by default). When Redis has lost its keys, every origin
+  waits its delay from then. With a pacing store, `state_file` keeps only
+  the robots.txt copies. `crawl_signer_pacing_store_seconds` and
+  `crawl_signer_pacing_store_errors_total` time and count the calls, and
+  the guide "Share pacing between gateways" sets it up.
 
 ### Changed
 

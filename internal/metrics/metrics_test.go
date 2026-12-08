@@ -72,6 +72,7 @@ crawl_signer_requests_total{verdict="body"} 0
 crawl_signer_requests_total{verdict="crawl-delay"} 0
 crawl_signer_requests_total{verdict="method"} 0
 crawl_signer_requests_total{verdict="ok"} 2
+crawl_signer_requests_total{verdict="pacing"} 0
 crawl_signer_requests_total{verdict="port"} 0
 crawl_signer_requests_total{verdict="retry-after"} 0
 crawl_signer_requests_total{verdict="robots"} 1

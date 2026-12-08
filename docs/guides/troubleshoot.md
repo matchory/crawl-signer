@@ -53,6 +53,8 @@ pause, and every caller of the gateway now waits for it. Wait for `Retry-After` 
 ### `crawl-delay`
 
 The origin's robots.txt has a `Crawl-delay`, and the last request through the gateway to it was more recent than that.
+With a [pacing store](../reference/config.md#pacing_store), the last request through any gateway that shares it
+counts.
 Right after crawl-signer starts, it refuses an origin's first request too, until the delay has passed since the start,
 unless it restored the origin's pacing from its [state file](../explanation/limitations.md#restarts).
 A `/robots.txt` request to an origin whose robots.txt it hasn't fetched yet is refused for
@@ -74,6 +76,21 @@ curl -sS --unix-socket /run/crawl-signer-bao/bao.sock -X POST \
 
 A `403` is the policy; a timeout or `connection refused` is the server or proxy.
 `crawl_signer_sign_total{result="error"}` counts the failures.
+
+### `pacing`
+
+crawl-signer couldn't ask its [pacing store](../reference/config.md#pacing_store) whether the origin is held or its
+slot is free: Redis didn't answer within `timeout_ms`, or hasn't answered since crawl-signer started. The log says
+why at `pacing store failed`, and `crawl_signer_pacing_store_errors_total` counts the failed calls by operation.
+Check that Redis answers from the gateway host as crawl-signer's user:
+
+```bash
+redis-cli -h redis.example.internal --user crawl-signer --askpass --tls PING
+```
+
+`NOPERM` is the ACL, which needs the commands [Share pacing between
+gateways](share-pacing-between-gateways.md#1-run-redis) lists; a timeout is the network or Redis. Each crawl-signer
+asks again once a second, so requests go through within a second of Redis answering.
 
 ### `method` or `port` for a site that exists
 

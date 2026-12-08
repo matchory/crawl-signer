@@ -9,15 +9,20 @@ crawl-signer paces requests to an origin only by its `Crawl-delay`, capped at
 `503`. A request that comes too soon is refused with `429` and a `Retry-After`, not held back. Your crawlers'
 scheduler retries it. An origin without either gets no limit, and neither does the gateway overall.
 
-The pacing is per crawl-signer instance, and so is its [state file](../reference/config.md#state_file). Two
-instances in front of the same origins let through two requests per delay, and one doesn't know the pause another
-was asked for. Envoy can't send a request's `ext_proc` call to an instance chosen by the request's origin, so make one
-instance answer for each origin:
+Without a [pacing store](../reference/config.md#pacing_store), the pacing is per crawl-signer instance, and so is
+its [state file](../reference/config.md#state_file). Two instances in front of the same origins then let through two
+requests per delay, and one doesn't know the pause another was asked for. Envoy can't send a request's `ext_proc`
+call to an instance chosen by the request's origin. So either make one instance answer for each origin, or have the
+instances share their pacing:
 
 - One gateway, one crawl-signer: the simplest answer. Envoy refuses requests for the moment crawl-signer restarts.
 - Several gateways, each with its own crawl-signer, and an Envoy in front that sends each origin to one of them by a
   hash of its host: [Run several gateways](../guides/run-several-gateways.md). One gateway can then stop without
   stopping the crawl; its origins move to the others, which start their pacing empty.
+- Several gateways that share a pacing store in Redis: [Share pacing between
+  gateways](../guides/share-pacing-between-gateways.md). Any gateway can take any request, and one that stops costs
+  no pacing. Redis is then on the path of every request: while it doesn't answer, requests are refused as
+  `503 pacing`.
 
 One gateway answers several thousand requests per second on a laptop: [Load test](../testing.md#load-test) has the
 numbers and how they were measured.
@@ -82,7 +87,8 @@ crawl-signer doesn't learn of a change sooner by itself. When you know of one, y
 crawl-signer reads its configuration at startup. A [reload](../reference/config.md#reload) reads `signing_key`,
 `published_keys`, the `Signature-Agent` forms, `signature_components` and `signature_nonce` again, so a key rotation
 or a change to what signatures cover needs no restart; every other setting does. Two instances behind one Envoy
-cluster would avoid that, but each would pace the same origins on its own, which breaks Crawl-delay (E6).
+cluster avoid that if they share a [pacing store](../reference/config.md#pacing_store). Without one, each would pace
+the same origins on its own, which breaks Crawl-delay (E6).
 
 A reload happens on `SIGHUP`, or by itself when a file changes if you set
 [`reload_interval_seconds`](../reference/config.md#reload_interval_seconds). It can't change a key held in an

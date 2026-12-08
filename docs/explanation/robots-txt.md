@@ -88,8 +88,9 @@ take a slot, so retrying early doesn't push the next one back.
 
 crawl-signer keeps the time of the last request per origin, apart from the cached rules: the first `/robots.txt`
 request counts before the delay is known, and an origin dropped from the cache keeps its pacing. Origins quiet for
-longer than the cap are forgotten. Each instance keeps its own times: the
-[limitations](limitations.md#rates-and-crawl-delay) say what follows. Without a state file they are only in memory,
+longer than the cap are forgotten. Each instance keeps its own times, unless the instances share a
+[pacing store](../reference/config.md#pacing_store): the [limitations](limitations.md#rates-and-crawl-delay) say what
+follows. Without a state file they are only in memory,
 and after a restart crawl-signer takes each origin's last request to have been when it started, so the first one
 waits for the delay. If that one is for
 `/robots.txt` and the delay isn't known yet, it waits for the cap. A [`state_file`](../reference/config.md#state_file)

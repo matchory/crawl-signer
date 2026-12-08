@@ -75,6 +75,8 @@ func pacingStore(
 		// Each call has its own deadline; a retry within it only adds load
 		// to a Redis that is struggling.
 		MaxRetries: -1,
+		// No CLIENT SETINFO on connect, so an ACL needn't allow it.
+		DisableIdentity: true,
 	}
 	if path, ok := strings.CutPrefix(r.Address, "unix://"); ok {
 		opts.Network, opts.Addr = "unix", path

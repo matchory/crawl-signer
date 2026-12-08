@@ -82,6 +82,7 @@ origin for Docker's architecture, then starts, from `test/e2e/compose.yaml`:
 | `cloudflare` | Cloudflare's verifiers, built from crates.io in `test/e2e/cloudflare`: `wba-verify` checks a request's signature with the `web-bot-auth` crate, and `http-signature-directory` checks the key directory |
 | `client` | `curl`, in Envoy's network namespace, as a caller on the gateway host |
 | `signer2`, `envoy2`, `front`, `front-client` | A second gateway, Envoy with `examples/front-envoy.yaml` in front of both, and a caller of it |
+| `redis` | Redis without persistence, with the ACL [Share pacing between gateways](guides/share-pacing-between-gateways.md) gives, as the pacing store two gateways share |
 | `firewall` | `nft`, in Envoy's network namespace, to load `examples/firewall.nft` there and nowhere else |
 
 It runs three times: with a private key file, with a Transit key in OpenBao and a token from the environment, and
@@ -105,25 +106,31 @@ A fourth run puts `examples/front-envoy.yaml`, unchanged, in front of two gatewa
 opened to it. It checks that every spelling of a host with a `Crawl-delay` reaches the gateway that paces it, that
 both gateways answer for some of 20 hosts, and that one answers for all of them once the other has stopped.
 
-A fifth run adds `examples/suffix.lua`, unchanged, before `ext_proc`. It checks that a request for a name with the
+A fifth run gives two gateways one pacing store in Redis, with nothing in front of them, and sends requests to one
+origin through each. It checks that a request through the second gateway waits for the `Crawl-delay` a request
+through the first started; that a `Retry-After` the first gateway saw holds the origin at the second; that the
+metrics count the calls to Redis; that a request is refused as `pacing` while Redis is stopped and goes through once
+it is back; and that a Redis that came back empty starts the start-time rule.
+
+A sixth run adds `examples/suffix.lua`, unchanged, before `ext_proc`. It checks that a request for a name with the
 suffix reaches the origin under the name without it, with a signature for that name, and that robots.txt and the
 refusal of internal addresses apply to that name.
 
-A sixth run has signatures cover `@method`, `@path`, `@query` and `@target-uri`, with a nonce. It checks that the
+A seventh run has signatures cover `@method`, `@path`, `@query` and `@target-uri`, with a nonce. It checks that the
 test origin accepts such a signature; that Cloudflare's crate verifies it over the component values the wrapper
 derives as RFC 9421 does; that a `HEAD` request's verifies; and that so does one for a path Envoy forwards as
 received, a host in upper case and a host with the scheme's port.
 
-A seventh run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
+An eighth run loads `examples/firewall.nft`, unchanged, into Envoy's network namespace. Every origin of the test has a
 private address, as a public name that resolves to an internal address has, so a request that went through before
 must now end at the firewall: the robots.txt fetch for a name not asked for before fails to connect, the request is
 refused as `robots-unavailable`, and the table's reject counter has counted the connection. The rules reach Envoy's
 container only, never the host that runs the test.
 
 `ENVOY_VERSION`, `OPENBAO_VERSION` and `VAULT_VERSION` choose the versions, and the script records the image digest
-of each: a new version needs its digest added to `run.sh`. The Rust image that builds Cloudflare's verifiers is
-pinned the same way, and `test/e2e/cloudflare/Cargo.lock` pins their dependencies. CI runs the newest release of
-Envoy's two latest minors.
+of each: a new version needs its digest added to `run.sh`. The Redis image and the Rust image that builds
+Cloudflare's verifiers are pinned the same way, and `test/e2e/cloudflare/Cargo.lock` pins the verifiers'
+dependencies. CI runs the newest release of Envoy's two latest minors.
 `E2E_PAUSE=600` keeps the containers running for ten minutes after a failure.
 
 ## Kubernetes test

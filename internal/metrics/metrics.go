@@ -48,7 +48,7 @@ func result(ok bool) string {
 // from the start so an alert's rate() sees the first one.
 var Verdicts = []string{
 	"ok", "method", "body", "port", "target", "scheme",
-	"robots", "robots-unavailable", "crawl-delay", "retry-after", "signing",
+	"robots", "robots-unavailable", "crawl-delay", "retry-after", "signing", "pacing",
 }
 
 // New registers crawl-signer's metrics with reg.

@@ -40,6 +40,7 @@ export VAULT_IMAGE="hashicorp/vault:${VAULT_VERSION}@${vault_digest}"
 export RUST_IMAGE="rust:1.100.0-slim-trixie@sha256:3b199fd6db7d709274df56565b8f4003f9e30d7bfcff9d53148c86053b7855e2"
 export ALPINE_IMAGE="alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 export CURL_IMAGE="curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40"
+export REDIS_IMAGE="redis:8.12.1-alpine@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434"
 
 WORK=$(mktemp -d)
 export WORK
@@ -732,6 +733,60 @@ if [[ $(gateways_healthy) != 2 ]]; then
 fi
 sleep 2 # Envoy's workers learn of a gateway up to a second after its health check passed.
 run_front_checks
+compose down --volumes --timeout 1 >/dev/null 2>&1
+unset ENVOY_CONFIG
+
+# pacing_store_calls: crawl-signer's metrics count calls to the pacing store.
+pacing_store_calls() {
+  compose exec -T client curl -sS http://signer:9100/metrics |
+    grep -Eq '^crawl_signer_pacing_store_seconds_count\{operation="pace"\} [1-9]'
+}
+
+# run_shared_checks: two gateways, each with its own crawl-signer, that share
+# a pacing store in Redis. Requests to one origin go through both, with
+# nothing in front to send an origin to one of them.
+run_shared_checks() {
+  local gateway2=(--proxy http://gateway-2.example.internal:3128)
+
+  # Guards: C2
+  # Redis started empty, which starts the start-time rule.
+  wait_out_start
+  fetch http://slow.test/page
+  check "the first request under a Crawl-delay goes through one gateway" is "${status}" 200
+  fetch http://slow.test/page "${gateway2[@]}"
+  check "the next, through the other gateway, waits for the Crawl-delay" refused 429 crawl-delay
+
+  fetch 'http://busy.test/page?busy' -H 'X-Crawl-Scheme: http'
+  fetch http://busy.test/page -H 'X-Crawl-Scheme: http' "${gateway2[@]}"
+  check "a Retry-After one gateway saw holds the origin at the other" refused 429 retry-after
+  check "metrics count the calls to the pacing store" pacing_store_calls
+
+  # Guards: C2
+  compose stop redis >/dev/null
+  fetch http://origin.test/page
+  check "with the pacing store down, a request is refused" refused 503 pacing
+  check "and the refusal asks to retry in a second" is "${retry_after}" 1
+  compose start redis >/dev/null
+  check "once it answers again, requests go through" status_becomes 200 http://origin.test/page
+  sleep 2 # Each crawl-signer looks for lost keys once a second.
+  fetch http://slow.test/other "${gateway2[@]}"
+  check "a pacing store that lost its keys starts the start-time rule" refused 429 crawl-delay
+}
+
+echo "Envoy ${ENVOY_VERSION}, a pacing store shared by two gateways"
+setup_file '"pacing_store": {"redis": {"address": "redis:6379", "username": "crawl-signer",
+  "password": {"inline_string": "secret"}}}'
+export ENVOY_CONFIG="${WORK}/gateway.yaml"
+compose up --detach redis origin signer envoy signer2 envoy2 client >/dev/null
+for gateway in gateway-1 gateway-2; do
+  for _ in $(seq 100); do
+    compose exec -T client curl -sS -o /dev/null --max-time 5 \
+      --proxy "http://${gateway}.example.internal:3128" http://origin.test/ 2>/dev/null && break
+    sleep 0.2
+  done
+done
+started=$(date +%s)
+run_shared_checks
 compose down --volumes --timeout 1 >/dev/null 2>&1
 unset ENVOY_CONFIG
 

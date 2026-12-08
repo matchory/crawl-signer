@@ -20,6 +20,9 @@ services:
       - ./key.pem:/etc/crawl-signer/key.pem:ro
       - envoy-run:/run/envoy
       - signer-run:/run/crawl-signer
+      # Not in memory: holds, pacing and robots.txt copies must survive the
+      # container. The image's directory gives the new volume its owner.
+      - signer-state:/var/lib/crawl-signer
     # The image has no shell; the binary asks itself over its socket.
     healthcheck:
       test: ["CMD", "/crawl-signer", "-config", "/etc/crawl-signer/config.json", "-healthcheck"]
@@ -52,3 +55,5 @@ volumes:
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=65532,gid=65532,mode=0750" }
   signer-run:
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=65532,gid=65532,mode=0750" }
+  # On disk, for the state file: it must outlive the container.
+  signer-state:

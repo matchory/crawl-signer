@@ -7,5 +7,9 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 ARG TARGETARCH
 COPY --chmod=0755 bin/crawl-signer_linux_${TARGETARCH} /crawl-signer
 
+# The directory for state_file, empty and owned by nonroot: a new named volume
+# mounted here copies that ownership. The image has no shell to mkdir with.
+COPY --chown=65532:65532 --chmod=0700 build/state /var/lib/crawl-signer
+
 ENTRYPOINT ["/crawl-signer"]
 CMD ["-config", "/etc/crawl-signer/config.json"]

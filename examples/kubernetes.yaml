@@ -23,8 +23,22 @@ data:
       "signature_agent": "https://bot.example.com",
       "robots_agent": "ExampleBot",
       "robots_cache_bytes": 67108864,
+      "state_file": "/var/lib/crawl-signer/state.json",
       "signing_key": { "private_key": { "filename": "/etc/crawl-signer/key/key.pem" } }
     }
+---
+# Holds, pacing and robots.txt copies (state_file), kept across restarts.
+# Needs a default StorageClass.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: crawl-signer-state
+  namespace: crawl-gateway
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -83,6 +97,7 @@ spec:
             - { name: signing-key, mountPath: /etc/crawl-signer/key, readOnly: true }
             - { name: envoy-run, mountPath: /run/envoy }
             - { name: signer-run, mountPath: /run/crawl-signer }
+            - { name: signer-state, mountPath: /var/lib/crawl-signer }
         - name: envoy
           image: envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
           args: ["-c", "/etc/envoy/envoy.yaml"]
@@ -115,6 +130,11 @@ spec:
           emptyDir: { medium: Memory }
         - name: signer-run
           emptyDir: { medium: Memory }
+        # strategy: Recreate stops the old pod, which writes its clean
+        # snapshot, before the new one mounts the claim. An emptyDir would
+        # lose the file at every rollout. fsGroup makes the volume writable.
+        - name: signer-state
+          persistentVolumeClaim: { claimName: crawl-signer-state }
 ---
 apiVersion: v1
 kind: Service

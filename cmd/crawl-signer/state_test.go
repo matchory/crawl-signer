@@ -506,6 +506,37 @@ func TestStateShutdownClosesThePacer(t *testing.T) {
 	}
 }
 
+// A shutdown write whose directory sync alone fails has replaced the file,
+// so the log doesn't say the next start restores no pacing.
+func TestStateShutdownNotDurable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads anything")
+	}
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := boot(t, cfg, clk)
+	dir := filepath.Dir(cfg.StateFile)
+	// The rename works; opening the directory to sync it doesn't.
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	out := captureLog(t)
+	a.st.shutdown(clk.now())
+	if strings.Contains(out.String(), "restores no pacing") {
+		t.Errorf("logged %s", out)
+	}
+	if !strings.Contains(out.String(), "not synced") {
+		t.Errorf("no warning of the failed sync: %s", out)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if f := readFile(t, cfg.StateFile); f["clean"] != true {
+		t.Errorf("the file is %v, want the clean snapshot", f)
+	}
+}
+
 // Without state_file, run writes nothing beside its configuration.
 func TestRunWithoutStateFile(t *testing.T) {
 	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)

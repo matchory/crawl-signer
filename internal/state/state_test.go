@@ -1,6 +1,8 @@
 package state
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -293,4 +295,132 @@ func TestWriteFits(t *testing.T) {
 			t.Errorf("holds %v, clean %v", g.Holds, g.Clean)
 		}
 	})
+}
+
+// The file is what json.Marshal makes of the File, though written in parts.
+func TestWriteEncoding(t *testing.T) {
+	s, path := open(t, big)
+	f := sample()
+	f.Holds["b.example"] = t0.Add(time.Hour)
+	f.Copies = append(
+		f.Copies,
+		robots.Copy{Key: "https://b.example", Rules: []robots.Rule{{Pattern: "/<x>&"}}},
+	)
+	if _, err := s.Write(f); err != nil {
+		t.Fatal(err)
+	}
+	f.Version = Version
+	want, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("file\n%s\nwant\n%s (%v)", got, want, err)
+	}
+}
+
+// A limit the header alone exceeds can't be met by leaving anything out.
+func TestWriteHeaderOverLimit(t *testing.T) {
+	s, path := open(t, 10)
+	if _, err := s.Write(sample()); err == nil {
+		t.Fatal("Write succeeded")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a file was written: %v", err)
+	}
+}
+
+// A limit of exactly the file's size leaves nothing out.
+func TestWriteExactLimit(t *testing.T) {
+	s, path := open(t, big)
+	if _, err := s.Write(sample()); err != nil {
+		t.Fatal(err)
+	}
+	size := fileSize(t, path)
+	s2, path2 := open(t, size)
+	if dropped, err := s2.Write(sample()); err != nil || dropped != 0 {
+		t.Fatalf("Write = %d, %v", dropped, err)
+	}
+	if n := fileSize(t, path2); n != size {
+		t.Errorf("file is %d bytes, want %d", n, size)
+	}
+}
+
+// A write that fails after its temporary file was made removes it.
+func TestWriteRemovesTemporaryFile(t *testing.T) {
+	s, path := open(t, big)
+	// The rename over a directory that isn't empty fails.
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Write(sample()); err == nil || errors.Is(err, ErrNotDurable) {
+		t.Fatalf("Write = %v, want an error before the rename", err)
+	}
+	matches, err := filepath.Glob(path + ".tmp-*")
+	if err != nil || len(matches) != 0 {
+		t.Errorf("temporary files left: %v, %v", matches, err)
+	}
+}
+
+// When only the directory sync fails the new file is in place, and the error
+// says so.
+func TestWriteNotDurable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads anything")
+	}
+	s, path := open(t, big)
+	dir := filepath.Dir(path)
+	// Writable and searchable, so the rename works; not readable, so the
+	// directory can't be opened to be synced.
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := s.Write(sample()); !errors.Is(err, ErrNotDurable) {
+		t.Fatalf("Write = %v, want ErrNotDurable", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.Read(); !found || err != nil {
+		t.Errorf("Read = found %v, %v; want the new file", found, err)
+	}
+}
+
+// Read rejects what json.Unmarshal would, beside what the streaming
+// decoder could take for a File.
+func TestReadStreamBad(t *testing.T) {
+	for name, body := range map[string]string{
+		"trailing data":  `{"version":1} {}`,
+		"copies object":  `{"version":1,"copies":{}}`,
+		"holds array":    `{"version":1,"holds":[]}`,
+		"truncated copy": `{"version":1,"copies":[{"origin":"https://a.example"`,
+		"not an object":  `[]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, path := open(t, big)
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, found, err := s.Read(); found || !errors.Is(err, ErrBad) {
+				t.Errorf("Read = found %v, %v; want ErrBad", found, err)
+			}
+		})
+	}
+}
+
+// Null sections and unknown fields read as json.Unmarshal reads them.
+func TestReadNullsAndUnknown(t *testing.T) {
+	s, path := open(t, big)
+	body := `{"version":1,"later":{"a":[1]},"last":null,"holds":null,"copies":null,"clean":true}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.Read()
+	if err != nil || !found {
+		t.Fatalf("Read = found %v, %v", found, err)
+	}
+	if !reflect.DeepEqual(got, File{Version: 1, Clean: true}) {
+		t.Errorf("got %+v", got)
+	}
 }

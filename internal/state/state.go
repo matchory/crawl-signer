@@ -3,12 +3,14 @@
 package state
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -100,15 +102,14 @@ func (s *Store) Read() (File, bool, error) {
 		return File{}, false, err
 	}
 	defer func() { _ = fh.Close() }()
-	data, err := io.ReadAll(io.LimitReader(fh, s.limit+1))
-	if err != nil {
-		return File{}, false, err
-	}
-	if int64(len(data)) > s.limit {
+	r := &reader{r: io.LimitReader(fh, s.limit+1)}
+	f, err := decode(r)
+	switch {
+	case r.err != nil:
+		return File{}, false, r.err
+	case r.n > s.limit:
 		return File{}, false, fmt.Errorf("%w: larger than %d bytes", ErrBad, s.limit)
-	}
-	var f File
-	if err := json.Unmarshal(data, &f); err != nil {
+	case err != nil:
 		return File{}, false, fmt.Errorf("%w: %w", ErrBad, err)
 	}
 	if f.Version != Version {
@@ -122,30 +123,149 @@ func (s *Store) Read() (File, bool, error) {
 	return f, true, nil
 }
 
-// Write replaces the file with f, leaving out what does not fit the limit,
-// and returns how many copies, last-request entries and holds it left out.
-// f's maps and slices are not modified.
-func (s *Store) Write(f File) (int, error) {
-	f.Version = Version
-	f, dropped, err := fit(f, s.limit)
-	if err != nil {
-		return dropped, err
-	}
-	data, err := json.Marshal(f)
-	if err != nil {
-		return dropped, err
-	}
-	if int64(len(data)) > s.limit {
-		return dropped, fmt.Errorf(
-			"state file needs %d bytes without its sections, limit %d",
-			len(data),
-			s.limit,
-		)
-	}
-	return dropped, s.replace(data)
+// reader counts what it reads and keeps the first read error, which the
+// decoder would report as a syntax error: a file that can't be read is not
+// a bad one.
+type reader struct {
+	r   io.Reader
+	n   int64
+	err error
 }
 
-func (s *Store) replace(data []byte) error {
+func (r *reader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	r.n += int64(n)
+	if err != nil && !errors.Is(err, io.EOF) && r.err == nil {
+		r.err = err
+	}
+	return n, err
+}
+
+// decode reads a File one entry at a time: json.Decoder.Decode would hold the
+// whole encoding in memory beside what it decodes to.
+func decode(r io.Reader) (File, error) {
+	var f File
+	dec := json.NewDecoder(r)
+	if err := delim(dec, '{'); err != nil {
+		return f, err
+	}
+	header := map[string]any{
+		"version":              &f.Version,
+		"clean":                &f.Clean,
+		"written":              &f.Written,
+		"max_crawl_delay":      &f.MaxCrawlDelay,
+		"robots_agent":         &f.RobotsAgent,
+		"crawl_signer_version": &f.CrawlSigner,
+	}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return f, err
+		}
+		switch key, _ := t.(string); key {
+		case "last":
+			f.Last, err = decodeTimes(dec)
+		case "holds":
+			f.Holds, err = decodeTimes(dec)
+		case "copies":
+			f.Copies, err = decodeCopies(dec)
+		default:
+			v, ok := header[key]
+			if !ok {
+				v = &json.RawMessage{}
+			}
+			err = dec.Decode(v)
+		}
+		if err != nil {
+			return f, err
+		}
+	}
+	if err := delim(dec, '}'); err != nil {
+		return f, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return f, errors.New("data after the snapshot")
+	}
+	return f, nil
+}
+
+// delim reads the delimiter want.
+func delim(dec *json.Decoder, want json.Delim) error {
+	t, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if t != want {
+		return fmt.Errorf("%v where %v belongs", t, want)
+	}
+	return nil
+}
+
+// opened reads a section's opening delimiter, and false for a null section.
+func opened(dec *json.Decoder, want json.Delim) (bool, error) {
+	t, err := dec.Token()
+	if err != nil || t == nil {
+		return false, err
+	}
+	if t != want {
+		return false, fmt.Errorf("%v where %v belongs", t, want)
+	}
+	return true, nil
+}
+
+func decodeTimes(dec *json.Decoder) (map[string]time.Time, error) {
+	if ok, err := opened(dec, '{'); !ok {
+		return nil, err
+	}
+	m := map[string]time.Time{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		k, _ := t.(string)
+		var v time.Time
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		m[k] = v
+	}
+	return m, delim(dec, '}')
+}
+
+func decodeCopies(dec *json.Decoder) ([]robots.Copy, error) {
+	if ok, err := opened(dec, '['); !ok {
+		return nil, err
+	}
+	var out []robots.Copy
+	for dec.More() {
+		var c robots.Copy
+		if err := dec.Decode(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, delim(dec, ']')
+}
+
+// ErrNotDurable wraps an error after the new file was renamed into place:
+// it is the file now, but a power loss may undo the rename.
+var ErrNotDurable = errors.New("state file replaced, but its directory not synced")
+
+// Write replaces the file with f, leaving out what does not fit the limit,
+// and returns how many copies, last-request entries and holds it left out.
+// f's maps and slices are not modified. An error wrapping ErrNotDurable leaves
+// the new file in place; any other leaves the old one.
+func (s *Store) Write(f File) (int, error) {
+	f.Version = Version
+	p, dropped, err := fit(f, s.limit)
+	if err != nil {
+		return dropped, err
+	}
+	return dropped, s.replace(p)
+}
+
+func (s *Store) replace(p plan) error {
 	dir, base := splitPath(s.path)
 	tmp, err := os.CreateTemp(dir, base+".tmp-*")
 	if err != nil {
@@ -161,8 +281,13 @@ func (s *Store) replace(data []byte) error {
 	if err := tmp.Chmod(0o600); err != nil {
 		return err
 	}
-	if _, err := tmp.Write(data); err != nil {
+	w := &counter{w: tmp}
+	if err := p.encode(w); err != nil {
 		return err
+	}
+	// The bound holds only if fit's sizes are the encoding's.
+	if w.n != p.size {
+		return fmt.Errorf("state file encoded to %d bytes, %d planned", w.n, p.size)
 	}
 	if err := tmp.Sync(); err != nil {
 		return err
@@ -176,10 +301,89 @@ func (s *Store) replace(data []byte) error {
 	renamed = true
 	d, err := os.Open(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotDurable, err)
 	}
 	defer func() { _ = d.Close() }()
-	return d.Sync()
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotDurable, err)
+	}
+	return nil
+}
+
+type counter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// plan is what fit keeps of a File, to be encoded one entry at a time, as
+// json.Marshal would encode the File: the header, then each section.
+type plan struct {
+	head        []byte
+	last, holds []entry
+	copies      []robots.Copy
+	size        int64
+}
+
+func (p plan) encode(w io.Writer) error {
+	bw := bufio.NewWriter(w)
+	// Errors stick to bw until Flush.
+	_, _ = bw.Write(p.head[:len(p.head)-1])
+	if err := writeTimes(bw, "last", p.last); err != nil {
+		return err
+	}
+	if err := writeTimes(bw, "holds", p.holds); err != nil {
+		return err
+	}
+	if len(p.copies) > 0 {
+		_, _ = bw.WriteString(`,"copies":[`)
+		for i, c := range p.copies {
+			if i > 0 {
+				_ = bw.WriteByte(',')
+			}
+			b, err := json.Marshal(c)
+			if err != nil {
+				return err
+			}
+			_, _ = bw.Write(b)
+		}
+		_ = bw.WriteByte(']')
+	}
+	_ = bw.WriteByte('}')
+	return bw.Flush()
+}
+
+// writeTimes writes a section of entries in key order, as json.Marshal
+// writes a map.
+func writeTimes(bw *bufio.Writer, name string, es []entry) error {
+	if len(es) == 0 {
+		return nil
+	}
+	slices.SortFunc(es, func(a, b entry) int { return strings.Compare(a.key, b.key) })
+	_, _ = bw.WriteString(`,"` + name + `":{`)
+	for i, e := range es {
+		if i > 0 {
+			_ = bw.WriteByte(',')
+		}
+		k, err := json.Marshal(e.key)
+		if err != nil {
+			return err
+		}
+		v, err := json.Marshal(e.at)
+		if err != nil {
+			return err
+		}
+		_, _ = bw.Write(k)
+		_ = bw.WriteByte(':')
+		_, _ = bw.Write(v)
+	}
+	_ = bw.WriteByte('}')
+	return nil
 }
 
 // What a section adds around its entries in compact JSON.
@@ -224,36 +428,35 @@ func section(n, wrap, sum int) int {
 // fit leaves out what does not fit limit, and counts it. Each copy and entry is
 // encoded once and the sizes summed, so fitting is one pass, not one encode per
 // candidate. The sizes are exact, so nothing is left out needlessly.
-func fit(f File, limit int64) (File, int, error) {
-	head := func(f File) (int, error) {
+func fit(f File, limit int64) (plan, int, error) {
+	head := func(f File) ([]byte, error) {
 		f.Last, f.Holds, f.Copies = nil, nil, nil
-		b, err := json.Marshal(f)
-		return len(b), err
+		return json.Marshal(f)
 	}
 	copySizes := make([]int, len(f.Copies))
 	copiesSum := 0
 	for i, c := range f.Copies {
 		b, err := json.Marshal(c)
 		if err != nil {
-			return f, 0, err
+			return plan{}, 0, err
 		}
 		copySizes[i] = len(b) + 1
 		copiesSum += copySizes[i]
 	}
 	last, lastSum, err := entries(f.Last)
 	if err != nil {
-		return f, 0, err
+		return plan{}, 0, err
 	}
 	holds, holdsSum, err := entries(f.Holds)
 	if err != nil {
-		return f, 0, err
+		return plan{}, 0, err
 	}
-	headSize, err := head(f)
+	headBytes, err := head(f)
 	if err != nil {
-		return f, 0, err
+		return plan{}, 0, err
 	}
 	total := func(nCopies, nLast, nHolds int) int64 {
-		return int64(headSize + section(nCopies, copiesWrap, copiesSum) +
+		return int64(len(headBytes) + section(nCopies, copiesWrap, copiesSum) +
 			section(nLast, lastWrap, lastSum) + section(nHolds, holdsWrap, holdsSum))
 	}
 
@@ -265,7 +468,6 @@ func fit(f File, limit int64) (File, int, error) {
 		nCopies--
 		dropped++
 	}
-	f.Copies = f.Copies[all-nCopies:]
 
 	// Pacing is trusted only whole, so it goes whole.
 	if len(last) > 0 && total(nCopies, len(last), len(holds)) > limit {
@@ -273,8 +475,8 @@ func fit(f File, limit int64) (File, int, error) {
 		last, lastSum = nil, 0
 		f.Last = nil
 		f.Clean = false
-		if headSize, err = head(f); err != nil {
-			return f, dropped, err
+		if headBytes, err = head(f); err != nil {
+			return plan{}, dropped, err
 		}
 	}
 
@@ -284,9 +486,19 @@ func fit(f File, limit int64) (File, int, error) {
 			return total(nCopies, len(last), len(holds)-n-1) > limit
 		})
 		dropped += n
-		f.Holds = keep(holds[n:])
+		holds = holds[n:]
 	}
-	return f, dropped, nil
+	size := total(nCopies, len(last), len(holds))
+	if size > limit {
+		return plan{}, dropped, fmt.Errorf(
+			"state file needs %d bytes without its sections, limit %d",
+			size,
+			limit,
+		)
+	}
+	return plan{
+		head: headBytes, last: last, holds: holds, copies: f.Copies[all-nCopies:], size: size,
+	}, dropped, nil
 }
 
 // dropSoonest sorts holds by when they end and returns how many, from the
@@ -307,12 +519,4 @@ func dropSoonest(holds []entry, more func(n int) bool) int {
 		}
 	}
 	return n
-}
-
-func keep(holds []entry) map[string]time.Time {
-	kept := make(map[string]time.Time, len(holds))
-	for _, h := range holds {
-		kept[h.key] = h.at
-	}
-	return kept
 }

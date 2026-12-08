@@ -181,7 +181,12 @@ func (p *persister) shutdown(now time.Time) {
 	// A handler still running after a forced stop can then let no request
 	// out that the snapshot misses.
 	p.pacer.Close()
-	if err := p.write(now, true); err != nil {
+	err := p.write(now, true)
+	switch {
+	case errors.Is(err, state.ErrNotDurable):
+		slog.Warn("state_file written at shutdown, but a power loss may undo it",
+			"path", p.cfg.StateFile, "err", err)
+	case err != nil:
 		slog.Error("state_file not written at shutdown; the next start restores no pacing",
 			"path", p.cfg.StateFile, "err", err)
 	}

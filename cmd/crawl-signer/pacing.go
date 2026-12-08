@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/redis/go-redis/v9/maintnotifications"
 
 	"github.com/matchory/crawl-signer/internal/config"
 	"github.com/matchory/crawl-signer/internal/extproc"
@@ -69,14 +70,24 @@ func pacingStore(
 		return extproc.Local(pacer), func() {}, nil
 	}
 	r := cfg.PacingStore.Redis
+	timeout := time.Duration(r.TimeoutMS) * time.Millisecond
 	opts := &redis.Options{
 		Addr:     r.Address,
 		Username: r.Username,
 		// Each call has its own deadline; a retry within it only adds load
 		// to a Redis that is struggling.
 		MaxRetries: -1,
-		// No CLIENT SETINFO on connect, so an ACL needn't allow it.
-		DisableIdentity: true,
+		// No CLIENT SETINFO or CLIENT MAINT_NOTIFICATIONS on connect, so
+		// an ACL needn't allow them.
+		DisableIdentity:          true,
+		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
+		// Without it go-redis reads and writes under its own timeouts,
+		// whatever the deadline of the call; with them all at timeout_ms,
+		// no part of a call can take longer.
+		ContextTimeoutEnabled: true,
+		DialTimeout:           timeout,
+		ReadTimeout:           timeout,
+		WriteTimeout:          timeout,
 	}
 	if path, ok := strings.CutPrefix(r.Address, "unix://"); ok {
 		opts.Network, opts.Addr = "unix", path
@@ -98,13 +109,18 @@ func pacingStore(
 		Prefix:   r.KeyPrefix,
 		MaxDelay: time.Duration(cfg.MaxCrawlDelaySeconds) * time.Second,
 		MaxHold:  time.Duration(cfg.MaxRetryAfterSeconds) * time.Second,
-		Timeout:  time.Duration(r.TimeoutMS) * time.Millisecond,
+		Timeout:  timeout,
 	}, host+":"+strconv.Itoa(os.Getpid()), time.Now)
 	m.PacingStore(p)
+	// The holds a state file had before the pacing store, which pacer took
+	// up: this instance refuses their origins until Redis has them.
+	p.Seed(pacer.Holds())
 
 	// Startup doesn't wait for Redis: until a check succeeds, paced
-	// requests are refused, as when it fails later.
-	ctx, cancel := context.WithCancel(ctx)
+	// requests are refused, as when it fails later. Checks go on while the
+	// servers stop after ctx ends, as requests still come; the returned
+	// func ends them.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

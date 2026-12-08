@@ -30,8 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any gateway can take any request. A request is refused as the new
   `503 pacing`, with `Retry-After: 1`, while Redis doesn't answer within
   `timeout_ms` (50 by default). When Redis has lost its keys, every origin
-  waits its delay from then. With a pacing store, `state_file` keeps only
-  the robots.txt copies. `crawl_signer_pacing_store_seconds` and
+  waits its delay from then. A hold Redis doesn't take is kept by the
+  gateway that saw it, and written once Redis answers. With a pacing
+  store, `state_file` keeps only the robots.txt copies, and hands the
+  holds it had on to Redis. `crawl_signer_pacing_store_seconds` and
   `crawl_signer_pacing_store_errors_total` time and count the calls, and
   the guide "Share pacing between gateways" sets it up.
 

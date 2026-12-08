@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,8 +55,13 @@ type Pacer struct {
 	// start-time rule that Check found ends.
 	checked    bool
 	freshUntil time.Time
+	// pending holds what Hold couldn't write, by origin key, until Run has:
+	// an origin's pause must not depend on Redis answering at that moment.
+	pending map[string]time.Time
 
-	failing atomic.Bool
+	// failing says, by operation, that its last call failed, so a working
+	// operation doesn't report Redis as back while another keeps failing.
+	failing map[string]*atomic.Bool
 
 	// OnCall, if set before use, is called after each call to Redis with
 	// the operation (check, held, hold or pace), how long it took and how
@@ -73,8 +79,19 @@ func New(
 	id string,
 	now func() time.Time,
 ) *Pacer {
-	return &Pacer{c: c, delay: delay, o: o, now: now, id: id}
+	p := &Pacer{
+		c: c, delay: delay, o: o, now: now, id: id,
+		pending: map[string]time.Time{},
+		failing: map[string]*atomic.Bool{},
+	}
+	for _, op := range Operations {
+		p.failing[op] = &atomic.Bool{}
+	}
+	return p
 }
+
+// Operations are the calls a Pacer makes to Redis, as OnCall names them.
+var Operations = []string{"check", "held", "hold", "pace"}
 
 // checkScript sets the epoch key if it is missing, which means Redis has
 // lost its keys or never had them, and starts the start-time rule then. It
@@ -97,21 +114,41 @@ return 0
 
 // paceScript returns how long a request to an origin must wait, and takes
 // the origin's slot when it needn't. KEYS: the hold, the slot. ARGV: the
-// delay, what is left of the start-time rule, the cap, all in milliseconds.
+// delay, what is left of the start-time rule, the cap, all in milliseconds,
+// and "1" when the delay isn't known and the cap stands in for it.
+//
 // The slot holds the delay it was taken with: when instances disagree on an
-// origin's delay, the larger wins.
+// origin's delay, the larger wins. One taken without a known delay holds the
+// cap negated: a request that knows the delay then waits that delay from
+// when the slot was taken, not the rest of the cap. A request that doesn't
+// know it waits for any slot there is.
 var paceScript = redis.NewScript(`
 local h = redis.call('PTTL', KEYS[1])
 if h > 0 then return h end
 local d = tonumber(ARGV[1])
+local unknown = ARGV[4] == '1'
 local r = redis.call('PTTL', KEYS[2])
 if r < 0 then
   local wait = tonumber(ARGV[2]) - (tonumber(ARGV[3]) - d)
   if wait > 0 then return wait end
-  redis.call('SET', KEYS[2], d, 'PX', d)
+  if unknown then
+    redis.call('SET', KEYS[2], -d, 'PX', d)
+  else
+    redis.call('SET', KEYS[2], d, 'PX', d)
+  end
   return 0
 end
+if unknown then return r end
 local s = tonumber(redis.call('GET', KEYS[2])) or d
+if s < 0 then
+  local wait = d - (-s - r)
+  if wait <= 0 then
+    redis.call('SET', KEYS[2], d, 'PX', d)
+    return 0
+  end
+  redis.call('SET', KEYS[2], d, 'PX', wait)
+  return wait
+end
 if d > s then
   r = r + (d - s)
   redis.call('SET', KEYS[2], d, 'PX', r)
@@ -144,13 +181,14 @@ func (p *Pacer) Check(ctx context.Context) error {
 	return nil
 }
 
-// Run checks every CheckEvery until ctx ends. A failed check is logged as
-// any failed call is, and the next one tries again.
+// Run checks every CheckEvery, and writes the holds Hold couldn't, until ctx
+// ends. A failed call is logged as any is, and the next tick tries again.
 func (p *Pacer) Run(ctx context.Context) {
 	t := time.NewTicker(CheckEvery)
 	defer t.Stop()
 	for {
 		_ = p.Check(ctx)
+		p.flush(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -165,6 +203,9 @@ func (p *Pacer) Held(ctx context.Context, o robots.Origin) (time.Duration, error
 	if !ok {
 		return 0, nil
 	}
+	if left := p.pendingHold(key); left > 0 {
+		return left, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
 	start := time.Now()
@@ -176,17 +217,41 @@ func (p *Pacer) Held(ctx context.Context, o robots.Origin) (time.Duration, error
 }
 
 // Hold holds o back for d, capped at MaxHold. A shorter hold doesn't cut a
-// longer one short.
+// longer one short. A hold it can't write is kept here, so this instance
+// refuses o meanwhile, and Run writes it once Redis answers: it returns the
+// error all the same.
 func (p *Pacer) Hold(ctx context.Context, o robots.Origin, d time.Duration) error {
 	key, ok := robots.Key(o)
 	if !ok || d <= 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
-	defer cancel()
-	start := time.Now()
-	err := holdScript.Run(ctx, p.c, []string{p.holdKey(key)}, ms(min(d, p.o.MaxHold))).Err()
-	return p.result("hold", start, err)
+	d = min(d, p.o.MaxHold)
+	if err := p.write(ctx, key, d); err != nil {
+		p.mu.Lock()
+		until := p.now().Add(d)
+		if until.After(p.pending[key]) {
+			p.pending[key] = until
+		}
+		p.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// Seed takes up holds kept elsewhere, by origin key and end, as a state file
+// has them: this instance refuses their origins at once, and Run writes them.
+func (p *Pacer) Seed(holds map[string]time.Time) {
+	now := p.now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key, until := range holds {
+		if capped := now.Add(p.o.MaxHold); until.After(capped) {
+			until = capped
+		}
+		if until.After(now) && until.After(p.pending[key]) {
+			p.pending[key] = until
+		}
+	}
 }
 
 // Pace takes o's slot and returns zero if o's Crawl-delay has passed since
@@ -200,27 +265,33 @@ func (p *Pacer) Pace(ctx context.Context, o robots.Origin) (time.Duration, error
 	d, known := p.delay(o)
 	d = min(d, p.o.MaxDelay)
 	// A /robots.txt request is allowed before robots.txt was fetched.
+	unknown := "0"
 	if !known {
-		d = p.o.MaxDelay
+		d, unknown = p.o.MaxDelay, "1"
 	}
 	if d <= 0 {
 		return 0, nil
+	}
+	if left := p.pendingHold(key); left > 0 {
+		return left, nil
 	}
 
 	p.mu.Lock()
 	checked, fresh := p.checked, max(p.freshUntil.Sub(p.now()), 0)
 	p.mu.Unlock()
-	start := time.Now()
 	if !checked {
-		return 0, p.result("pace", start, ErrUnchecked)
+		// No call to Redis failed: the check hasn't succeeded yet, and
+		// reports its own failures.
+		return 0, fmt.Errorf("pacing store: %w", ErrUnchecked)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
 	defer cancel()
+	start := time.Now()
 	wait, err := paceScript.Run(
 		ctx, p.c,
 		[]string{p.holdKey(key), p.slotKey(key)},
-		ms(d), fresh.Milliseconds(), ms(p.o.MaxDelay),
+		ms(d), fresh.Milliseconds(), ms(p.o.MaxDelay), unknown,
 	).Int64()
 	if err := p.result("pace", start, err); err != nil {
 		return 0, err
@@ -228,24 +299,68 @@ func (p *Pacer) Pace(ctx context.Context, o robots.Origin) (time.Duration, error
 	return time.Duration(wait) * time.Millisecond, nil
 }
 
+// write writes a hold of d for key.
+func (p *Pacer) write(ctx context.Context, key string, d time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
+	defer cancel()
+	start := time.Now()
+	err := holdScript.Run(ctx, p.c, []string{p.holdKey(key)}, ms(d)).Err()
+	return p.result("hold", start, err)
+}
+
+// pendingHold is what is left of a hold Hold couldn't write yet.
+func (p *Pacer) pendingHold(key string) time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	until, ok := p.pending[key]
+	if !ok {
+		return 0
+	}
+	return max(until.Sub(p.now()), 0)
+}
+
+// flush writes the holds Hold couldn't, for what is left of each, and
+// forgets those written or ended.
+func (p *Pacer) flush(ctx context.Context) {
+	p.mu.Lock()
+	pending := maps.Clone(p.pending)
+	p.mu.Unlock()
+	for key, until := range pending {
+		left := until.Sub(p.now())
+		if left > 0 && p.write(ctx, key, left) != nil {
+			continue
+		}
+		p.mu.Lock()
+		if p.pending[key].Equal(until) {
+			delete(p.pending, key)
+		}
+		p.mu.Unlock()
+	}
+}
+
 func (p *Pacer) holdKey(key string) string { return p.o.Prefix + "hold:{" + key + "}" }
 func (p *Pacer) slotKey(key string) string { return p.o.Prefix + "slot:{" + key + "}" }
 
-// result reports a call to OnCall, and logs when Redis starts failing and
-// when it answers again, not every failed call: while it is down, every
-// paced request fails.
+// result reports a call to OnCall, and logs when an operation starts
+// failing and when it works again, not every failed call: while Redis is
+// down, every request fails. A call whose caller gave up, as when a request
+// or crawl-signer stops, says nothing of Redis, and isn't reported.
 func (p *Pacer) result(op string, start time.Time, err error) error {
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("pacing store: %w", err)
+	}
 	if p.OnCall != nil {
 		p.OnCall(op, time.Since(start), err)
 	}
 	if err != nil {
-		if !p.failing.Swap(true) {
-			slog.Warn("pacing store failed; paced requests are refused as 503 pacing", "err", err)
+		if !p.failing[op].Swap(true) {
+			slog.Warn("pacing store failed; requests are refused as 503 pacing",
+				"operation", op, "err", err)
 		}
 		return fmt.Errorf("pacing store: %w", err)
 	}
-	if p.failing.Swap(false) {
-		slog.Info("pacing store answers again")
+	if p.failing[op].Swap(false) {
+		slog.Info("pacing store answers again", "operation", op)
 	}
 	return nil
 }

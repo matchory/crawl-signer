@@ -294,3 +294,121 @@ func TestDown(t *testing.T) {
 		t.Error("Check succeeded")
 	}
 }
+
+// Guards: C2
+//
+// A hold Redis didn't take is kept: this instance refuses the origin, and
+// Run writes it once Redis answers, for what is left of it.
+func TestHoldKeptWhileDown(t *testing.T) {
+	m, clk := store(t)
+	d := delays{example: 10 * time.Second}
+	p := pacer(t, m, clk, d, "a")
+	q := pacer(t, m, clk, d, "b")
+	m.SetError("down")
+	if err := p.Hold(ctx, example, time.Minute); err == nil {
+		t.Fatal("Hold succeeded against a Redis that fails")
+	}
+	m.SetError("")
+	if h, err := p.Held(ctx, example); err != nil || h != time.Minute {
+		t.Errorf("Held where the hold failed = %v, %v; want 1m", h, err)
+	}
+	if w := pace(t, p, example); w != time.Minute {
+		t.Errorf("Pace where the hold failed waits %v, want 1m", w)
+	}
+	if h, _ := q.Held(ctx, example); h != 0 {
+		t.Fatalf("the other instance sees a hold %v before it was written", h)
+	}
+
+	clk.advance(10 * time.Second)
+	p.flush(ctx)
+	if h, _ := q.Held(ctx, example); h != 50*time.Second {
+		t.Errorf("after the write the other instance's Held = %v, want the 50s left", h)
+	}
+	if len(p.pending) != 0 {
+		t.Errorf("pending after the write: %v", p.pending)
+	}
+}
+
+// Holds from a state file are refused at once and written by Run; one that
+// has ended is dropped, and one past the cap is capped.
+func TestSeed(t *testing.T) {
+	m, clk := store(t)
+	p := pacer(t, m, clk, delays{}, "a")
+	other := robots.Origin{Scheme: "https", Authority: "other.example"}
+	p.Seed(map[string]time.Time{
+		"https://example.com":   clk.now().Add(30 * time.Second),
+		"https://other.example": clk.now().Add(-time.Second),
+		"https://long.example":  clk.now().Add(7 * 24 * time.Hour),
+	})
+	if h, _ := p.Held(ctx, example); h != 30*time.Second {
+		t.Errorf("seeded Held = %v, want 30s", h)
+	}
+	if h, _ := p.Held(ctx, other); h != 0 {
+		t.Errorf("an ended hold was seeded: %v", h)
+	}
+	p.flush(ctx)
+	if ttl := m.TTL("test:hold:{https://example.com}"); ttl != 30*time.Second {
+		t.Errorf("written hold lives %v, want 30s", ttl)
+	}
+	if ttl := m.TTL("test:hold:{https://long.example}"); ttl != time.Hour {
+		t.Errorf("a week's hold lives %v, want the 1h cap", ttl)
+	}
+}
+
+// Guards: C2
+//
+// A slot taken without a known delay, as by a /robots.txt request before
+// robots.txt was fetched, holds the next request with a known delay for
+// that delay from when it was taken, not for the rest of the cap. A request
+// that doesn't know the delay waits for the slot.
+func TestPaceUnknownDelay(t *testing.T) {
+	d := delays{}
+	p, q, clk := settled(t, d, delays{example: 10 * time.Second})
+	if w := pace(t, p, example); w != 0 {
+		t.Fatalf("first request waits %v", w)
+	}
+	if w := pace(t, p, example); w != time.Minute {
+		t.Errorf("without the delay, the next waits %v, want the slot's 1m", w)
+	}
+	clk.advance(3 * time.Second)
+	if w := pace(t, q, example); w != 7*time.Second {
+		t.Errorf("with a 10s delay, 3s after, it waits %v, want 7s", w)
+	}
+	if w := pace(t, p, example); w != 7*time.Second {
+		t.Errorf("once the delay is known, the slot has %v left, want 7s", w)
+	}
+	clk.advance(7 * time.Second)
+	if w := pace(t, q, example); w != 0 {
+		t.Errorf("after the delay the request waits %v", w)
+	}
+}
+
+// What says nothing of Redis isn't reported as a call: Pace before a check
+// succeeded, and a call whose caller gave up.
+func TestNotReported(t *testing.T) {
+	m, clk := store(t)
+	c := redis.NewClient(&redis.Options{Addr: m.Addr()})
+	t.Cleanup(func() { _ = c.Close() })
+	d := delays{example: 10 * time.Second}
+	p := New(
+		c,
+		d.of,
+		Options{Prefix: "test:", MaxDelay: time.Minute, Timeout: time.Second},
+		"a",
+		clk.now,
+	)
+	var calls []string
+	p.OnCall = func(op string, _ time.Duration, _ error) { calls = append(calls, op) }
+
+	if _, err := p.Pace(ctx, example); !errors.Is(err, ErrUnchecked) {
+		t.Fatalf("Pace before a check: %v", err)
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := p.Held(gone, example); err == nil {
+		t.Fatal("Held with a cancelled context succeeded")
+	}
+	if len(calls) != 0 || p.failing["pace"].Load() || p.failing["held"].Load() {
+		t.Errorf("reported %v", calls)
+	}
+}

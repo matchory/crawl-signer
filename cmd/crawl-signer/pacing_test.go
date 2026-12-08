@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"testing"
 	"time"
 
@@ -119,5 +120,57 @@ func TestPacingStoreBadPassword(t *testing.T) {
 		metrics.New(prometheus.NewRegistry()),
 	); err == nil {
 		t.Error("started without the password")
+	}
+}
+
+// Guards: C2
+//
+// timeout_ms bounds a call to a Redis that accepts the connection and never
+// answers, so the request is refused at once rather than after go-redis's
+// own timeouts.
+func TestPacingStoreTimeout(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lis.Close() })
+	go func() {
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = c.Close() })
+		}
+	}()
+	cfg := config.Config{
+		MaxCrawlDelaySeconds: 60,
+		MaxRetryAfterSeconds: 3600,
+		PacingStore: &config.PacingStore{Redis: &config.Redis{
+			Address: lis.Addr().String(), KeyPrefix: "t:", TimeoutMS: 50,
+		}},
+	}
+	cache := robots.NewCache(&delayFetcher{}, "ExampleBot", 1<<20, time.Now)
+	pacer := robots.NewPacer(cache.Delay, time.Minute, time.Hour, time.Now)
+	p, closeIt, err := pacingStore(
+		t.Context(),
+		cfg,
+		cache,
+		pacer,
+		metrics.New(prometheus.NewRegistry()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeIt)
+
+	start := time.Now()
+	_, err = p.Held(context.Background(), robots.Origin{Scheme: "https", Authority: "example.com"})
+	if took := time.Since(start); err == nil || took > 500*time.Millisecond {
+		t.Errorf(
+			"Held against a silent Redis: %v after %v, want an error within the timeout",
+			err,
+			took,
+		)
 	}
 }

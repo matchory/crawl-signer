@@ -23,6 +23,11 @@ Choose what a Redis restart may cost:
 - **Every write on disk**, `appendonly yes` and `appendfsync always`: a restart keeps every key. Each write waits for
   the disk.
 
+Set `maxmemory-policy noeviction`. Every key crawl-signer writes but one expires, and a `volatile-*` policy, the
+default on several managed Redis services, evicts such keys under memory pressure: a hold or slot would then vanish
+without crawl-signer noticing. With `noeviction`, a full Redis refuses writes, and requests are refused as `pacing`
+until it has room.
+
 Don't use `appendfsync everysec`, Redis's default with `appendonly yes`. A crash then loses up to the last second of
 writes but keeps the rest. crawl-signer can't tell that apart from a Redis that lost nothing, so an origin whose slot
 was lost can get its next request too soon. A replica promoted after a failover has the same problem, which is why
@@ -62,7 +67,9 @@ Keep these the same on every gateway too: [`signing_key`](../reference/config.md
 a shorter delay or hold to the slots it takes.
 
 With a [`state_file`](../reference/config.md#state_file), a gateway now keeps only its robots.txt copies there. Each
-gateway still fetches and caches robots.txt on its own.
+gateway still fetches and caches robots.txt on its own. The first start with a pacing store hands the holds in the
+state file on to Redis, but not the last requests: switch when the crawl has been quiet for
+`max_crawl_delay_seconds`, or the first request to an origin can come sooner than its delay.
 
 ## 3. Send requests to any gateway
 

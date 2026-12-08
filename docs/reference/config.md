@@ -462,7 +462,7 @@ it.
 | `username` | string | none: Redis's `default` user | |
 | `password` | a data source, as [`private_key`](#signing_keyprivate_key) has | none | Read once at startup; whitespace around it is dropped |
 | `key_prefix` | string | `crawl-signer:` | Comes before every key crawl-signer writes |
-| `timeout_ms` | integer, milliseconds | `50` | How long each call to Redis may take, from 1 to 10000 |
+| `timeout_ms` | integer, milliseconds | `50` | How long each call to Redis may take, connecting included, from 1 to 10000 |
 
 crawl-signer keeps two keys per origin, both with the origin in a hash tag:
 
@@ -481,12 +481,17 @@ waits its delay from then, as after a restart without [`state_file`](#state_file
 a request just before.
 
 When a call fails or takes longer than `timeout_ms`, the request is refused as
-[`503 pacing`](refusals.md#reasons). So is every paced request until crawl-signer has reached Redis once.
-crawl-signer logs `pacing store failed` when calls start failing and `pacing store answers again` when they stop.
+[`503 pacing`](refusals.md#reasons). So is every paced request until crawl-signer has reached Redis once. A hold
+Redis doesn't take is kept by the instance that saw the origin's answer: it refuses the origin from then on, and
+writes the hold to Redis, for what is left of it, within a second of Redis answering again. crawl-signer logs
+`pacing store failed` with the `operation` when its calls start failing, and `pacing store answers again` when they
+stop.
 [`crawl_signer_pacing_store_seconds` and `crawl_signer_pacing_store_errors_total`](metrics.md) count every call.
 
 With `pacing_store`, `state_file` keeps only the robots.txt copies, in `<state_file>.robots`. Holds and pacing are in
-Redis alone. What C2 then relies on, Redis included, is in [Guarantees](guarantees.md#environment-properties).
+Redis alone. At startup crawl-signer still reads `state_file`, if it is there, and hands the holds in it on to Redis
+as it does a hold Redis didn't take; it doesn't write the file again. The last requests in it aren't handed on. What
+C2 then relies on, Redis included, is in [Guarantees](guarantees.md#environment-properties).
 
 ## `reload_interval_seconds`
 

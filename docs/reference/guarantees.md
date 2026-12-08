@@ -84,7 +84,9 @@ taken as now, and a hold is capped at `max_retry_after_seconds` from the start.
 With a [`pacing_store`](config.md#pacing_store), holds and slots are kept in Redis, and every instance that uses it
 paces an origin as one: a request takes the origin's slot only if no instance has taken it within the delay, and a
 hold one instance records refuses requests at all of them. When instances disagree on an origin's delay, the larger
-applies. Restarting an instance changes nothing. When Redis loses its keys, the holds in it are gone, as after a
+applies. Restarting an instance changes nothing. A hold Redis doesn't take, because it fails or is slow, stays with
+the instance that saw the origin's answer: that instance refuses the origin, and writes the hold once Redis answers
+again; until then, the others don't know of it. When Redis loses its keys, the holds in it are gone, as after a
 restart without a state file, and every instance applies the start-time rule from the moment it finds out, within a
 second. A request in that second can go out before its delay has passed (E9).
 A request crawl-signer can't ask Redis about is refused as `503 pacing`.
@@ -220,8 +222,9 @@ file. At the next start, crawl-signer would take up its holds, pacing and robots
 pause, a delay or a `Disallow`.
 
 E8 and E9 matter only with a pacing store. Whoever can write its keys can delete a hold or a slot, which lifts a pause
-or a delay at once. A Redis that loses some keys but keeps the epoch key, such as a replica promoted before it had
-every write, gives no sign of it: the slots and holds it lost are gone without the start-time rule. A Redis that loses
+or a delay at once. A Redis that loses some keys but keeps the epoch key gives no sign of it: a replica promoted
+before it had every write, an `appendfsync everysec` that lost its last second, or a `volatile-*` eviction policy
+that removed keys with an expiry. The slots and holds it lost are gone without the start-time rule. A Redis that loses
 everything, as a restart without persistence does, is found out within a second.
 
 ## What crawl-signer leaves to others

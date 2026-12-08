@@ -177,12 +177,28 @@ func (m *Metrics) Cache(c *robots.Cache) {
 // PacingStore registers the metrics of a pacing store in Redis, and has p
 // report its calls to them.
 func (m *Metrics) PacingStore(p *redispacer.Pacer) {
-	ops := []string{"check", "held", "hold", "pace"}
 	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name: "crawl_signer_pacing_store_seconds",
 		Help: "Pacing store call duration by operation.",
-		// From a local Redis's fraction of a millisecond to the timeout.
-		Buckets: []float64{.0001, .0005, .001, .0025, .005, .01, .025, .05, .1},
+		// From a local Redis's fraction of a millisecond to the longest
+		// timeout_ms, 10 seconds.
+		Buckets: []float64{
+			.0001,
+			.0005,
+			.001,
+			.0025,
+			.005,
+			.01,
+			.025,
+			.05,
+			.1,
+			.25,
+			.5,
+			1,
+			2.5,
+			5,
+			10,
+		},
 	}, []string{"operation"})
 	errs := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "crawl_signer_pacing_store_errors_total",
@@ -190,7 +206,7 @@ func (m *Metrics) PacingStore(p *redispacer.Pacer) {
 	}, []string{"operation"})
 	m.reg.MustRegister(seconds, errs)
 	// Present from the start, so an alert's rate() sees the first error.
-	for _, op := range ops {
+	for _, op := range redispacer.Operations {
 		errs.WithLabelValues(op)
 	}
 	p.OnCall = func(op string, took time.Duration, err error) {

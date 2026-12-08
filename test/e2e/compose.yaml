@@ -58,6 +58,7 @@ services:
       - ${WORK}:/e2e:ro
       - envoy-run:/run/envoy
       - signer-run:/run/crawl-signer
+      - signer-state:/var/lib/crawl-signer
 
   envoy:
     image: ${ENVOY_IMAGE}
@@ -91,6 +92,7 @@ services:
       - ${WORK}:/e2e:ro
       - envoy2-run:/run/envoy
       - signer2-run:/run/crawl-signer
+      - signer2-state:/var/lib/crawl-signer
 
   envoy2:
     image: ${ENVOY_IMAGE}
@@ -167,6 +169,8 @@ services:
 volumes:
   envoy-run:
   signer-run:
+  signer-state:
   envoy2-run:
   signer2-run:
+  signer2-state:
   front-run:

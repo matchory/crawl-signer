@@ -178,6 +178,7 @@ signer_config() {
   "signature_agent_form_by_host": {"dictionary.test": "dictionary"},
   "robots_agent": "ExampleBot",
   "robots_cache_bytes": 1048576,
+  "state_file": "/var/lib/crawl-signer/state.json",
   "signing_key": $1${published}${more}
 }
 EOF
@@ -510,23 +511,62 @@ run_outage_checks() {
       grep -q "^crawl_signer_sign_total{result=\"error\"} [1-9]"'
 }
 
-# run_down_check: crawl-signer itself stops, and starts again.
+# robots_fetches_zero: crawl-signer has fetched no robots.txt since it started.
+robots_fetches_zero() {
+  local metrics
+  metrics=$(compose exec -T client curl -sS http://signer:9100/metrics) &&
+    ! grep -Eq '^crawl_signer_robots_fetch_total(\{.*\})? [1-9]' <<<"${metrics}"
+}
+
+# run_down_check: crawl-signer itself stops, and starts again: with a signal
+# it handles, which writes its state file, and with SIGKILL, which leaves the
+# last periodic snapshot.
 run_down_check() {
+  # slow.test's last request and busy.test's hold are what the state file keeps.
+  wait_out_start
+  fetch http://slow.test/page
+  fetch 'http://busy.test/page?busy' -H 'X-Crawl-Scheme: http'
+  busy_at=$(date +%s)
+  sleep 10
+
   # Guards: I1
   compose stop signer >/dev/null
   fetch http://origin.test/page
   check "nothing is sent while crawl-signer is down" bash -c "[[ ${status} =~ ^5 ]]"
 
-  # Guards: C2
-  # A restart forgets the last request to slow.test, which may have been a
-  # moment ago, so crawl-signer takes it to have been at its start. Before
-  # it has fetched slow.test's robots.txt it doesn't know the delay either.
   compose start signer >/dev/null
   check "crawl-signer answers again after a restart" status_becomes 200 http://origin.test/page
-  fetch http://slow.test/robots.txt
-  check "a robots.txt request then waits, its origin's Crawl-delay unknown" refused 429 crawl-delay
+
+  # Guards: C2
+  # Stopped with SIGTERM, crawl-signer wrote its holds, its last requests and
+  # its robots.txt copies, and takes them up again.
+  fetch http://busy.test/page -H 'X-Crawl-Scheme: http'
+  check "after a stop, a Retry-After hold still holds" refused 429 retry-after
   fetch http://slow.test/page
-  check "a request under a Crawl-delay then waits for the delay" refused 429 crawl-delay
+  check "after a stop, a Crawl-delay continues from the last request" bash -c \
+    "[[ ${status} == 429 && ${refusal} == crawl-delay && ${retry_after} =~ ^[0-9]+\$ && ${retry_after} -le 22 ]]"
+  fetch http://origin.test/page
+  fetch http://slow.test/robots.txt
+  check "after a stop, no robots.txt is fetched again" robots_fetches_zero
+
+  # Killed, crawl-signer leaves only its last periodic snapshot, which has
+  # the holds but no last requests, so a Crawl-delay counts from its start.
+  # A request during the first hold is refused and leaves it as it is, so wait
+  # it out: the kill then finds a fresh hold of 30 seconds in the snapshot.
+  local left=$((busy_at + 31 - $(date +%s)))
+  ((left <= 0)) || sleep "${left}"
+  fetch 'http://busy.test/page?busy' -H 'X-Crawl-Scheme: http'
+  sleep 11 # A snapshot is written within 10 seconds of a hold changing.
+  compose kill signer >/dev/null
+  compose start signer >/dev/null
+  check "crawl-signer answers again after a kill" status_becomes 200 http://origin.test/page
+
+  # Guards: C2
+  fetch http://busy.test/page -H 'X-Crawl-Scheme: http'
+  check "after a crash, a Retry-After hold still holds" refused 429 retry-after
+  fetch http://slow.test/page
+  check "after a crash, a Crawl-delay counts from the start" bash -c \
+    "[[ ${status} == 429 && ${refusal} == crawl-delay && ${retry_after} =~ ^[0-9]+\$ && ${retry_after} -ge 25 ]]"
 }
 
 # rejected: the firewall's reject rules counted a packet. The listing is read

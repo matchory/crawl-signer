@@ -45,6 +45,9 @@ func TestLoadValid(t *testing.T) {
 	if c.DirectoryListen != "" {
 		t.Errorf("directory_listen defaults to %q", c.DirectoryListen)
 	}
+	if c.StateFile != "" {
+		t.Errorf("state_file defaults to %q", c.StateFile)
+	}
 	if c.MaxCrawlDelaySeconds != DefaultMaxCrawlDelaySeconds {
 		t.Errorf("max_crawl_delay_seconds defaults to %d", c.MaxCrawlDelaySeconds)
 	}
@@ -370,5 +373,16 @@ func TestLoadSignatureComponents(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "signature_components") {
 			t.Errorf("%s: error %v, want one naming signature_components", bad, err)
 		}
+	}
+}
+
+func TestLoadStateFile(t *testing.T) {
+	c, err := Load(write(t, strings.Replace(valid, `"robots_agent"`,
+		`"state_file":"/var/lib/crawl-signer/state.json","robots_agent"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.StateFile != "/var/lib/crawl-signer/state.json" {
+		t.Errorf("state_file %q", c.StateFile)
 	}
 }

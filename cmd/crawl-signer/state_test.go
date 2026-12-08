@@ -1,0 +1,540 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/matchory/crawl-signer/internal/config"
+	"github.com/matchory/crawl-signer/internal/metrics"
+	"github.com/matchory/crawl-signer/internal/robots"
+	"github.com/matchory/crawl-signer/internal/state"
+)
+
+type stateClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *stateClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *stateClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// delayFetcher serves every origin a robots.txt with a 30 s Crawl-delay
+// that disallows /private, and counts the fetches.
+type delayFetcher struct{ n atomic.Int32 }
+
+func (f *delayFetcher) Fetch(context.Context, robots.Origin, string) (robots.Result, error) {
+	f.n.Add(1)
+	return robots.Result{
+		Status: 200,
+		Body:   []byte("User-agent: *\nCrawl-delay: 30\nDisallow: /private\n"),
+	}, nil
+}
+
+// instance is what openState restores into: a fresh cache and pacer.
+type instance struct {
+	st      *persister
+	cache   *robots.Cache
+	pacer   *robots.Pacer
+	fetches *delayFetcher
+}
+
+var (
+	held   = robots.Origin{Scheme: "https", Authority: "held.example"}
+	paced  = robots.Origin{Scheme: "https", Authority: "paced.example"}
+	other  = robots.Origin{Scheme: "https", Authority: "other.example"}
+	unseen = robots.Origin{Scheme: "https", Authority: "unseen.example"}
+)
+
+func stateConfig(t *testing.T) config.Config {
+	t.Helper()
+	return config.Config{
+		StateFile:            filepath.Join(t.TempDir(), "state.json"),
+		RobotsAgent:          "ExampleBot",
+		RobotsCacheBytes:     1 << 20,
+		MaxCrawlDelaySeconds: 60,
+		MaxRetryAfterSeconds: 3600,
+	}
+}
+
+// boot starts an instance from cfg's state file, as run does.
+func boot(t *testing.T, cfg config.Config, clk *stateClock) *instance {
+	t.Helper()
+	f := &delayFetcher{}
+	c := robots.NewCache(f, cfg.RobotsAgent, cfg.RobotsCacheBytes, clk.now)
+	p := robots.NewPacer(
+		c.Delay,
+		time.Duration(cfg.MaxCrawlDelaySeconds)*time.Second,
+		time.Duration(cfg.MaxRetryAfterSeconds)*time.Second,
+		clk.now,
+	)
+	st, err := openState(cfg, c, p, metrics.New(prometheus.NewRegistry()), clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &instance{st: st, cache: c, pacer: p, fetches: f}
+}
+
+// crawled holds one origin, paces another and fetches the robots.txt of
+// that one and a third, long enough after the start that the start-time
+// rule refuses nothing.
+func crawled(t *testing.T, cfg config.Config, clk *stateClock) *instance {
+	t.Helper()
+	a := boot(t, cfg, clk)
+	clk.advance(2 * time.Minute)
+	a.pacer.Hold(held, time.Hour)
+	for _, o := range []robots.Origin{paced, other} {
+		if got, _ := a.cache.Check(context.Background(), o, "/"); got != robots.Allowed {
+			t.Fatalf("%v: %v", o, got)
+		}
+	}
+	if d := a.pacer.Pace(paced); d != 0 {
+		t.Fatalf("first request to %v waits %v", paced, d)
+	}
+	return a
+}
+
+// readFile decodes the state file at path.
+func readFile(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f map[string]any
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// noFetch checks that b decides paced's and other's robots.txt from restored
+// copies.
+func noFetch(t *testing.T, b *instance) {
+	t.Helper()
+	if got, _ := b.cache.Check(context.Background(), paced, "/"); got != robots.Allowed {
+		t.Errorf("%v: %v", paced, got)
+	}
+	if got, _ := b.cache.Check(context.Background(), other, "/private"); got != robots.Disallowed {
+		t.Errorf("%v /private: %v", other, got)
+	}
+	if n := b.fetches.n.Load(); n != 0 {
+		t.Errorf("%d robots.txt fetches after the restart", n)
+	}
+}
+
+// Guards: C2
+// After a clean shutdown the hold still refuses, the paced origin waits only
+// for the rest of its Crawl-delay, an origin not paced recently goes at
+// once, and the cached robots.txt decide without a fetch.
+func TestStateCleanRestart(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := crawled(t, cfg, clk)
+	clk.advance(10 * time.Second)
+	a.st.shutdown(clk.now())
+
+	clk.advance(5 * time.Second)
+	out := captureLog(t)
+	b := boot(t, cfg, clk)
+	t.Cleanup(func() { b.st.shutdown(clk.now()) })
+	restored(t, out, `"clean":true,"paced":1,"holds":1,"copies":2}`)
+	if d := b.pacer.Held(held); d <= 0 {
+		t.Error("the hold was lost")
+	}
+	if d := b.pacer.Pace(paced); d != 15*time.Second {
+		t.Errorf("%v waits %v, want the 15 s left of its Crawl-delay", paced, d)
+	}
+	if d := b.pacer.Pace(other); d != 0 {
+		t.Errorf("%v, never paced, waits %v", other, d)
+	}
+	noFetch(t, b)
+}
+
+// Guards: C2
+// After a crash only the last periodic write is there: the hold still
+// refuses and the copies decide, but pacing isn't trusted, so the start-time
+// rule applies.
+func TestStateCrashRestart(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := crawled(t, cfg, clk)
+	a.st.tick(clk.now())
+	clk.advance(10 * time.Second)
+	a.st.release()
+
+	clk.advance(5 * time.Second)
+	out := captureLog(t)
+	b := boot(t, cfg, clk)
+	t.Cleanup(func() { b.st.shutdown(clk.now()) })
+	restored(t, out, `"clean":false,"paced":0,"holds":1,"copies":2,"pacing":"crash snapshot"}`)
+	if d := b.pacer.Held(held); d <= 0 {
+		t.Error("the hold was lost")
+	}
+	for _, o := range []robots.Origin{paced, other} {
+		if d := b.pacer.Pace(o); d != 30*time.Second {
+			t.Errorf("%v waits %v, want its whole Crawl-delay from the start", o, d)
+		}
+	}
+	noFetch(t, b)
+}
+
+// Guards: C2
+// A clean snapshot written under a lower max_crawl_delay_seconds restores
+// its last requests, but an origin absent from it may have had one within
+// the new cap, so the start-time rule applies to it.
+func TestStateLowerCap(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := crawled(t, cfg, clk)
+	clk.advance(10 * time.Second)
+	a.st.shutdown(clk.now())
+
+	cfg.MaxCrawlDelaySeconds = 120
+	out := captureLog(t)
+	b := boot(t, cfg, clk)
+	t.Cleanup(func() { b.st.shutdown(clk.now()) })
+	restored(t, out, `"pacing":"written under a lower max_crawl_delay_seconds"}`)
+	if d := b.pacer.Pace(paced); d != 20*time.Second {
+		t.Errorf("%v waits %v, want the 20 s left of its Crawl-delay", paced, d)
+	}
+	if d := b.pacer.Pace(other); d != 30*time.Second {
+		t.Errorf("%v waits %v, want its whole Crawl-delay from the start", other, d)
+	}
+}
+
+// Guards: C2
+// The startup write replaces a clean snapshot with one that isn't, so a
+// crash before the next write can't restore pacing older than this run's
+// requests.
+func TestStateStartupWriteMarksUnclean(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := crawled(t, cfg, clk)
+	a.st.shutdown(clk.now())
+	if f := readFile(t, cfg.StateFile); f["clean"] != true {
+		t.Fatalf("shutdown wrote %v", f)
+	}
+
+	b := boot(t, cfg, clk)
+	if f := readFile(t, cfg.StateFile); f["clean"] != false || f["last"] != nil {
+		t.Errorf("after the startup write the file is %v", f)
+	}
+	b.st.release()
+
+	c := boot(t, cfg, clk)
+	t.Cleanup(func() { c.st.shutdown(clk.now()) })
+	if d := c.pacer.Pace(paced); d != 30*time.Second {
+		t.Errorf("%v waits %v after a crash, want its whole Crawl-delay", paced, d)
+	}
+}
+
+// Guards: C2
+// A state_file crawl-signer can't use stops startup: every later write would
+// fail too, and the next start would trust a snapshot older than this run.
+func TestStateStartupStops(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	for name, setup := range map[string]func(t *testing.T) string{
+		"directory missing": func(t *testing.T) string {
+			return filepath.Join(t.TempDir(), "missing", "state.json")
+		},
+		"directory read-only": func(t *testing.T) string {
+			if os.Geteuid() == 0 {
+				t.Skip("root writes a read-only directory")
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "state.json")
+			// The lock file exists, so the startup write is what fails.
+			if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(dir, 0o700) })
+			return path
+		},
+		"a directory": func(t *testing.T) string {
+			path := filepath.Join(t.TempDir(), "state.json")
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		},
+		"locked": func(t *testing.T) string {
+			path := filepath.Join(t.TempDir(), "state.json")
+			s, err := state.Open(path, state.Limit(1<<20))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			return path
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := stateConfig(t)
+			cfg.StateFile = setup(t)
+			c := robots.NewCache(&delayFetcher{}, cfg.RobotsAgent, cfg.RobotsCacheBytes, clk.now)
+			p := robots.NewPacer(c.Delay, time.Minute, time.Hour, clk.now)
+			st, err := openState(cfg, c, p, metrics.New(prometheus.NewRegistry()), clk.now)
+			if err == nil {
+				st.release()
+				t.Fatal("started")
+			}
+			if !strings.Contains(err.Error(), cfg.StateFile) {
+				t.Errorf("error %q doesn't name %s", err, cfg.StateFile)
+			}
+		})
+	}
+}
+
+// captureLog sends slog's records to the returned buffer for the rest of
+// the test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	var out bytes.Buffer
+	slog.SetDefault(jsonLogger(&out))
+	return &out
+}
+
+// restored checks that out logged the restore with the attributes want
+// ends with.
+func restored(t *testing.T, out *bytes.Buffer, want string) {
+	t.Helper()
+	for line := range strings.Lines(out.String()) {
+		if strings.Contains(line, `"msg":"state restored"`) {
+			if !strings.HasSuffix(strings.TrimSpace(line), want) {
+				t.Errorf("logged %s, want it to end %s", line, want)
+			}
+			return
+		}
+	}
+	t.Errorf("no state restored in %s", out)
+}
+
+// A file whose contents are bad is ignored with a warning, and the startup
+// write replaces it.
+func TestStateBadFileIgnored(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	hold := clk.now().Add(time.Hour).Format(time.RFC3339Nano)
+	for name, content := range map[string]string{
+		"malformed": `{"version":1,"holds":`,
+		"version 2": `{"version":2,"clean":true,"holds":{"https://held.example":"` + hold + `"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := captureLog(t)
+			cfg := stateConfig(t)
+			if err := os.WriteFile(cfg.StateFile, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b := boot(t, cfg, clk)
+			t.Cleanup(func() { b.st.shutdown(clk.now()) })
+			if d := b.pacer.Held(held); d != 0 {
+				t.Errorf("hold %v restored from an ignored file", d)
+			}
+			if !strings.Contains(out.String(), `"level":"WARN"`) {
+				t.Errorf("no warning: %s", out)
+			}
+			if f := readFile(t, cfg.StateFile); f["version"] != float64(state.Version) {
+				t.Errorf("file not replaced: %v", f)
+			}
+		})
+	}
+}
+
+// Copies parsed for another robots_agent or by another crawl-signer version
+// are dropped; the holds stay.
+func TestStateCopiesDropped(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	for field, value := range map[string]string{
+		"robots_agent":         "OtherBot",
+		"crawl_signer_version": "v0.0.0-other",
+	} {
+		t.Run(field, func(t *testing.T) {
+			cfg := stateConfig(t)
+			a := crawled(t, cfg, clk)
+			a.st.shutdown(clk.now())
+			f := readFile(t, cfg.StateFile)
+			f[field] = value
+			b, err := json.Marshal(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cfg.StateFile, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			r := boot(t, cfg, clk)
+			t.Cleanup(func() { r.st.shutdown(clk.now()) })
+			if d := r.pacer.Held(held); d <= 0 {
+				t.Error("the hold was lost")
+			}
+			if n, _ := r.cache.Stats(); n != 0 {
+				t.Errorf("%d copies restored", n)
+			}
+		})
+	}
+}
+
+// A tick writes a changed hold at once, changed copies alone at most once a
+// minute, and nothing when nothing changed; its files are never clean and
+// carry no pacing.
+func TestStateTick(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := boot(t, cfg, clk)
+	t.Cleanup(func() { a.st.shutdown(clk.now()) })
+	stat := func() os.FileInfo {
+		t.Helper()
+		fi, err := os.Stat(cfg.StateFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi
+	}
+	// Every write renames a new file over the old one.
+	written := func(before os.FileInfo) bool { return !os.SameFile(before, stat()) }
+
+	before := stat()
+	clk.advance(2 * time.Minute)
+	a.st.tick(clk.now())
+	if written(before) {
+		t.Error("written with nothing changed")
+	}
+
+	a.pacer.Hold(held, time.Hour)
+	a.st.tick(clk.now())
+	if !written(before) {
+		t.Fatal("a new hold not written")
+	}
+	f := readFile(t, cfg.StateFile)
+	if holds, _ := f["holds"].(map[string]any); holds["https://held.example"] == nil {
+		t.Errorf("hold missing: %v", f)
+	}
+
+	before = stat()
+	a.cache.Check(context.Background(), paced, "/")
+	a.pacer.Pace(paced)
+	clk.advance(30 * time.Second)
+	a.st.tick(clk.now())
+	if written(before) {
+		t.Error("a changed copy written within a minute of the last write")
+	}
+	clk.advance(31 * time.Second)
+	a.st.tick(clk.now())
+	if !written(before) {
+		t.Fatal("a changed copy not written after a minute")
+	}
+	f = readFile(t, cfg.StateFile)
+	if f["clean"] != false || f["last"] != nil || f["copies"] == nil {
+		t.Errorf("periodic file %v", f)
+	}
+}
+
+// After shutdown the pacer lets nothing through, so nothing a late handler
+// lets out is missing from the clean snapshot.
+func TestStateShutdownClosesThePacer(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	a := boot(t, stateConfig(t), clk)
+	clk.advance(2 * time.Minute)
+	if d := a.pacer.Pace(paced); d != 0 {
+		t.Fatalf("before shutdown %v waits %v", paced, d)
+	}
+	a.st.shutdown(clk.now())
+	if d := a.pacer.Pace(unseen); d <= 0 {
+		t.Error("the pacer let a request through after shutdown")
+	}
+}
+
+// Without state_file, run writes nothing beside its configuration.
+func TestRunWithoutStateFile(t *testing.T) {
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	_, path, _ := started(
+		t,
+		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
+	)
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "config.json" && e.Name() != "s" {
+			t.Errorf("run wrote %s", e.Name())
+		}
+	}
+}
+
+// With state_file, run writes a snapshot that isn't clean before it serves,
+// and a clean one when it stops.
+func TestRunKeepsState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	// Registered first, so it runs once run has returned.
+	t.Cleanup(func() {
+		if f := readFile(t, path); f["clean"] != true {
+			t.Errorf("after the stop the file is %v", f)
+		}
+	})
+	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
+	started(
+		t,
+		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
+		`, "state_file": "`+path+`"`,
+	)
+	if f := readFile(t, path); f["clean"] != false {
+		t.Errorf("while running the file is %v", f)
+	}
+}
+
+// A reload that changes state_file applies nothing of it, and says so.
+func TestReloadWarnsOfStateFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	body := `{
+  "listen": "/nonexistent",
+  "user_agent": "ExampleBot/1.0",
+  "signature_agent": "https://bot.example.com",
+  "skip_robots_txt": true,
+  "signing_key": {"private_key": {"inline_string": "a key"}}`
+	if err := os.WriteFile(path, []byte(body+"\n}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		path,
+		[]byte(body+`, "state_file": "/var/lib/crawl-signer/state.json"}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	out := captureLog(t)
+	build := func(config.Config) (keyed, error) { return keyed{}, nil }
+	if _, err := reloaded(path, cfg, build); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "restart for other changes") {
+		t.Errorf("no warning: %s", out)
+	}
+}

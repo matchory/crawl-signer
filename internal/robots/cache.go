@@ -400,9 +400,15 @@ func (c *Cache) Snapshot() []Copy {
 // returns them, and returns how many it kept. A file is not trusted: keys are
 // canonicalised, rules compiled afresh, and times and counts clamped to what a
 // fetch can have produced, so that a copy can't outlive what the cache would
-// have given it. Of two copies of one origin the later wins.
-func (c *Cache) Restore(copies []Copy) int {
+// have given it. Of two copies of one origin the later wins. written is when
+// the copies were taken: if it is later than now, the clock has gone back
+// since, and every copy's times go back as far. The zero time shifts nothing.
+func (c *Cache) Restore(copies []Copy, written time.Time) int {
 	now := c.now()
+	var back time.Duration
+	if written.After(now) {
+		back = written.Sub(now)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.generation++
@@ -421,9 +427,10 @@ func (c *Cache) Restore(copies []Copy) int {
 		}
 		e := &entry{
 			key: key, rules: rules, etag: cp.ETag, good: cp.Good,
-			goodAt: earlierOf(cp.GoodAt, now), bodyAt: earlierOf(cp.BodyAt, now),
+			goodAt: earlierOf(cp.GoodAt.Add(-back), now),
+			bodyAt: earlierOf(cp.BodyAt.Add(-back), now),
 			maxAge: cp.MaxAge, hasMaxAge: cp.HasMaxAge, allowAll: cp.AllowAll,
-			expires:  earlierOf(cp.Expires, now.Add(maxTTL)),
+			expires:  earlierOf(cp.Expires.Add(-back), now.Add(maxTTL)),
 			failures: max(cp.Failures, 0),
 		}
 		if old, ok := c.entries[key]; ok {

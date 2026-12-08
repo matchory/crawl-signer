@@ -103,7 +103,7 @@ func (p *persister) restore(f state.File, now time.Time) {
 
 	copies := 0
 	if f.RobotsAgent == p.cfg.RobotsAgent && f.CrawlSigner == version {
-		copies = p.cache.Restore(f.Copies)
+		copies = p.cache.Restore(f.Copies, f.Written)
 	}
 
 	paced, holds := p.pacer.Snapshot()

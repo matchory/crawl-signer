@@ -908,7 +908,7 @@ func TestCacheSnapshotRoundTrip(t *testing.T) {
 
 	f2 := newFake(f.fn)
 	c2 := NewCache(f2, agent, 1<<20, clk.now)
-	if n := c2.Restore(snap); n != 3 {
+	if n := c2.Restore(snap, time.Time{}); n != 3 {
 		t.Fatalf("Restore kept %d, want 3", n)
 	}
 	for _, h := range []string{"a.com", "b.com", "c.com"} {
@@ -927,7 +927,7 @@ func TestCacheSnapshotRoundTrip(t *testing.T) {
 	}
 	// The Checks above touched both caches the same way; compare a fresh restore.
 	c3 := NewCache(f2, agent, 1<<20, clk.now)
-	c3.Restore(snap)
+	c3.Restore(snap, time.Time{})
 	if got := c3.Snapshot(); !reflect.DeepEqual(got, snap) {
 		t.Errorf("Snapshot after Restore = %+v, want %+v", got, snap)
 	}
@@ -963,7 +963,7 @@ func TestCacheRestoreRecompiles(t *testing.T) {
 			Expires: exp,
 			Rules:   many,
 		},
-	})
+	}, time.Time{})
 	ctx := context.Background()
 	a, b := Origin{"https", "a.com"}, Origin{"https", "b.com"}
 	if got, _ := c.Check(ctx, a, "/page"); got != Allowed {
@@ -991,7 +991,7 @@ func TestCacheRestoreClamps(t *testing.T) {
 			Expires: year, Delay: -time.Second, Failures: -3,
 			Rules: []Rule{{Pattern: "/x"}},
 		},
-	})
+	}, time.Time{})
 	e, _ := c.lookup("https://a.com")
 	if !e.goodAt.Equal(clk.now()) || !e.bodyAt.Equal(clk.now()) {
 		t.Errorf("goodAt %v, bodyAt %v, want now", e.goodAt, e.bodyAt)
@@ -1021,7 +1021,7 @@ func TestCacheRestoreClamps(t *testing.T) {
 			BodyAt:  clk.now().Add(365 * 24 * time.Hour),
 			Expires: clk.now(),
 		},
-	})
+	}, time.Time{})
 	clk.advance(31 * 24 * time.Hour)
 	if got := c.held("https://b.com"); got != "" {
 		t.Errorf("held = %q, want no ETag", got)
@@ -1029,6 +1029,48 @@ func TestCacheRestoreClamps(t *testing.T) {
 	f.set(func(Origin) (Result, error) { return Result{}, errors.New("unreachable") })
 	if got, _ := c.Check(context.Background(), Origin{"https", "b.com"}, "/x"); got != Unavailable {
 		t.Errorf("31 days on = %v, want Unavailable", got)
+	}
+}
+
+// Guards: C1
+//
+// A file written by a clock that was ahead, or that has since been set back,
+// keeps each copy's age: its times are shifted back by as much as the file's
+// write time lies in the future, not just clamped to now.
+func TestCacheRestoreClockBack(t *testing.T) {
+	clk := newClock()
+	c := NewCache(newFake(body("")), agent, 1<<20, clk.now)
+	written := clk.now().Add(10 * time.Hour)
+	c.Restore([]Copy{
+		{
+			Key: "https://a.com", Good: true, AllowAll: true,
+			GoodAt:  written.Add(-time.Hour),
+			BodyAt:  written.Add(-2 * time.Hour),
+			Expires: written.Add(23 * time.Hour),
+		},
+	}, written)
+	e, _ := c.lookup("https://a.com")
+	if want := clk.now().Add(-time.Hour); !e.goodAt.Equal(want) {
+		t.Errorf("goodAt %v, want %v", e.goodAt, want)
+	}
+	if want := clk.now().Add(-2 * time.Hour); !e.bodyAt.Equal(want) {
+		t.Errorf("bodyAt %v, want %v", e.bodyAt, want)
+	}
+	if want := clk.now().Add(23 * time.Hour); !e.expires.Equal(want) {
+		t.Errorf("expires %v, want %v", e.expires, want)
+	}
+
+	// A write time in the past, or none, shifts nothing.
+	for _, w := range []time.Time{clk.now().Add(-time.Hour), {}} {
+		c := NewCache(newFake(body("")), agent, 1<<20, clk.now)
+		at := clk.now().Add(-time.Minute)
+		c.Restore(
+			[]Copy{{Key: "https://a.com", AllowAll: true, GoodAt: at, BodyAt: at, Expires: at}},
+			w,
+		)
+		if e, _ := c.lookup("https://a.com"); !e.goodAt.Equal(at) || !e.expires.Equal(at) {
+			t.Errorf("written %v: goodAt %v, expires %v, want %v", w, e.goodAt, e.expires, at)
+		}
 	}
 }
 
@@ -1042,7 +1084,7 @@ func TestCacheRestoreBound(t *testing.T) {
 			Key: "https://" + h + ".com", AllowAll: true, Expires: clk.now().Add(time.Hour),
 		})
 	}
-	if n := c.Restore(copies); n != 3 {
+	if n := c.Restore(copies, time.Time{}); n != 3 {
 		t.Errorf("Restore kept %d, want 3", n)
 	}
 	var keys []string
@@ -1074,7 +1116,7 @@ func TestCacheRestoreKeys(t *testing.T) {
 		{Key: "ftp://x", AllowAll: true, Expires: exp},
 		{Key: "", AllowAll: true, Expires: exp},
 		{Key: "example.com", AllowAll: true, Expires: exp},
-	})
+	}, time.Time{})
 	snap := c.Snapshot()
 	if n != 1 || len(snap) != 1 || snap[0].Key != "https://example.com" || snap[0].Failures != 2 {
 		t.Errorf(
@@ -1135,6 +1177,6 @@ func TestCacheGeneration(t *testing.T) {
 		t.Errorf("cache holds %d origins, want 2 after an eviction", n)
 	}
 
-	c.Restore(nil)
+	c.Restore(nil, time.Time{})
 	changed("Restore")
 }

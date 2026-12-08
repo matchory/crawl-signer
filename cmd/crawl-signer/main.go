@@ -291,6 +291,17 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	)
 	m.Cache(cache)
 
+	// Before listen, which would take over the socket of a process that
+	// holds the lock.
+	st, err := openState(cfg, cache, pacer, m, time.Now)
+	if err != nil {
+		return err
+	}
+	stopState := st.start(ctx)
+	// On every return but the graceful one, which writes clean first, the
+	// file is left as after a crash.
+	defer stopState(false)
+
 	build := func(cfg config.Config) (keyed, error) { return withKeys(ctx, cfg, m, cache, pacer) }
 	k, err := build(cfg)
 	if err != nil {
@@ -375,6 +386,7 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	t := time.AfterFunc(10*time.Second, g.Stop)
 	defer t.Stop()
 	g.GracefulStop()
+	stopState(true)
 	return nil
 }
 

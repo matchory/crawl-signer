@@ -58,6 +58,10 @@ services:
       - ${WORK}:/e2e:ro
       - envoy-run:/run/envoy
       - signer-run:/run/crawl-signer
+      - signer-state:/var/lib/crawl-signer
+    # run_down_check's stop must not kill crawl-signer before its shutdown
+    # write, which can come 10 seconds after the signal.
+    stop_grace_period: 20s
 
   envoy:
     image: ${ENVOY_IMAGE}
@@ -91,6 +95,7 @@ services:
       - ${WORK}:/e2e:ro
       - envoy2-run:/run/envoy
       - signer2-run:/run/crawl-signer
+      - signer2-state:/var/lib/crawl-signer
 
   envoy2:
     image: ${ENVOY_IMAGE}
@@ -167,6 +172,8 @@ services:
 volumes:
   envoy-run:
   signer-run:
+  signer-state:
   envoy2-run:
   signer2-run:
+  signer2-state:
   front-run:

@@ -331,3 +331,224 @@ func TestPaceConcurrentWithoutDelay(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// A snapshot restored into a new Pacer keeps the holds and the pacing.
+func TestPacerSnapshotRoundTrip(t *testing.T) {
+	c, p, clk := newPaced(
+		t,
+		map[string]string{"b.example": "User-agent: *\nCrawl-delay: 10\n"},
+		1<<20,
+	)
+	a := Origin{Scheme: "https", Authority: "a.example"}
+	b := Origin{Scheme: "https", Authority: "b.example"}
+	c.Check(context.Background(), b, "/a")
+	p.Hold(a, 30*time.Second)
+	if w := p.Pace(b); w != 0 {
+		t.Fatalf("first Pace = %v, want 0", w)
+	}
+
+	q := NewPacer(c.Delay, time.Minute, time.Hour, clk.now)
+	q.RestoreHolds(p.Holds())
+	q.RestoreLast(p.Last(), p.Unseen())
+	if h := q.Held(a); h != 30*time.Second {
+		t.Errorf("Held after Restore = %v, want 30s", h)
+	}
+	if w := q.Pace(b); w != 10*time.Second {
+		t.Errorf("Pace after Restore = %v, want 10s", w)
+	}
+}
+
+// Guards: C2
+//
+// An origin absent from a restored last map waits from the earlier run's
+// unseen, or from the cap ago if that is later: an earlier run that paced from
+// its own start a moment ago passes that on. Without an unseen the map can't
+// be trusted to be complete, and the start-time rule stays.
+func TestPacerRestoreUnseen(t *testing.T) {
+	known := Origin{Scheme: "https", Authority: "known.example"}
+	unknown := Origin{Scheme: "https", Authority: "unknown.example"}
+	delay := func(o Origin) (time.Duration, bool) {
+		if o == known {
+			return 30 * time.Second, true
+		}
+		return 0, false
+	}
+	for _, tc := range []struct {
+		name                string
+		unseen              time.Duration // before now; -1 for none
+		wantKnown, wantUnkn time.Duration
+	}{
+		{"long ago", time.Hour, 0, 0},
+		{"5s ago", 5 * time.Second, 25 * time.Second, 55 * time.Second},
+		{"in the future", -time.Hour, 30 * time.Second, time.Minute},
+		{"none", -1, 30 * time.Second, time.Minute},
+	} {
+		clk := newClock()
+		p := NewPacer(delay, time.Minute, time.Hour, clk.now)
+		var unseen time.Time
+		if tc.unseen != -1 {
+			unseen = clk.now().Add(-tc.unseen)
+		}
+		p.RestoreLast(map[string]time.Time{}, unseen)
+		if w := p.Pace(known); w != tc.wantKnown {
+			t.Errorf("%s: Pace(known) = %v, want %v", tc.name, w, tc.wantKnown)
+		}
+		if w := p.Pace(unknown); w != tc.wantUnkn {
+			t.Errorf("%s: Pace(unknown) = %v, want %v", tc.name, w, tc.wantUnkn)
+		}
+	}
+}
+
+// Guards: C2
+//
+// Without a last map nothing is known of the requests before the start, so
+// the start-time rule stays, while the holds come back.
+func TestPacerRestoreWithoutLast(t *testing.T) {
+	clk := newClock()
+	delay := func(Origin) (time.Duration, bool) { return 0, false }
+	p := NewPacer(delay, time.Minute, time.Hour, clk.now)
+	a := Origin{Scheme: "https", Authority: "a.example"}
+	b := Origin{Scheme: "https", Authority: "b.example"}
+
+	p.RestoreHolds(map[string]time.Time{a.key(): clk.now().Add(30 * time.Second)})
+	if h := p.Held(a); h != 30*time.Second {
+		t.Errorf("Held = %v, want 30s", h)
+	}
+	if w := p.Pace(b); w != time.Minute {
+		t.Errorf("Pace(b) = %v, want 1m", w)
+	}
+}
+
+// A state file may come from a clock that was ahead, or from a longer
+// maxHold.
+func TestPacerRestoreClamps(t *testing.T) {
+	clk := newClock()
+	delay := func(Origin) (time.Duration, bool) { return 10 * time.Second, true }
+	p := NewPacer(delay, time.Minute, time.Hour, clk.now)
+	now := clk.now()
+	a := Origin{Scheme: "https", Authority: "a.example"}
+	b := Origin{Scheme: "https", Authority: "b.example"}
+	c := Origin{Scheme: "https", Authority: "c.example"}
+
+	p.RestoreLast(map[string]time.Time{a.key(): now.Add(time.Hour)}, now.Add(-time.Hour))
+	p.RestoreHolds(map[string]time.Time{
+		b.key(): now.Add(7 * 24 * time.Hour),
+		c.key(): now.Add(-time.Second),
+	})
+	if w := p.Pace(a); w != 10*time.Second {
+		t.Errorf("Pace after a last request in the future = %v, want 10s", w)
+	}
+	if h := p.Held(b); h != time.Hour {
+		t.Errorf("Held(b) = %v, want 1h", h)
+	}
+	if h := p.Held(c); h != 0 {
+		t.Errorf("Held(c) = %v, want 0", h)
+	}
+	if until := p.Holds(); len(until) != 1 {
+		t.Errorf("Snapshot holds %v, want only b", until)
+	}
+}
+
+// Keys from a file are canonicalised, and those no origin can have are
+// dropped.
+func TestPacerRestoreKeys(t *testing.T) {
+	clk := newClock()
+	delay := func(Origin) (time.Duration, bool) { return 0, true }
+	p := NewPacer(delay, time.Minute, time.Hour, clk.now)
+	now := clk.now()
+	early, late := now.Add(-20*time.Second), now.Add(-10*time.Second)
+
+	paced := p.RestoreLast(map[string]time.Time{
+		"HTTPS://Example.COM": late,
+		"https://example.com": early,
+		"ftp://x":             late,
+		"":                    late,
+		"example.com":         late,
+	}, now.Add(-time.Hour))
+	holds := p.RestoreHolds(map[string]time.Time{
+		"HTTPS://Example.COM": now.Add(time.Minute),
+		"https://example.com": now.Add(time.Second),
+		"example.com":         now.Add(time.Minute),
+	})
+	last, until := p.Last(), p.Holds()
+	if len(last) != 1 || !last["https://example.com"].Equal(late) {
+		t.Errorf("last = %v, want only https://example.com at %v", last, late)
+	}
+	if len(until) != 1 || !until["https://example.com"].Equal(now.Add(time.Minute)) {
+		t.Errorf("until = %v, want only https://example.com at +1m", until)
+	}
+	// Counted by origin, not by key, so the startup log says what was taken up.
+	if paced != 1 || holds != 1 {
+		t.Errorf("RestoreLast, RestoreHolds = %d, %d; want 1, 1", paced, holds)
+	}
+}
+
+// Every key a Pacer writes comes back, even one url.Parse would refuse, and
+// a key with more than an authority after the scheme is still dropped.
+func TestPacerRestoreOwnKeys(t *testing.T) {
+	clk := newClock()
+	delay := func(Origin) (time.Duration, bool) { return 0, true }
+	p := NewPacer(delay, time.Minute, time.Hour, clk.now)
+	odd := Origin{Scheme: "https", Authority: "example.com:abc"}
+	p.Hold(odd, time.Minute)
+	if len(p.Holds()) != 1 {
+		t.Fatalf("no hold for %v", odd)
+	}
+
+	q := NewPacer(delay, time.Minute, time.Hour, clk.now)
+	if n := q.RestoreHolds(p.Holds()); n != 1 || q.Held(odd) != time.Minute {
+		t.Errorf("RestoreHolds = %d, Held = %v; want 1, 1m", n, q.Held(odd))
+	}
+	until := map[string]time.Time{"https://example.com/path": clk.now().Add(time.Minute)}
+	if n := q.RestoreHolds(until); n != 0 {
+		t.Errorf("RestoreHolds took up %v", until)
+	}
+}
+
+// A closed Pacer lets nothing through and records nothing.
+func TestPacerClose(t *testing.T) {
+	_, p, _ := newPaced(t, map[string]string{"example.com": "User-agent: *\n"}, 1<<20)
+	p.Pace(Origin{Scheme: "https", Authority: "other.example"})
+	before := p.Last()
+
+	p.Close()
+	if w := p.Pace(example); w <= 0 {
+		t.Errorf("Pace after Close = %v, want > 0", w)
+	}
+	after := p.Last()
+	if len(after) != len(before) {
+		t.Errorf("Snapshot changed after Close: %v, was %v", after, before)
+	}
+}
+
+// Guards: C2
+//
+// A restored last request doesn't say what the origin's Crawl-delay is: with
+// the delay unknown, as for a /robots.txt request whose copy wasn't restored,
+// the request waits the cap from that last request, not from the start, and
+// only until this run lets a request through to the origin.
+func TestPacerRestoredLastUnknownDelay(t *testing.T) {
+	clk := newClock()
+	known := false
+	delay := func(Origin) (time.Duration, bool) { return 0, known }
+	p := NewPacer(delay, time.Minute, time.Hour, clk.now)
+	clk.advance(10 * time.Minute)
+
+	p.RestoreLast(
+		map[string]time.Time{example.key(): clk.now().Add(-2 * time.Second)},
+		clk.now().Add(-time.Hour),
+	)
+	if w := p.Pace(example); w != 58*time.Second {
+		t.Fatalf("Pace 2s after a restored last request, the delay unknown = %v, want 58s", w)
+	}
+
+	known = true
+	clk.advance(58 * time.Second)
+	if w := p.Pace(example); w != 0 {
+		t.Fatalf("Pace once the cap has passed = %v, want 0", w)
+	}
+	known = false
+	if w := p.Pace(example); w != 0 {
+		t.Fatalf("Pace after this run's request, the delay unknown = %v, want 0", w)
+	}
+}

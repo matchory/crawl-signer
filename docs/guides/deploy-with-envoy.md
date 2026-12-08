@@ -35,6 +35,9 @@ Group=crawl-signer
 RuntimeDirectory=crawl-signer
 RuntimeDirectoryMode=2750
 ExecStartPre=+/usr/bin/chgrp envoy /run/crawl-signer
+# /var/lib/crawl-signer, for the state file: only crawl-signer may write it.
+StateDirectory=crawl-signer
+StateDirectoryMode=0700
 LoadCredential=key.pem:/etc/crawl-signer/key.pem
 ExecStart=/usr/local/bin/crawl-signer -config /etc/crawl-signer/config.json
 ExecReload=/bin/kill -HUP $MAINPID
@@ -66,6 +69,13 @@ WantedBy=multi-user.target
 With `LoadCredential`, systemd hands the key to the service at `/run/credentials/crawl-signer.service/key.pem`, and
 the file in `/etc` can stay readable by root alone. Point [`private_key`](../reference/config.md#signing_keyprivate_key)
 at that path.
+
+With `StateDirectory`, systemd creates `/var/lib/crawl-signer` for crawl-signer's user, mode `0700`, and keeps it
+writable under `ProtectSystem=strict`. Set `"state_file": "/var/lib/crawl-signer/state.json"` in the configuration,
+so that each origin's pause, pacing and robots.txt copy outlast a restart
+([`state_file`](../reference/config.md#state_file)). No other user may write that directory: a file put there in
+place of the state file could lift a pause or a robots.txt rule (environment property
+[E7](../reference/guarantees.md#environment-properties)).
 
 Envoy's unit mirrors it: `User=envoy`, `Group=envoy`, `RuntimeDirectory=envoy`, `RuntimeDirectoryMode=2750` and
 `ExecStartPre=+/usr/bin/chgrp crawl-signer /run/envoy`, so the internal listener's socket belongs to crawl-signer's

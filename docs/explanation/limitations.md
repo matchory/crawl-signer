@@ -9,9 +9,10 @@ crawl-signer paces requests to an origin only by its `Crawl-delay`, capped at
 `503`. A request that comes too soon is refused with `429` and a `Retry-After`, not held back. Your crawlers'
 scheduler retries it. An origin without either gets no limit, and neither does the gateway overall.
 
-The pacing is per crawl-signer instance and in memory. Two instances in front of the same
-origins let through two requests per delay, and one doesn't know the pause another was asked for. Envoy can't send a
-request's `ext_proc` call to an instance chosen by the request's origin, so make one instance answer for each origin:
+The pacing is per crawl-signer instance, and so is its [state file](../reference/config.md#state_file). Two
+instances in front of the same origins let through two requests per delay, and one doesn't know the pause another
+was asked for. Envoy can't send a request's `ext_proc` call to an instance chosen by the request's origin, so make one
+instance answer for each origin:
 
 - One gateway, one crawl-signer: the simplest answer. Envoy refuses requests for the moment crawl-signer restarts.
 - Several gateways, each with its own crawl-signer, and an Envoy in front that sends each origin to one of them by a
@@ -89,11 +90,15 @@ environment variable: a running process keeps the environment it was started wit
 
 ## Restarts
 
-Everything crawl-signer knows is in memory, so a restart costs more than the moment it takes:
+A restart costs more than the moment it takes. Whatever you configure:
 
 - Envoy refuses requests with `500` while crawl-signer is down, well under a second.
 - A request whose origin hasn't answered 10 seconds after crawl-signer was told to stop gets a `500`, though the
   origin received it.
+
+Without [`state_file`](../reference/config.md#state_file), everything crawl-signer knows about origins is in memory
+and lost:
+
 - Each origin's last request is forgotten, so crawl-signer takes it to have been at the restart. A request to an
   origin with a `Crawl-delay` is refused with `429 crawl-delay` until that delay has passed since the restart, 60
   seconds at most by default. So is a `/robots.txt` request to an origin whose robots.txt crawl-signer hasn't
@@ -101,6 +106,46 @@ Everything crawl-signer knows is in memory, so a restart costs more than the mom
 - Each origin's `Retry-After` hold is forgotten. A request to it is no longer refused for the pause it asked for.
 - Every robots.txt is fetched again, at most 256 at a time. While a crawl of many origins waits for them, requests
   are refused as `503 robots-unavailable`; `crawl_signer_robots_fetches_in_flight` shows when that is over.
+
+With `state_file`, crawl-signer restores holds and pacing from it, and robots.txt copies from the file beside it.
+How much of that it restores depends on how the last run ended:
+
+- After a clean stop, on `SIGTERM` or `SIGINT` with a shutdown write that succeeded, all three are as they were.
+  Pacing continues where it stopped. An origin whose robots.txt copy wasn't restored has no known delay, so its
+  `/robots.txt` request waits the cap from its last request.
+- A clean snapshot written `max_crawl_delay_seconds` or more before the start restores no pacing. It can predate a
+  run without the file, whose requests it doesn't hold. The startup log says
+  `pacing="older than max_crawl_delay_seconds"`. A run without the file that stopped less than that before the start
+  is just as unknown, and the snapshot before it is restored: an origin that run sent a request to can get the next
+  one before its delay has passed. Don't run crawl-signer without `state_file` between two runs with it.
+- After a crash, a `SIGKILL` or a power loss, holds recorded in the last 10 seconds before it are lost. So are
+  robots.txt copies fetched in the last 70 seconds, which are fetched again. Pacing isn't restored: every origin
+  waits its `Crawl-delay` from the start, as without the file. The same applies when crawl-signer stops on an error of
+  its own, such as a listener that fails.
+- crawl-signer replaces the file with a snapshot that isn't clean as soon as it starts. If the start then fails, for
+  example because the signing key can't be read or Transit doesn't answer, the clean snapshot is already gone. The
+  next start restores holds and copies, but not pacing. A supervisor that restarts crawl-signer until Transit
+  answers therefore ends with the pacing of a start without the file.
+- A clean snapshot written under a lower
+  [`max_crawl_delay_seconds`](../reference/config.md#max_crawl_delay_seconds) restores the last requests it holds.
+  An origin absent from it still waits its delay from the start. The lower cap forgot every origin whose last request
+  was older than that cap, and such a request can be within the new one. The startup log then says
+  `pacing="written under a lower max_crawl_delay_seconds"`; after a crash it says `pacing="crash snapshot"`.
+
+A restored robots.txt copy is used as it would have been without the restart: fresh for up to 24 hours after its
+fetch, and stale, while a refetch runs, while it is at most 30 days old
+([C1](../reference/guarantees.md#c1-a-path-robotstxt-disallows-is-not-fetched)). The file holds the rules as parsed,
+not the robots.txt itself. A new parser must not be overruled for up to 30 days by what an old one made, so copies
+from another crawl-signer version, or for another `robots_agent`, are dropped: an upgrade fetches every robots.txt
+once. A build from source reports version `dev` whatever its commit, so its copies survive a rebuild, a changed
+parser included.
+
+The file can't tell that the wall clock jumped forward while crawl-signer was stopped. The restored last requests
+then look older than they are, and an origin's next request can go out before its delay has passed. Holds end
+early the same way. A clock that went backwards does less harm. If the file was written later than the start, each
+robots.txt copy's times move back by as much, but the time crawl-signer was stopped can't be told apart from the step
+back, so a copy can count as fresh for up to that long beyond its 24 hours. A last request in the future is taken as
+now, and a hold still ends at most `max_retry_after_seconds` after the start.
 
 Restart when your crawlers are quiet, and have them retry `429`, `500` and `503`.
 

@@ -71,6 +71,9 @@ type Config struct {
 	// sign it, but sign no request: the next key before a rotation, or the
 	// last one after it.
 	PublishedKeys []SigningKey `json:"published_keys"`
+	// StateFile, if set, is the file crawl-signer keeps holds, pacing and
+	// robots.txt copies in across restarts. It is read at startup only.
+	StateFile string `json:"state_file"`
 }
 
 // SigningKey says where the Ed25519 signing key is: exactly one of

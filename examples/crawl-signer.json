@@ -5,5 +5,6 @@
 	"signature_agent": "https://bot.example.com",
 	"robots_agent": "ExampleBot",
 	"robots_cache_bytes": 16777216,
+	"state_file": "/var/lib/crawl-signer/state.json",
 	"signing_key": { "private_key": { "filename": "/etc/crawl-signer/key.pem" } }
 }

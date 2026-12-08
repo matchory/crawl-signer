@@ -25,13 +25,23 @@ type Metrics struct {
 	signs       *prometheus.CounterVec
 	signSeconds prometheus.Histogram
 	reloads     *prometheus.CounterVec
+	stateWrites *prometheus.CounterVec
+	dropped     prometheus.Counter
 }
 
-// The values of a result label.
+// The result label and its values.
 const (
+	resultLabel = "result"
 	resultOK    = "ok"
 	resultError = "error"
 )
+
+func result(ok bool) string {
+	if ok {
+		return resultOK
+	}
+	return resultError
+}
 
 // Verdicts are the values of requests_total's verdict label, each present
 // from the start so an alert's rate() sees the first one.
@@ -72,22 +82,30 @@ func New(reg prometheus.Registerer) *Metrics {
 		}),
 		signs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "crawl_signer_sign_total", Help: "Signing key calls by result.",
-		}, []string{"result"}),
+		}, []string{resultLabel}),
 		signSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name: "crawl_signer_sign_seconds", Help: "Signing key call duration.",
 		}),
 		reloads: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "crawl_signer_reloads_total", Help: "Reloads of the keys by result.",
-		}, []string{"result"}),
+		}, []string{resultLabel}),
+		stateWrites: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "crawl_signer_state_writes_total", Help: "Writes of the state file by result.",
+		}, []string{resultLabel}),
+		dropped: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "crawl_signer_state_entries_dropped_total",
+			Help: "Entries left out of the state file to fit its size bound.",
+		}),
 	}
 	reg.MustRegister(
 		m.requests, m.decisions, m.hits, m.misses, m.fetches, m.fetchSecs, m.signs, m.signSeconds,
-		m.reloads,
+		m.reloads, m.stateWrites, m.dropped,
 	)
 	// Present from the start, so an alert's rate() sees the first error.
 	for _, result := range []string{resultOK, resultError} {
 		m.signs.WithLabelValues(result)
 		m.reloads.WithLabelValues(result)
+		m.stateWrites.WithLabelValues(result)
 	}
 	for _, v := range Verdicts {
 		m.requests.WithLabelValues(v)
@@ -108,12 +126,17 @@ func (m *Metrics) BuildInfo(version string) {
 
 // Reload counts one reload of the keys, by whether the new keys now sign.
 func (m *Metrics) Reload(ok bool) {
-	result := resultError
-	if ok {
-		result = resultOK
-	}
-	m.reloads.WithLabelValues(result).Inc()
+	m.reloads.WithLabelValues(result(ok)).Inc()
 }
+
+// StateWrite counts one write of the state file, by whether it succeeded.
+func (m *Metrics) StateWrite(ok bool) {
+	m.stateWrites.WithLabelValues(result(ok)).Inc()
+}
+
+// StateDropped counts n entries a write left out of the state file to fit
+// its size bound.
+func (m *Metrics) StateDropped(n int) { m.dropped.Add(float64(n)) }
 
 // Verdict counts one request and how long its decision took; it fits
 // extproc.Server.Count.
@@ -186,10 +209,6 @@ func (w backend) Sign(ctx context.Context, msg []byte) ([]byte, error) {
 	start := time.Now()
 	sig, err := w.b.Sign(ctx, msg)
 	w.m.signSeconds.Observe(time.Since(start).Seconds())
-	result := resultOK
-	if err != nil {
-		result = resultError
-	}
-	w.m.signs.WithLabelValues(result).Inc()
+	w.m.signs.WithLabelValues(result(err == nil)).Inc()
 	return sig, err
 }

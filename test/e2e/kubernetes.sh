@@ -6,7 +6,8 @@
 # Creates a kind cluster and deletes it afterwards. KUBE_CONTEXT names an
 # existing cluster to use instead, whose nodes must see this Docker's images.
 #
-# Needs Docker, kubectl, Go and, without KUBE_CONTEXT, kind.
+# Needs Docker, kubectl, Go and, without KUBE_CONTEXT, kind. The cluster needs
+# a default StorageClass for the state volume (kind has one).
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -85,6 +86,13 @@ rotated() {
   done
   return 1
 }
+# restored: the pod started after a rollout read the snapshot of a clean
+# shutdown. The log is read whole, as in rotated.
+restored() {
+  local logs
+  logs=$(k logs deployment/crawl-gateway --container crawl-signer 2>/dev/null) &&
+    grep 'state restored' <<<"${logs}" | grep -q 'clean=true'
+}
 ready() { k rollout status deployment/crawl-gateway --timeout=180s >/dev/null; }
 check_envoy() {
   k exec deployment/crawl-gateway --container crawl-signer -- \
@@ -150,6 +158,12 @@ mkdir "${WORK}/next"
 k create secret generic crawl-signer-key --from-file=key.pem="${WORK}/next/signing.pem" \
   --dry-run=client --output yaml | k apply --filename - >/dev/null 2>&1
 check "a changed Secret reaches crawl-signer, which reloads without a restart" rotated
+
+# A restart: the old pod writes its snapshot as it stops, and the new one,
+# mounting the same claim, restores it.
+k rollout restart deployment/crawl-gateway >/dev/null
+check "the restarted gateway's pod becomes ready" ready
+check "the restarted crawl-signer restored the snapshot of a clean shutdown" eventually restored
 
 if [[ ${failed} -ne 0 ]]; then
   echo "Kubernetes test failed" >&2

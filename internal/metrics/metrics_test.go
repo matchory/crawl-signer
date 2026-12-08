@@ -57,6 +57,11 @@ func TestMetrics(t *testing.T) {
 	m.Reload(false)
 	m.Reload(true)
 	m.BuildInfo("v1.2.3")
+	m.StateWrite(true)
+	m.StateWrite(false)
+	m.StateWrite(true)
+	m.StateDropped(3)
+	m.StateDropped(0)
 
 	_, size := c.Stats()
 	want := `
@@ -107,6 +112,13 @@ crawl_signer_sign_total{result="ok"} 1
 # TYPE crawl_signer_reloads_total counter
 crawl_signer_reloads_total{result="error"} 1
 crawl_signer_reloads_total{result="ok"} 2
+# HELP crawl_signer_state_writes_total Writes of the state file by result.
+# TYPE crawl_signer_state_writes_total counter
+crawl_signer_state_writes_total{result="error"} 1
+crawl_signer_state_writes_total{result="ok"} 2
+# HELP crawl_signer_state_entries_dropped_total Entries left out of the state file to fit its size bound.
+# TYPE crawl_signer_state_entries_dropped_total counter
+crawl_signer_state_entries_dropped_total 3
 `
 	names := []string{
 		"crawl_signer_requests_total",
@@ -120,6 +132,8 @@ crawl_signer_reloads_total{result="ok"} 2
 		"crawl_signer_robots_fetch_total",
 		"crawl_signer_sign_total",
 		"crawl_signer_reloads_total",
+		"crawl_signer_state_writes_total",
+		"crawl_signer_state_entries_dropped_total",
 	}
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), names...); err != nil {
 		t.Error(err)

@@ -300,7 +300,7 @@ func TestStateStartupWriteMarksUnclean(t *testing.T) {
 	}
 
 	b := boot(t, cfg, clk)
-	if f := readFile(t, cfg.StateFile); f["clean"] != false || f["last"] != nil {
+	if f := readFile(t, cfg.StateFile); f["clean"] != nil || f["last"] != nil {
 		t.Errorf("after the startup write the file is %v", f)
 	}
 	b.st.release()
@@ -344,9 +344,25 @@ func TestStateStartupStops(t *testing.T) {
 			}
 			return path
 		},
+		"copies file a directory": func(t *testing.T) string {
+			path := filepath.Join(t.TempDir(), "state.json")
+			if err := os.Mkdir(path+copiesSuffix, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		},
+		"copies file locked": func(t *testing.T) string {
+			path := filepath.Join(t.TempDir(), "state.json")
+			s, err := state.Open(path+copiesSuffix, state.CopiesLimit(1<<20))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			return path
+		},
 		"locked": func(t *testing.T) string {
 			path := filepath.Join(t.TempDir(), "state.json")
-			s, err := state.Open(path, state.Limit(1<<20))
+			s, err := state.Open(path, state.PacingLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -427,6 +443,28 @@ func TestStateBadFileIgnored(t *testing.T) {
 	}
 }
 
+// A copies file whose contents are bad is ignored on its own: the pacing
+// file is still restored, and the copies are fetched again.
+func TestStateCopiesFileIgnored(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := crawled(t, cfg, clk)
+	clk.advance(10 * time.Second)
+	a.st.shutdown(clk.now())
+	if err := os.WriteFile(cfg.StateFile+copiesSuffix, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	clk.advance(5 * time.Second)
+	out := captureLog(t)
+	b := boot(t, cfg, clk)
+	t.Cleanup(func() { b.st.shutdown(clk.now()) })
+	restored(t, out, `"clean":true,"paced":1,"holds":1,"copies":0}`)
+	if !strings.Contains(out.String(), `"level":"WARN"`) {
+		t.Errorf("no warning: %s", out)
+	}
+}
+
 // Copies parsed for another robots_agent or by another crawl-signer version
 // are dropped; the holds stay.
 func TestStateCopiesDropped(t *testing.T) {
@@ -439,13 +477,13 @@ func TestStateCopiesDropped(t *testing.T) {
 			cfg := stateConfig(t)
 			a := crawled(t, cfg, clk)
 			a.st.shutdown(clk.now())
-			f := readFile(t, cfg.StateFile)
+			f := readFile(t, cfg.StateFile+copiesSuffix)
 			f[field] = value
 			b, err := json.Marshal(f)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(cfg.StateFile, b, 0o600); err != nil {
+			if err := os.WriteFile(cfg.StateFile+copiesSuffix, b, 0o600); err != nil {
 				t.Fatal(err)
 			}
 
@@ -461,64 +499,73 @@ func TestStateCopiesDropped(t *testing.T) {
 	}
 }
 
-// A tick writes a changed hold at once, changed copies at most once a
-// minute, and nothing when nothing changed; its files are never clean and
-// carry no pacing.
+// A tick writes the pacing file for a changed hold at once, the copies file
+// for changed copies at most once a minute, and nothing when nothing changed;
+// the pacing file it writes is never clean and carries no pacing.
 func TestStateTick(t *testing.T) {
 	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
 	cfg := stateConfig(t)
 	a := boot(t, cfg, clk)
 	t.Cleanup(func() { a.st.shutdown(clk.now()) })
-	stat := func() os.FileInfo {
+	copiesPath := cfg.StateFile + copiesSuffix
+	stat := func(path string) os.FileInfo {
 		t.Helper()
-		fi, err := os.Stat(cfg.StateFile)
+		fi, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return fi
 	}
 	// Every write renames a new file over the old one.
-	written := func(before os.FileInfo) bool { return !os.SameFile(before, stat()) }
+	written := func(before os.FileInfo, path string) bool {
+		return !os.SameFile(before, stat(path))
+	}
 
-	before := stat()
+	before := stat(cfg.StateFile)
 	clk.advance(2 * time.Minute)
 	a.st.tick()
-	if written(before) {
+	if written(before, cfg.StateFile) {
 		t.Error("written with nothing changed")
+	}
+	if _, err := os.Stat(copiesPath); !os.IsNotExist(err) {
+		t.Errorf("copies file written with no copies changed: %v", err)
 	}
 
 	a.pacer.Hold(held, time.Hour)
 	a.cache.Check(context.Background(), other, "/")
 	a.st.tick()
-	if !written(before) {
+	if !written(before, cfg.StateFile) {
 		t.Fatal("a new hold not written")
 	}
 	f := readFile(t, cfg.StateFile)
 	if holds, _ := f["holds"].(map[string]any); holds["https://held.example"] == nil {
 		t.Errorf("hold missing: %v", f)
 	}
+	if f["clean"] != nil || f["last"] != nil || f["copies"] != nil {
+		t.Errorf("periodic pacing file %v", f)
+	}
+	copies := stat(copiesPath)
 
-	before = stat()
 	a.cache.Check(context.Background(), paced, "/")
 	a.pacer.Pace(paced)
 	clk.advance(30 * time.Second)
 	a.st.tick()
-	if written(before) {
+	if written(copies, copiesPath) {
 		t.Error("a changed copy written within a minute of the last write")
 	}
 	clk.advance(31 * time.Second)
 	a.st.tick()
-	if !written(before) {
+	if !written(copies, copiesPath) {
 		t.Fatal("a changed copy not written after a minute")
 	}
-	f = readFile(t, cfg.StateFile)
-	if f["clean"] != false || f["last"] != nil || f["copies"] == nil {
-		t.Errorf("periodic file %v", f)
+	f = readFile(t, copiesPath)
+	if c, _ := f["copies"].([]any); len(c) != 2 || f["holds"] != nil || f["last"] != nil {
+		t.Errorf("copies file %v", f)
 	}
 }
 
-// A hold that has only ended writes nothing, and a write for a new hold
-// alone reuses the copies of the last write that had them.
+// A hold that has only ended writes nothing, and a new hold writes the
+// pacing file alone: the copies aren't written with it.
 func TestStateTickHoldsAlone(t *testing.T) {
 	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
 	cfg := stateConfig(t)
@@ -528,7 +575,11 @@ func TestStateTickHoldsAlone(t *testing.T) {
 	a.pacer.Hold(held, 20*time.Second)
 	a.cache.Check(context.Background(), other, "/")
 	a.st.tick()
-	before, err := os.Stat(cfg.StateFile)
+	pacing, err := os.Stat(cfg.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies, err := os.Stat(cfg.StateFile + copiesSuffix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +587,7 @@ func TestStateTickHoldsAlone(t *testing.T) {
 	clk.advance(30 * time.Second)
 	a.cache.Check(context.Background(), paced, "/")
 	a.st.tick()
-	if after, _ := os.Stat(cfg.StateFile); !os.SameFile(before, after) {
+	if after, _ := os.Stat(cfg.StateFile); !os.SameFile(pacing, after) {
 		t.Error("written for a hold that only ended")
 	}
 
@@ -546,8 +597,8 @@ func TestStateTickHoldsAlone(t *testing.T) {
 	if holds, _ := f["holds"].(map[string]any); holds["https://paced.example"] == nil {
 		t.Fatalf("new hold missing: %v", f)
 	}
-	if copies, _ := f["copies"].([]any); len(copies) != 1 {
-		t.Errorf("copies %v, want only the one written a minute ago", copies)
+	if after, _ := os.Stat(cfg.StateFile + copiesSuffix); !os.SameFile(copies, after) {
+		t.Error("the copies were written for a hold")
 	}
 }
 
@@ -651,6 +702,9 @@ func TestRunKeepsState(t *testing.T) {
 		if f := readFile(t, path); f["clean"] != true {
 			t.Errorf("after the stop the file is %v", f)
 		}
+		if _, err := os.Stat(path + copiesSuffix); !os.IsNotExist(err) {
+			t.Errorf("a copies file with no copies: %v", err)
+		}
 	})
 	t.Setenv("CRAWL_SIGNER_TEST_KEY", testKey)
 	started(
@@ -658,7 +712,7 @@ func TestRunKeepsState(t *testing.T) {
 		`{"private_key": {"environment_variable": "CRAWL_SIGNER_TEST_KEY"}}`,
 		`, "state_file": "`+path+`"`,
 	)
-	if f := readFile(t, path); f["clean"] != false {
+	if f := readFile(t, path); f["clean"] != nil {
 		t.Errorf("while running the file is %v", f)
 	}
 }

@@ -22,17 +22,20 @@ import (
 // Version is the format version this crawl-signer reads and writes.
 const Version = 1
 
-// File is a snapshot.
+// File is a snapshot. crawl-signer keeps two: one of the pacing, with Clean,
+// MaxCrawlDelay, Unseen, Last and Holds, and one of the robots.txt copies,
+// with RobotsAgent, CrawlSigner and Copies. What a file doesn't carry is left
+// out of its encoding.
 type File struct {
 	Version       int           `json:"version"`
-	Clean         bool          `json:"clean"`
+	Clean         bool          `json:"clean,omitzero"`
 	Written       time.Time     `json:"written"`
-	MaxCrawlDelay time.Duration `json:"max_crawl_delay"`
-	RobotsAgent   string        `json:"robots_agent"`
-	CrawlSigner   string        `json:"crawl_signer_version"`
+	MaxCrawlDelay time.Duration `json:"max_crawl_delay,omitzero"`
+	RobotsAgent   string        `json:"robots_agent,omitzero"`
+	CrawlSigner   string        `json:"crawl_signer_version,omitzero"`
 	// Unseen is when the writing run took an origin absent from Last to have
 	// had its last request; with Last, only in a clean snapshot.
-	Unseen time.Time            `json:"unseen"`
+	Unseen time.Time            `json:"unseen,omitzero"`
 	Last   map[string]time.Time `json:"last,omitempty"`
 	Holds  map[string]time.Time `json:"holds,omitempty"`
 	Copies []robots.Copy        `json:"copies,omitempty"`
@@ -41,9 +44,12 @@ type File struct {
 // ErrBad wraps every reason a file's contents are ignored.
 var ErrBad = errors.New("state file ignored")
 
-// Limit is the size bound for a robots_cache_bytes: twice the cache, for
-// JSON's overhead on its rules, and 16 MiB for holds and pacing.
-func Limit(cacheBytes int64) int64 { return 2*cacheBytes + 16<<20 }
+// PacingLimit is the size bound of the pacing file.
+const PacingLimit = 16 << 20
+
+// CopiesLimit is the size bound of the copies file for a robots_cache_bytes:
+// twice the cache, for JSON's overhead on its rules, and 1 MiB besides.
+func CopiesLimit(cacheBytes int64) int64 { return 2*cacheBytes + 1<<20 }
 
 // Store reads and writes one state file under an exclusive lock.
 type Store struct {

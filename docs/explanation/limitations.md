@@ -107,8 +107,8 @@ and lost:
 - Every robots.txt is fetched again, at most 256 at a time. While a crawl of many origins waits for them, requests
   are refused as `503 robots-unavailable`; `crawl_signer_robots_fetches_in_flight` shows when that is over.
 
-With `state_file`, crawl-signer restores holds, pacing and robots.txt copies from the file. How much of that it
-restores depends on how the last run ended:
+With `state_file`, crawl-signer restores holds and pacing from it, and robots.txt copies from the file beside it.
+How much of that it restores depends on how the last run ended:
 
 - After a clean stop, on `SIGTERM` or `SIGINT` with a shutdown write that succeeded, all three are as they were.
   Pacing continues where it stopped. An origin whose robots.txt copy wasn't restored has no known delay, so its

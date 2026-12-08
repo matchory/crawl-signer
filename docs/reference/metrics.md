@@ -19,8 +19,8 @@ metrics (`go_*`, `process_*`).
 | `crawl_signer_sign_total` | counter | `result` | Calls to the signing key, by `ok` or `error`, for requests and the key directory |
 | `crawl_signer_sign_seconds` | histogram | | Duration of calls to the signing key |
 | `crawl_signer_reloads_total` | counter | `result` | [Reloads](config.md#reload) of the keys and the `Signature-Agent` forms, by `ok` or `error`. After an `error` the keys and forms from before stay |
-| `crawl_signer_state_writes_total` | counter | `result` | Writes of the [state file](config.md#state_file), by `ok` or `error`. After an `error` the file keeps the last snapshot written, unless only syncing its directory failed: then it holds the new one, which a power loss may undo |
-| `crawl_signer_state_entries_dropped_total` | counter | | Holds, last requests and robots.txt copies left out of the state file to fit its [size bound](config.md#state_file), counted at each write that leaves them out |
+| `crawl_signer_state_writes_total` | counter | `result` | Writes of the [state files](config.md#state_file), by `ok` or `error`. After an `error` a file keeps the last snapshot written, unless only syncing its directory failed: then it holds the new one, which a power loss may undo |
+| `crawl_signer_state_entries_dropped_total` | counter | | Holds, last requests and robots.txt copies left out of the state files to fit their [size bounds](config.md#state_file), counted at each write that leaves them out |
 | `crawl_signer_build_info` | gauge | `version` | Always `1`; the label names the running release |
 
 `crawl_signer_sign_total`, `crawl_signer_reloads_total` and `crawl_signer_state_writes_total` have both labels from

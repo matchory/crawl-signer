@@ -38,11 +38,32 @@ type Robots interface {
 }
 
 // Pacer spaces requests to an origin by its Crawl-delay, and holds them back
-// while it asked for a pause; *robots.Pacer implements it.
+// while it asked for a pause; Local adapts *robots.Pacer to it. A pacer that
+// keeps its state elsewhere can fail: a request it can't decide on is refused,
+// and the pacer, not the Server, logs and counts its failures, as a signing
+// backend does.
 type Pacer interface {
-	Pace(o robots.Origin) time.Duration
-	Hold(o robots.Origin, d time.Duration)
-	Held(o robots.Origin) time.Duration
+	Pace(ctx context.Context, o robots.Origin) (time.Duration, error)
+	Hold(ctx context.Context, o robots.Origin, d time.Duration) error
+	Held(ctx context.Context, o robots.Origin) (time.Duration, error)
+}
+
+// Local is a Pacer that keeps its state in this process, and never fails.
+func Local(p *robots.Pacer) Pacer { return local{p} }
+
+type local struct{ p *robots.Pacer }
+
+func (l local) Pace(_ context.Context, o robots.Origin) (time.Duration, error) {
+	return l.p.Pace(o), nil
+}
+
+func (l local) Hold(_ context.Context, o robots.Origin, d time.Duration) error {
+	l.p.Hold(o, d)
+	return nil
+}
+
+func (l local) Held(_ context.Context, o robots.Origin) (time.Duration, error) {
+	return l.p.Held(o), nil
 }
 
 // Signer returns the signature headers for a request; *sign.Signer
@@ -105,7 +126,7 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		case *extprocv3.ProcessingRequest_RequestHeaders:
 			resp, origin = s.requestHeaders(stream.Context(), req, r.RequestHeaders)
 		case *extprocv3.ProcessingRequest_ResponseHeaders:
-			resp = s.responseHeaders(origin, r.ResponseHeaders)
+			resp = s.responseHeaders(stream.Context(), origin, r.ResponseHeaders)
 		case *extprocv3.ProcessingRequest_RequestBody:
 			resp = &extprocv3.ProcessingResponse{
 				Response: &extprocv3.ProcessingResponse_RequestBody{
@@ -248,7 +269,11 @@ func (s *Server) decide(
 	// Before robots.txt: an origin that asked for a pause gets no request
 	// for a caller, not even the fetch of an expired robots.txt.
 	if !internal {
-		if wait := s.pacer.Held(origin); wait > 0 {
+		wait, err := s.pacer.Held(ctx, origin)
+		if err != nil {
+			return s.refusePacing(md), nil
+		}
+		if wait > 0 {
 			return s.refuse(md, http.StatusTooManyRequests, "retry-after", retryAfter(wait)), nil
 		}
 	}
@@ -278,7 +303,7 @@ func (s *Server) decide(
 		return s.refuse(md, http.StatusServiceUnavailable, "signing"), nil
 	}
 
-	if refusal := s.pace(md, internal, origin); refusal != nil {
+	if refusal := s.pace(ctx, md, internal, origin); refusal != nil {
 		return refusal, nil
 	}
 
@@ -304,6 +329,7 @@ func (s *Server) decide(
 // Refused, not held: waiting here would queue requests in crawl-signer.
 // crawl-signer's own fetches aren't paced.
 func (s *Server) pace(
+	ctx context.Context,
 	md map[string]any,
 	internal bool,
 	o robots.Origin,
@@ -312,11 +338,21 @@ func (s *Server) pace(
 		return nil
 	}
 
-	if wait := s.pacer.Pace(o); wait > 0 {
+	wait, err := s.pacer.Pace(ctx, o)
+	if err != nil {
+		return s.refusePacing(md)
+	}
+	if wait > 0 {
 		return s.refuse(md, http.StatusTooManyRequests, "crawl-delay", retryAfter(wait))
 	}
 
 	return nil
+}
+
+// refusePacing refuses a request the pacer couldn't decide on: it may be
+// held, or too soon, and crawl-signer fails closed.
+func (s *Server) refusePacing(md map[string]any) *extprocv3.ProcessingResponse {
+	return s.refuse(md, http.StatusServiceUnavailable, "pacing", retryAfter(time.Second))
 }
 
 // retryAfter is the Retry-After header for wait, in seconds rounded up.
@@ -330,12 +366,15 @@ func retryAfter(wait time.Duration) *corev3.HeaderValueOption {
 // Retry-After. It never changes or refuses the response: the origin has
 // answered.
 func (s *Server) responseHeaders(
+	ctx context.Context,
 	o *robots.Origin,
 	h *extprocv3.HttpHeaders,
 ) *extprocv3.ProcessingResponse {
 	if o != nil {
 		if d, ok := pause(h, s.now()); ok {
-			s.pacer.Hold(*o, d)
+			// A hold that failed can't refuse a response that has come; the
+			// pacer reports it.
+			_ = s.pacer.Hold(ctx, *o, d)
 		}
 	}
 

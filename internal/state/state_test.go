@@ -1,0 +1,296 @@
+package state
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/matchory/crawl-signer/internal/robots"
+)
+
+var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+const big = 1 << 30
+
+func open(t *testing.T, limit int64) (*Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.json")
+	s, err := Open(path, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s, path
+}
+
+func sample() File {
+	return File{
+		Clean:         true,
+		Written:       t0,
+		MaxCrawlDelay: 30 * time.Second,
+		RobotsAgent:   "ExampleBot",
+		CrawlSigner:   "dev",
+		Last:          map[string]time.Time{"example.com": t0.Add(-time.Second)},
+		Holds:         map[string]time.Time{"example.com": t0.Add(time.Minute)},
+		Copies: []robots.Copy{
+			{
+				Key:     "https://example.com",
+				Good:    true,
+				GoodAt:  t0,
+				BodyAt:  t0,
+				Expires: t0.Add(time.Hour),
+			},
+		},
+	}
+}
+
+func fileSize(t *testing.T, path string) int64 {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Size()
+}
+
+func TestRoundTrip(t *testing.T) {
+	s, path := open(t, big)
+	f := sample()
+	if dropped, err := s.Write(f); err != nil || dropped != 0 {
+		t.Fatalf("Write = %d, %v", dropped, err)
+	}
+	got, found, err := s.Read()
+	if err != nil || !found {
+		t.Fatalf("Read = found %v, %v", found, err)
+	}
+	f.Version = 1
+	if !reflect.DeepEqual(got, f) {
+		t.Errorf("got %+v, want %+v", got, f)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, want 0600", fi.Mode().Perm())
+	}
+}
+
+func TestReadMissing(t *testing.T) {
+	s, _ := open(t, big)
+	if _, found, err := s.Read(); found || err != nil {
+		t.Errorf("Read = found %v, %v", found, err)
+	}
+}
+
+func TestReadBad(t *testing.T) {
+	for name, body := range map[string]string{
+		"malformed": "{not json",
+		"version":   `{"version":2}`,
+		"size":      `{"version":1}` + strings.Repeat(" ", 12),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, path := open(t, 24)
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if name == "size" && len(body) != 25 {
+				t.Fatalf("test body is %d bytes", len(body))
+			}
+			_, found, err := s.Read()
+			if found || !errors.Is(err, ErrBad) {
+				t.Fatalf("Read = found %v, %v; want ErrBad", found, err)
+			}
+			if name == "version" && !strings.Contains(err.Error(), "format version 2") {
+				t.Errorf("message %q lacks the version", err)
+			}
+		})
+	}
+}
+
+func TestReadUnreadable(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		s, path := open(t, big)
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := s.Read()
+		if err == nil || errors.Is(err, ErrBad) {
+			t.Errorf("err = %v, want a non-ErrBad error", err)
+		}
+	})
+	t.Run("mode 0000", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads anything")
+		}
+		s, path := open(t, big)
+		if err := os.WriteFile(path, []byte(`{"version":1}`), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := s.Read()
+		if err == nil || errors.Is(err, ErrBad) {
+			t.Errorf("err = %v, want a non-ErrBad error", err)
+		}
+	})
+}
+
+func TestWriteKeepsTheOldFileOnFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	s, path := open(t, big)
+	f := sample()
+	if _, err := s.Write(f); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	g := sample()
+	g.RobotsAgent = "Other"
+	if _, err := s.Write(g); err == nil {
+		t.Fatal("Write succeeded in a read-only directory")
+	}
+	got, found, err := s.Read()
+	if err != nil || !found || got.RobotsAgent != "ExampleBot" {
+		t.Errorf("Read = %+v, %v, %v; want the first file", got, found, err)
+	}
+}
+
+func TestLock(t *testing.T) {
+	s, path := open(t, big)
+	if _, err := Open(path, big); err == nil || !strings.Contains(err.Error(), "lock") {
+		t.Fatalf("second Open = %v, want a lock error", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(path, big)
+	if err != nil {
+		t.Fatalf("Open after Close: %v", err)
+	}
+	_ = s2.Close()
+}
+
+func TestStaleLockFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path, big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+}
+
+func TestStaleTemporaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	stale := []string{path + ".tmp-1", path + ".tmp-2"}
+	other := filepath.Join(dir, "other.tmp-1")
+	for _, p := range append(stale, other) {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := Open(path, big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for _, p := range stale {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s survived Open: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("another file was removed: %v", err)
+	}
+}
+
+func TestWriteFits(t *testing.T) {
+	mk := func() File {
+		f := sample()
+		f.Last = map[string]time.Time{"a.example": t0, "b.example": t0, "c.example": t0}
+		f.Holds = map[string]time.Time{
+			"a.example": t0.Add(3 * time.Minute),
+			"b.example": t0.Add(1 * time.Minute),
+			"c.example": t0.Add(2 * time.Minute),
+		}
+		f.Copies = nil
+		for _, k := range []string{"1", "2", "3", "4"} {
+			f.Copies = append(
+				f.Copies,
+				robots.Copy{
+					Key:     "https://" + k + ".example",
+					Good:    true,
+					GoodAt:  t0,
+					BodyAt:  t0,
+					Expires: t0,
+				},
+			)
+		}
+		return f
+	}
+	sizeOf := func(f File) int64 {
+		s, path := open(t, big)
+		if _, err := s.Write(f); err != nil {
+			t.Fatal(err)
+		}
+		return fileSize(t, path)
+	}
+	full := sizeOf(mk())
+	noCopies := mk()
+	noCopies.Copies = nil
+	withoutCopies := sizeOf(noCopies)
+	noLast := noCopies
+	noLast.Last = nil
+	noLast.Clean = false
+	withoutLast := sizeOf(noLast)
+	oneCopy := (full - withoutCopies) / 4
+
+	check := func(name string, limit int64, wantDropped int, check func(File)) {
+		t.Run(name, func(t *testing.T) {
+			s, path := open(t, limit)
+			in := mk()
+			dropped, err := s.Write(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dropped != wantDropped {
+				t.Errorf("dropped = %d, want %d", dropped, wantDropped)
+			}
+			if n := fileSize(t, path); n > limit {
+				t.Errorf("file is %d bytes, limit %d", n, limit)
+			}
+			if !reflect.DeepEqual(in, mk()) {
+				t.Error("Write changed the caller's File")
+			}
+			got, _, err := s.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(got)
+		})
+	}
+	check("copies oldest first", full-oneCopy-1, 2, func(g File) {
+		if !g.Clean || len(g.Copies) != 2 || g.Copies[0].Key != "https://3.example" ||
+			len(g.Last) != 3 ||
+			len(g.Holds) != 3 {
+			t.Errorf("got %d copies (first %v), clean %v", len(g.Copies), g.Copies, g.Clean)
+		}
+	})
+	check("last goes whole", withoutCopies-1, 4+3, func(g File) {
+		if g.Clean || len(g.Last) != 0 || len(g.Copies) != 0 || len(g.Holds) != 3 {
+			t.Errorf("got %+v", g)
+		}
+	})
+	check("holds ending soonest first", withoutLast-1, 4+3+1, func(g File) {
+		if _, ok := g.Holds["b.example"]; ok || len(g.Holds) != 2 || g.Clean {
+			t.Errorf("holds %v, clean %v", g.Holds, g.Clean)
+		}
+	})
+}

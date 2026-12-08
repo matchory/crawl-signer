@@ -370,18 +370,20 @@ filesystem. Only crawl-signer may write the file, the lock file and their direct
 crawl-signer writes the file:
 
 - at startup, with what it just restored, but without the last requests;
-- while it runs, every 10 seconds if a hold changed, and once a minute if only robots.txt copies did, again without
-  the last requests;
-- at shutdown, after the last request has been answered or 10 seconds have passed, with the last requests. This is
-  the only clean snapshot.
+- while it runs, every 10 seconds if a hold was added or lengthened, and once a minute if robots.txt copies changed,
+  again without the last requests. A write for a hold alone carries the copies of the last write that took them;
+- at shutdown, after the last request has been answered or 10 seconds have passed, with the last requests and the
+  time from which that run paced the origins it had none for. This is the only clean snapshot.
 
 At startup, it restores:
 
 - the holds, from any snapshot, each capped at [`max_retry_after_seconds`](#max_retry_after_seconds) from the start;
 - the last requests, only from a clean snapshot written less than
   [`max_crawl_delay_seconds`](#max_crawl_delay_seconds) before the start. An older one can predate a run without the
-  file, whose requests it doesn't hold, and its last requests are past the cap anyway. If the snapshot was written
-  under a lower `max_crawl_delay_seconds`, the origins absent from it are paced as after a start without the file;
+  file, whose requests it doesn't hold, and its last requests are past the cap anyway. An origin absent from it
+  waits from when that run started pacing such origins, or from the cap before the start if that is later: a run
+  that started after a crash and stopped within the cap passes its start on. If the snapshot was written under a lower `max_crawl_delay_seconds`, the origins absent from
+  it are paced as after a start without the file;
 - the robots.txt copies, only if the snapshot was written by the same crawl-signer version for the same
   [`robots_agent`](#robots_agent). They keep the times of their fetch, and the least recently used are dropped past
   [`robots_cache_bytes`](#robots_cache_bytes).
@@ -414,8 +416,9 @@ file is then renamed over `state_file`, so a reader finds the old snapshot or th
 that fails while crawl-signer runs is logged as `state_file not written; the next tick tries again` and doesn't stop
 it. One that fails at shutdown is logged as `state_file not written at shutdown; the next start restores no pacing`.
 One whose new file is in place, but whose directory couldn't be synced, is logged as
-`state_file written at shutdown, but a power loss may undo it`. All of these count in
-[`crawl_signer_state_writes_total`](metrics.md).
+`state_file written, but a power loss may undo it`, or `state_file written at shutdown, …` at shutdown; at startup it
+stops crawl-signer, as a power loss could bring back a clean snapshot older than the run. All of these count as
+`error` in [`crawl_signer_state_writes_total`](metrics.md).
 
 The shutdown write comes after the last requests are answered or 10 seconds have passed. A supervisor that kills
 crawl-signer before then leaves the file as after a crash, so its stop timeout must exceed 10 seconds plus the

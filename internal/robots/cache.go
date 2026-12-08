@@ -403,7 +403,8 @@ func (c *Cache) Snapshot() []Copy {
 // fetch can have produced, so that a copy can't outlive what the cache would
 // have given it. Of two copies of one origin the later wins. written is when
 // the copies were taken: if it is later than now, the clock has gone back
-// since, and every copy's times go back as far. The zero time shifts nothing.
+// since, and every copy's times go back as far. A written of zero time
+// shifts nothing, and a copy's zero time stays zero.
 func (c *Cache) Restore(copies []Copy, written time.Time) int {
 	now := c.now()
 	var back time.Duration
@@ -428,10 +429,10 @@ func (c *Cache) Restore(copies []Copy, written time.Time) int {
 		}
 		e := &entry{
 			key: key, rules: rules, etag: cp.ETag, good: cp.Good,
-			goodAt: earlierOf(cp.GoodAt.Add(-back), now),
-			bodyAt: earlierOf(cp.BodyAt.Add(-back), now),
+			goodAt: earlierOf(shifted(cp.GoodAt, back), now),
+			bodyAt: earlierOf(shifted(cp.BodyAt, back), now),
 			maxAge: cp.MaxAge, hasMaxAge: cp.HasMaxAge, allowAll: cp.AllowAll,
-			expires:  earlierOf(cp.Expires.Add(-back), now.Add(maxTTL)),
+			expires:  earlierOf(shifted(cp.Expires, back), now.Add(maxTTL)),
 			failures: max(cp.Failures, 0),
 		}
 		if old, ok := c.entries[key]; ok {
@@ -448,6 +449,16 @@ func (c *Cache) Restore(copies []Copy, written time.Time) int {
 		c.bytes -= old.size()
 	}
 	return len(c.entries)
+}
+
+// shifted moves t back by back. The zero time means never and stays, and
+// nothing goes before the Unix epoch: a year before 0 can't be written to the
+// next state file, and a copy that old is past any use anyway.
+func shifted(t time.Time, back time.Duration) time.Time {
+	if t.IsZero() {
+		return t
+	}
+	return laterOf(t.Add(-back), time.Unix(0, 0))
 }
 
 // refresh fetches o's robots.txt into the cache and returns its entry.

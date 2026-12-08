@@ -178,7 +178,7 @@ func TestStateCrashRestart(t *testing.T) {
 	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
 	cfg := stateConfig(t)
 	a := crawled(t, cfg, clk)
-	a.st.tick(clk.now())
+	a.st.tick()
 	clk.advance(10 * time.Second)
 	a.st.release()
 
@@ -196,6 +196,31 @@ func TestStateCrashRestart(t *testing.T) {
 		}
 	}
 	noFetch(t, b)
+}
+
+// Guards: C2
+// A run that paced from its own start, after a crash, and stopped cleanly
+// within the cap passes that on: the next start doesn't take an origin it
+// let nothing through to as free, though its last request was a moment
+// before the crash.
+func TestStateQuickRestarts(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := crawled(t, cfg, clk)
+	a.st.tick()
+	a.st.release()
+
+	clk.advance(time.Second)
+	b := boot(t, cfg, clk)
+	clk.advance(4 * time.Second)
+	b.st.shutdown(clk.now())
+
+	clk.advance(time.Second)
+	c := boot(t, cfg, clk)
+	t.Cleanup(func() { c.st.shutdown(clk.now()) })
+	if d := c.pacer.Pace(paced); d != 25*time.Second {
+		t.Errorf("%v waits %v, want the 25 s left of its Crawl-delay from the run before", paced, d)
+	}
 }
 
 // Guards: C2
@@ -436,7 +461,7 @@ func TestStateCopiesDropped(t *testing.T) {
 	}
 }
 
-// A tick writes a changed hold at once, changed copies alone at most once a
+// A tick writes a changed hold at once, changed copies at most once a
 // minute, and nothing when nothing changed; its files are never clean and
 // carry no pacing.
 func TestStateTick(t *testing.T) {
@@ -457,13 +482,14 @@ func TestStateTick(t *testing.T) {
 
 	before := stat()
 	clk.advance(2 * time.Minute)
-	a.st.tick(clk.now())
+	a.st.tick()
 	if written(before) {
 		t.Error("written with nothing changed")
 	}
 
 	a.pacer.Hold(held, time.Hour)
-	a.st.tick(clk.now())
+	a.cache.Check(context.Background(), other, "/")
+	a.st.tick()
 	if !written(before) {
 		t.Fatal("a new hold not written")
 	}
@@ -476,18 +502,79 @@ func TestStateTick(t *testing.T) {
 	a.cache.Check(context.Background(), paced, "/")
 	a.pacer.Pace(paced)
 	clk.advance(30 * time.Second)
-	a.st.tick(clk.now())
+	a.st.tick()
 	if written(before) {
 		t.Error("a changed copy written within a minute of the last write")
 	}
 	clk.advance(31 * time.Second)
-	a.st.tick(clk.now())
+	a.st.tick()
 	if !written(before) {
 		t.Fatal("a changed copy not written after a minute")
 	}
 	f = readFile(t, cfg.StateFile)
 	if f["clean"] != false || f["last"] != nil || f["copies"] == nil {
 		t.Errorf("periodic file %v", f)
+	}
+}
+
+// A hold that has only ended writes nothing, and a write for a new hold
+// alone reuses the copies of the last write that had them.
+func TestStateTickHoldsAlone(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := boot(t, cfg, clk)
+	t.Cleanup(func() { a.st.shutdown(clk.now()) })
+	clk.advance(2 * time.Minute)
+	a.pacer.Hold(held, 20*time.Second)
+	a.cache.Check(context.Background(), other, "/")
+	a.st.tick()
+	before, err := os.Stat(cfg.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	clk.advance(30 * time.Second)
+	a.cache.Check(context.Background(), paced, "/")
+	a.st.tick()
+	if after, _ := os.Stat(cfg.StateFile); !os.SameFile(before, after) {
+		t.Error("written for a hold that only ended")
+	}
+
+	a.pacer.Hold(paced, time.Hour)
+	a.st.tick()
+	f := readFile(t, cfg.StateFile)
+	if holds, _ := f["holds"].(map[string]any); holds["https://paced.example"] == nil {
+		t.Fatalf("new hold missing: %v", f)
+	}
+	if copies, _ := f["copies"].([]any); len(copies) != 1 {
+		t.Errorf("copies %v, want only the one written a minute ago", copies)
+	}
+}
+
+// A periodic write whose directory sync alone fails has replaced the file:
+// it is logged as written, and the next tick doesn't write it again.
+func TestStateTickNotDurable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads anything")
+	}
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	a := boot(t, cfg, clk)
+	dir := filepath.Dir(cfg.StateFile)
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	out := captureLog(t)
+	a.pacer.Hold(held, time.Hour)
+	a.st.tick()
+	a.st.tick()
+	a.st.release()
+	if strings.Contains(out.String(), "not written") {
+		t.Errorf("logged %s", out)
+	}
+	if n := strings.Count(out.String(), "power loss may undo it"); n != 1 {
+		t.Errorf("%d warnings of the failed sync, want 1: %s", n, out)
 	}
 }
 

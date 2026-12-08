@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"time"
 
 	"github.com/matchory/crawl-signer/internal/config"
@@ -33,10 +32,13 @@ type persister struct {
 	agent string
 	// What the state file's pacing is read against.
 	maxDelay time.Duration
-	// What the last write that succeeded held, so a tick writes only for a
-	// change.
+	now      func() time.Time
+	// What the last write that replaced the file held, so a tick writes only
+	// for a change, and a write for a hold alone reuses the copies instead of
+	// taking the cache's lock for a snapshot of them.
 	holds      map[string]time.Time
 	generation uint64
+	copies     []robots.Copy
 	copiesAt   time.Time
 }
 
@@ -64,6 +66,7 @@ func openState(
 		path:     cfg.StateFile,
 		agent:    cfg.RobotsAgent,
 		maxDelay: time.Duration(cfg.MaxCrawlDelaySeconds) * time.Second,
+		now:      now,
 	}
 
 	f, found, err := store.Read()
@@ -78,8 +81,9 @@ func openState(
 	}
 
 	// Replaces a clean snapshot, so a crash before the next write can't
-	// restore pacing older than this run's requests.
-	if err := p.write(now(), false); err != nil {
+	// restore pacing older than this run's requests. Not durable is not
+	// enough: a power loss could bring the clean snapshot back.
+	if err := p.write(now(), false, true); err != nil {
 		p.release()
 		return nil, fmt.Errorf("state_file %s: %w", cfg.StateFile, err)
 	}
@@ -88,7 +92,8 @@ func openState(
 
 // restore takes up f: holds always, as they only make crawl-signer more
 // cautious; pacing only from a recent clean snapshot, which has every request
-// let through; copies only if parsed as this crawl-signer would parse them.
+// let through, and from when its run paced the origins it has none for;
+// copies only if parsed as this crawl-signer would parse them.
 func (p *persister) restore(f state.File, now time.Time) {
 	paced, reason := 0, ""
 	switch {
@@ -100,10 +105,10 @@ func (p *persister) restore(f state.File, now time.Time) {
 		reason = "older than max_crawl_delay_seconds"
 	case f.MaxCrawlDelay < p.maxDelay:
 		// An origin the old cap forgot may be within the new one.
-		paced = p.pacer.RestoreLast(f.Last, false)
+		paced = p.pacer.RestoreLast(f.Last, time.Time{})
 		reason = "written under a lower max_crawl_delay_seconds"
 	default:
-		paced = p.pacer.RestoreLast(f.Last, true)
+		paced = p.pacer.RestoreLast(f.Last, f.Unseen)
 	}
 	holds := p.pacer.RestoreHolds(f.Holds)
 
@@ -121,19 +126,34 @@ func (p *persister) restore(f state.File, now time.Time) {
 	slog.Info("state restored", attrs...)
 }
 
-// tick is the periodic write, when due: for a changed hold at once, for
-// changed copies alone once copiesEvery has passed since copies were last
-// written.
-func (p *persister) tick(now time.Time) {
-	holds := p.pacer.Holds()
+// tick is the periodic write, when due: for a new or longer hold at once, for
+// changed copies once copiesEvery has passed since copies were last written.
+// A hold that has only ended is no change: the file's copy of it has ended
+// too.
+func (p *persister) tick() {
+	now := p.now()
 	copies := p.cache.Generation() != p.generation && now.Sub(p.copiesAt) >= copiesEvery
-	if maps.Equal(holds, p.holds) && !copies {
+	if !copies && !newHold(p.pacer.Holds(), p.holds) {
 		return
 	}
-	if err := p.write(now, false); err != nil {
+	err := p.write(now, false, copies)
+	switch {
+	case errors.Is(err, state.ErrNotDurable):
+		slog.Warn("state_file written, but a power loss may undo it", "path", p.path, "err", err)
+	case err != nil:
 		slog.Error("state_file not written; the next tick tries again",
 			"path", p.path, "err", err)
 	}
+}
+
+// newHold says whether holds has a hold that written lacks or ends earlier.
+func newHold(holds, written map[string]time.Time) bool {
+	for k, t := range holds {
+		if w, ok := written[k]; !ok || !w.Equal(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // start ticks every stateUnit from a goroutine of its own, off the request path,
@@ -156,8 +176,8 @@ func (p *persister) start(ctx context.Context) func(clean bool) {
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-t.C:
-				p.tick(now)
+			case <-t.C:
+				p.tick()
 			}
 		}
 	}()
@@ -170,7 +190,7 @@ func (p *persister) start(ctx context.Context) func(clean bool) {
 		cancel()
 		<-done
 		if clean {
-			p.shutdown(time.Now())
+			p.shutdown(p.now())
 		} else {
 			p.release()
 		}
@@ -182,7 +202,7 @@ func (p *persister) shutdown(now time.Time) {
 	// A handler still running after a forced stop can then let no request
 	// out that the snapshot misses.
 	p.pacer.Close()
-	err := p.write(now, true)
+	err := p.write(now, true, true)
 	switch {
 	case errors.Is(err, state.ErrNotDurable):
 		slog.Warn("state_file written at shutdown, but a power loss may undo it",
@@ -204,11 +224,17 @@ func (p *persister) release() {
 }
 
 // write replaces the file with a snapshot of the cache and the pacer;
-// pacing only in a clean one, as only a clean one's pacing is read.
-func (p *persister) write(now time.Time, clean bool) error {
+// pacing only in a clean one, as only a clean one's pacing is read. Without
+// copies, it writes the copies of the last write that had them. An error
+// wrapping state.ErrNotDurable has replaced the file all the same.
+func (p *persister) write(now time.Time, clean, copies bool) error {
 	holds := p.pacer.Holds()
-	// Before the copies are taken, so a change meanwhile is written next.
-	generation := p.cache.Generation()
+	generation, snapshot := p.generation, p.copies
+	if copies {
+		// Before the copies are taken, so a change meanwhile is written next.
+		generation = p.cache.Generation()
+		snapshot = p.cache.Snapshot()
+	}
 	f := state.File{
 		Clean:         clean,
 		Written:       now,
@@ -216,20 +242,23 @@ func (p *persister) write(now time.Time, clean bool) error {
 		RobotsAgent:   p.agent,
 		CrawlSigner:   version,
 		Holds:         holds,
-		Copies:        p.cache.Snapshot(),
+		Copies:        snapshot,
 	}
 	if clean {
-		f.Last = p.pacer.Last()
+		f.Last, f.Unseen = p.pacer.Last(), p.pacer.Unseen()
 	}
 	dropped, err := p.store.Write(f)
 	p.m.StateWrite(err == nil)
-	if err != nil {
+	if err != nil && !errors.Is(err, state.ErrNotDurable) {
 		return err
 	}
 	if dropped > 0 {
 		p.m.StateDropped(dropped)
 		slog.Warn("state_file left out entries to fit its size bound", "dropped", dropped)
 	}
-	p.holds, p.generation, p.copiesAt = holds, generation, now
-	return nil
+	p.holds = holds
+	if copies {
+		p.generation, p.copies, p.copiesAt = generation, snapshot, now
+	}
+	return err
 }

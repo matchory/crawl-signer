@@ -24,15 +24,18 @@ const Version = 1
 
 // File is a snapshot.
 type File struct {
-	Version       int                  `json:"version"`
-	Clean         bool                 `json:"clean"`
-	Written       time.Time            `json:"written"`
-	MaxCrawlDelay time.Duration        `json:"max_crawl_delay"`
-	RobotsAgent   string               `json:"robots_agent"`
-	CrawlSigner   string               `json:"crawl_signer_version"`
-	Last          map[string]time.Time `json:"last,omitempty"`
-	Holds         map[string]time.Time `json:"holds,omitempty"`
-	Copies        []robots.Copy        `json:"copies,omitempty"`
+	Version       int           `json:"version"`
+	Clean         bool          `json:"clean"`
+	Written       time.Time     `json:"written"`
+	MaxCrawlDelay time.Duration `json:"max_crawl_delay"`
+	RobotsAgent   string        `json:"robots_agent"`
+	CrawlSigner   string        `json:"crawl_signer_version"`
+	// Unseen is when the writing run took an origin absent from Last to have
+	// had its last request; with Last, only in a clean snapshot.
+	Unseen time.Time            `json:"unseen"`
+	Last   map[string]time.Time `json:"last,omitempty"`
+	Holds  map[string]time.Time `json:"holds,omitempty"`
+	Copies []robots.Copy        `json:"copies,omitempty"`
 }
 
 // ErrBad wraps every reason a file's contents are ignored.
@@ -156,6 +159,7 @@ func decode(r io.Reader) (File, error) {
 		"max_crawl_delay":      &f.MaxCrawlDelay,
 		"robots_agent":         &f.RobotsAgent,
 		"crawl_signer_version": &f.CrawlSigner,
+		"unseen":               &f.Unseen,
 	}
 	for dec.More() {
 		t, err := dec.Token()

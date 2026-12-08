@@ -2,6 +2,7 @@ package robots
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
@@ -1070,6 +1071,32 @@ func TestCacheRestoreClockBack(t *testing.T) {
 		)
 		if e, _ := c.lookup("https://a.com"); !e.goodAt.Equal(at) || !e.expires.Equal(at) {
 			t.Errorf("written %v: goodAt %v, expires %v, want %v", w, e.goodAt, e.expires, at)
+		}
+	}
+}
+
+// A clock set back by decades, as by a reset RTC, leaves a copy's never
+// (the zero time) as never, and every time one the next state file can hold:
+// otherwise every later write, the startup one included, would fail.
+func TestCacheRestoreClockBackFar(t *testing.T) {
+	clk := newClock()
+	c := NewCache(newFake(body("")), agent, 1<<20, clk.now)
+	written := clk.now().Add(200 * 365 * 24 * time.Hour)
+	c.Restore([]Copy{
+		{Key: "https://never.example", AllowAll: true, Failures: 1, Expires: written},
+		{
+			Key: "https://old.example", Good: true, AllowAll: true,
+			GoodAt:  time.Date(1, 1, 2, 0, 0, 0, 0, time.UTC),
+			BodyAt:  time.Date(1, 1, 2, 0, 0, 0, 0, time.UTC),
+			Expires: written,
+		},
+	}, written)
+	if e, _ := c.lookup("https://never.example"); !e.goodAt.IsZero() || !e.bodyAt.IsZero() {
+		t.Errorf("never: goodAt %v, bodyAt %v, want both zero", e.goodAt, e.bodyAt)
+	}
+	for _, cp := range c.Snapshot() {
+		if _, err := json.Marshal(cp); err != nil {
+			t.Errorf("%s: %v", cp.Key, err)
 		}
 	}
 }

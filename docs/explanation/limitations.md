@@ -115,7 +115,9 @@ restores depends on how the last run ended:
   `/robots.txt` request waits the cap from its last request.
 - A clean snapshot written `max_crawl_delay_seconds` or more before the start restores no pacing. It can predate a
   run without the file, whose requests it doesn't hold. The startup log says
-  `pacing="older than max_crawl_delay_seconds"`.
+  `pacing="older than max_crawl_delay_seconds"`. A run without the file that stopped less than that before the start
+  is just as unknown, and the snapshot before it is restored: an origin that run sent a request to can get the next
+  one before its delay has passed. Don't run crawl-signer without `state_file` between two runs with it.
 - After a crash, a `SIGKILL` or a power loss, holds recorded in the last 10 seconds before it are lost. So are
   robots.txt copies fetched in the last 70 seconds, which are fetched again. Pacing isn't restored: every origin
   waits its `Crawl-delay` from the start, as without the file. The same applies when crawl-signer stops on an error of

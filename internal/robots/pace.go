@@ -23,7 +23,7 @@ type Pacer struct {
 	now     func() time.Time
 	// When an origin absent from last is taken to have had its last request:
 	// the start, as nothing is known of the requests before it, unless
-	// RestoreLast knows there were none within the cap.
+	// RestoreLast knows an earlier time.
 	unseen time.Time
 
 	mu        sync.Mutex
@@ -159,46 +159,58 @@ func (p *Pacer) Last() map[string]time.Time {
 // RestoreHolds takes up the holds of an earlier run, as Holds returned them.
 // A hold is capped at maxHold, and a key that is no http or https origin is
 // dropped. Of two keys for one origin the later time wins. It returns how
-// many holds it took up.
+// many origins it took up a hold for.
 func (p *Pacer) RestoreHolds(until map[string]time.Time) int {
 	now := p.now()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	n := 0
+	taken := map[string]bool{}
 	for k, t := range until {
 		if key, ok := restoredKey(k); ok && now.Before(t) {
 			p.until[key] = laterOf(p.until[key], earlierOf(t, now.Add(p.maxHold)))
-			n++
+			taken[key] = true
 		}
 	}
-	return n
+	return len(taken)
+}
+
+// Unseen returns when an origin absent from Last is taken to have had its
+// last request.
+func (p *Pacer) Unseen() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.unseen
 }
 
 // RestoreLast takes up the last requests of an earlier run, as Last returned
 // them. A time in the future is taken as now, and a key that is no http or
 // https origin is dropped. Of two keys for one origin the later time wins.
-// fresh says that an origin absent from last had no request within the cap,
-// so the start-time rule no longer applies to it. A restored origin whose
-// Crawl-delay Pace doesn't know waits the cap from its last request. It
-// returns how many last requests it took up.
-func (p *Pacer) RestoreLast(last map[string]time.Time, fresh bool) int {
+// unseen is the earlier run's Unseen, when last holds every request that run
+// let through: an origin absent from last then waits from unseen, or from the
+// cap ago if that is later, instead of from the start. The zero time leaves
+// the start-time rule as it is. A restored origin whose Crawl-delay Pace
+// doesn't know waits the cap from its last request. It returns how many
+// origins it took up a last request for.
+func (p *Pacer) RestoreLast(last map[string]time.Time, unseen time.Time) int {
 	now := p.now()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if fresh {
-		p.unseen = now.Add(-p.max)
+	if !unseen.IsZero() {
+		// The earlier run may itself have paced from its start, which a
+		// restart within the cap doesn't put behind it.
+		p.unseen = earlierOf(laterOf(unseen, now.Add(-p.max)), p.unseen)
 	}
-	n := 0
+	taken := map[string]bool{}
 	for k, t := range last {
 		if key, ok := restoredKey(k); ok {
 			p.last[key] = laterOf(p.last[key], earlierOf(t, now))
 			p.restored[key] = true
-			n++
+			taken[key] = true
 		}
 	}
-	return n
+	return len(taken)
 }
 
 // Close makes Pace refuse every request from now on, so that nothing it lets

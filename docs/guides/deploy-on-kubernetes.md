@@ -108,7 +108,10 @@ Delete `caller`, `stranger`, `web` and the `web` Service when you're done.
   crawl-signers would each pace the same origins. A rollout or a node failure refuses requests until the new pod is
   ready. A rollout stops the old pod before the new one starts, so the new one restores its pacing from the
   [state file](../explanation/limitations.md#restarts). After a node failure, the new pod restores the holds and
-  robots.txt copies from the last periodic write, but the pacing starts again. Don't swap the claim for an
+  robots.txt copies from the last periodic write, but the pacing starts again. It can only start once the volume is
+  detached from the failed node: with a `ReadWriteOnce` claim, Kubernetes waits about 6 minutes for that and reports
+  a `Multi-Attach error` meanwhile, or until you delete the old pod with `--force` or taint the node
+  `node.kubernetes.io/out-of-service`. Don't swap the claim for an
   `emptyDir`: that is gone with the pod, so every rollout would start the pacing again and forget the pauses. For more
   than one pod, give each its own Deployment and Service and put [a front Envoy](run-several-gateways.md) before them.
 - **A new key needs a new pod, unless crawl-signer reloads by itself.** The image has no shell to send `SIGHUP`

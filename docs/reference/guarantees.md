@@ -72,8 +72,10 @@ request to an origin whose robots.txt isn't cached has no known delay, so that f
 
 With `state_file`, holds outlast every restart. crawl-signer writes them to the file within 10 seconds of a change and
 at shutdown, so a crash loses only the holds recorded after the last write. The last request per origin is written
-only at a clean shutdown, after crawl-signer has stopped letting requests through. After a clean restart, pacing
-continues where it stopped. After a crash, a start that failed, or without the file, the start-time rule applies to
+only at a clean shutdown, after crawl-signer has stopped letting requests through, with when that run's start-time
+rule began. After a clean restart, pacing continues where it stopped, a start-time rule still running included. A
+run without the file between two with it is unknown to the second, whose origins that run sent a request to can then
+be paced too early. After a crash, a start that failed, or without the file, the start-time rule applies to
 every origin. After a clean restart under a higher `max_crawl_delay_seconds` than the file was written under, the
 last requests in it apply, and the start-time rule applies to the origins absent from it: the lower cap had forgotten
 them, though their last request can be within the higher one. A last request in the file that lies in the future is

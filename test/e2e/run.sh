@@ -521,14 +521,31 @@ robots_fetches_zero() {
     ! grep -Eq '^crawl_signer_robots_fetch_total(\{.*\})? [1-9]' <<<"${metrics}"
 }
 
+# reaches_origin URL [CURL ARGS...]: a request for URL reaches the origin, at
+# once or within 40 seconds: a Crawl-delay or a hold from earlier checks may
+# refuse it first, and a refused request changes nothing.
+reaches_origin() {
+  for _ in $(seq 40); do
+    fetch "$@"
+    [[ -z ${refusal} && ${status} != 000 && ! ${status} =~ ^5 ]] && return
+    sleep 1
+  done
+  return 1
+}
+
 # run_down_check: crawl-signer itself stops, and starts again: with a signal
 # it handles, which writes its state file, and with SIGKILL, which leaves the
 # last periodic snapshot.
 run_down_check() {
-  # slow.test's last request and busy.test's hold are what the state file keeps.
+  # slow.test's last request and busy.test's hold are what the state file
+  # keeps, so both must reach the origin now. The checks before may have
+  # left slow.test's Crawl-delay or busy.test's hold running. A request to
+  # busy.test also fetches its robots.txt again, which SIGUSR1 made due:
+  # refused, it would leave the copy due, to be fetched after the restart.
   wait_out_start
-  fetch http://slow.test/page
-  fetch 'http://busy.test/page?busy' -H 'X-Crawl-Scheme: http'
+  check "before the stop, a request to slow.test goes through" reaches_origin http://slow.test/page
+  check "before the stop, busy.test asks for a pause" \
+    reaches_origin 'http://busy.test/page?busy' -H 'X-Crawl-Scheme: http'
   busy_at=$(date +%s)
   sleep 10
 

@@ -242,11 +242,12 @@ start() {
   exit 1
 }
 
-# wait_out_start: waits until slow.test's Crawl-delay of 30 seconds has
-# passed since crawl-signer started. Until then crawl-signer refuses the
-# first request to it, as it may have sent one before a restart.
+# wait_out_start [since]: waits until slow.test's Crawl-delay of 30 seconds has
+# passed since crawl-signer started, or since the epoch second given. Until
+# then crawl-signer refuses the first request to it, as it may have sent one
+# before a restart.
 wait_out_start() {
-  local left=$((started + 31 - $(date +%s)))
+  local left=$((${1:-${started}} + 31 - $(date +%s)))
   ((left <= 0)) || sleep "${left}"
 }
 
@@ -555,8 +556,7 @@ run_down_check() {
   # the holds but no last requests, so a Crawl-delay counts from its start.
   # A request during the first hold is refused and leaves it as it is, so wait
   # it out: the kill then finds a fresh hold of 30 seconds in the snapshot.
-  local left=$((busy_at + 31 - $(date +%s)))
-  ((left <= 0)) || sleep "${left}"
+  wait_out_start "${busy_at}"
   fetch 'http://busy.test/page?busy' -H 'X-Crawl-Scheme: http'
   sleep 11 # A snapshot is written within 10 seconds of a hold changing.
   compose kill signer >/dev/null

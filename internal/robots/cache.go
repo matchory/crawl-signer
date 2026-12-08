@@ -388,6 +388,7 @@ func (c *Cache) Snapshot() []Copy {
 			HasMaxAge: e.hasMaxAge, AllowAll: e.allowAll, Expires: e.expires,
 			Failures: e.failures,
 		}
+		cp.Rules = make([]Rule, 0, len(e.rules.rules))
 		for _, r := range e.rules.rules {
 			cp.Rules = append(cp.Rules, Rule{Pattern: r.pattern, Allow: r.allow})
 		}

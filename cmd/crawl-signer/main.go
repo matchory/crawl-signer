@@ -297,7 +297,7 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	if err != nil {
 		return err
 	}
-	stopState := st.start(ctx, stateUnit)
+	stopState := st.start(ctx)
 	// On every return but the graceful one, which writes clean first, the
 	// file is left as after a crash.
 	defer stopState(false)

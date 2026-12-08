@@ -36,6 +36,13 @@ const (
 	resultError = "error"
 )
 
+func result(ok bool) string {
+	if ok {
+		return resultOK
+	}
+	return resultError
+}
+
 // Verdicts are the values of requests_total's verdict label, each present
 // from the start so an alert's rate() sees the first one.
 var Verdicts = []string{
@@ -119,20 +126,12 @@ func (m *Metrics) BuildInfo(version string) {
 
 // Reload counts one reload of the keys, by whether the new keys now sign.
 func (m *Metrics) Reload(ok bool) {
-	result := resultError
-	if ok {
-		result = resultOK
-	}
-	m.reloads.WithLabelValues(result).Inc()
+	m.reloads.WithLabelValues(result(ok)).Inc()
 }
 
 // StateWrite counts one write of the state file, by whether it succeeded.
 func (m *Metrics) StateWrite(ok bool) {
-	result := resultError
-	if ok {
-		result = resultOK
-	}
-	m.stateWrites.WithLabelValues(result).Inc()
+	m.stateWrites.WithLabelValues(result(ok)).Inc()
 }
 
 // StateDropped counts n entries a write left out of the state file to fit
@@ -210,10 +209,6 @@ func (w backend) Sign(ctx context.Context, msg []byte) ([]byte, error) {
 	start := time.Now()
 	sig, err := w.b.Sign(ctx, msg)
 	w.m.signSeconds.Observe(time.Since(start).Seconds())
-	result := resultOK
-	if err != nil {
-		result = resultError
-	}
-	w.m.signs.WithLabelValues(result).Inc()
+	w.m.signs.WithLabelValues(result(err == nil)).Inc()
 	return sig, err
 }

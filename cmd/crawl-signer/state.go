@@ -15,8 +15,8 @@ import (
 )
 
 // stateUnit is how often the state file is written while crawl-signer
-// runs, at most; tests shorten it.
-var stateUnit = 10 * time.Second
+// runs, at most.
+const stateUnit = 10 * time.Second
 
 // copiesEvery is the least time between two writes for changed copies
 // alone: with a large cache, a write every tick would be megabytes a
@@ -28,8 +28,11 @@ type persister struct {
 	store *state.Store
 	cache *robots.Cache
 	pacer *robots.Pacer
-	cfg   config.Config
 	m     *metrics.Metrics
+	path  string
+	agent string
+	// What the state file's pacing is read against.
+	maxDelay time.Duration
 	// What the last write that succeeded held, so a tick writes only for a
 	// change.
 	holds      map[string]time.Time
@@ -53,7 +56,15 @@ func openState(
 	if err != nil {
 		return nil, fmt.Errorf("state_file %s: %w", cfg.StateFile, err)
 	}
-	p := &persister{store: store, cache: cache, pacer: pacer, cfg: cfg, m: m}
+	p := &persister{
+		store:    store,
+		cache:    cache,
+		pacer:    pacer,
+		m:        m,
+		path:     cfg.StateFile,
+		agent:    cfg.RobotsAgent,
+		maxDelay: time.Duration(cfg.MaxCrawlDelaySeconds) * time.Second,
+	}
 
 	f, found, err := store.Read()
 	switch {
@@ -79,36 +90,31 @@ func openState(
 // cautious; pacing only from a recent clean snapshot, which has every request
 // let through; copies only if parsed as this crawl-signer would parse them.
 func (p *persister) restore(f state.File, now time.Time) {
-	var last map[string]time.Time
-	fresh, reason := false, ""
+	paced, reason := 0, ""
 	switch {
 	case !f.Clean:
 		reason = "crash snapshot"
-	case now.Sub(f.Written) >= p.maxCrawlDelay():
+	case now.Sub(f.Written) >= p.maxDelay:
 		// It may predate a run without the file, whose requests it lacks;
 		// and its last requests are past the cap anyway.
 		reason = "older than max_crawl_delay_seconds"
-	case f.MaxCrawlDelay < p.maxCrawlDelay():
+	case f.MaxCrawlDelay < p.maxDelay:
 		// An origin the old cap forgot may be within the new one.
-		last, reason = f.Last, "written under a lower max_crawl_delay_seconds"
+		p.pacer.RestoreLast(f.Last, false)
+		paced, reason = len(f.Last), "written under a lower max_crawl_delay_seconds"
 	default:
-		last, fresh = f.Last, true
+		p.pacer.RestoreLast(f.Last, true)
+		paced = len(f.Last)
 	}
-	// A nil last restores no pacing, and a clean file without paced origins
-	// decodes to nil.
-	if fresh && last == nil {
-		last = map[string]time.Time{}
-	}
-	p.pacer.Restore(last, f.Holds, fresh)
+	p.pacer.RestoreHolds(f.Holds)
 
 	copies := 0
-	if f.RobotsAgent == p.cfg.RobotsAgent && f.CrawlSigner == version {
+	if f.RobotsAgent == p.agent && f.CrawlSigner == version {
 		copies = p.cache.Restore(f.Copies, f.Written)
 	}
 
-	paced, holds := p.pacer.Snapshot()
 	attrs := []any{
-		"clean", f.Clean, "paced", len(paced), "holds", len(holds), "copies", copies,
+		"clean", f.Clean, "paced", paced, "holds", len(f.Holds), "copies", copies,
 	}
 	if reason != "" {
 		attrs = append(attrs, "pacing", reason)
@@ -116,31 +122,27 @@ func (p *persister) restore(f state.File, now time.Time) {
 	slog.Info("state restored", attrs...)
 }
 
-func (p *persister) maxCrawlDelay() time.Duration {
-	return time.Duration(p.cfg.MaxCrawlDelaySeconds) * time.Second
-}
-
 // tick is the periodic write, when due: for a changed hold at once, for
 // changed copies alone once copiesEvery has passed since copies were last
 // written.
 func (p *persister) tick(now time.Time) {
-	_, holds := p.pacer.Snapshot()
+	holds := p.pacer.Holds()
 	copies := p.cache.Generation() != p.generation && now.Sub(p.copiesAt) >= copiesEvery
 	if maps.Equal(holds, p.holds) && !copies {
 		return
 	}
 	if err := p.write(now, false); err != nil {
 		slog.Error("state_file not written; the next tick tries again",
-			"path", p.cfg.StateFile, "err", err)
+			"path", p.path, "err", err)
 	}
 }
 
-// start ticks every d from a goroutine of its own, off the request path,
+// start ticks every stateUnit from a goroutine of its own, off the request path,
 // and returns what stops it: with clean, after the last tick, the shutdown
 // write follows; without, the lock is released and the file left as after a
 // crash. Only the first call of what it returns does anything, so a deferred
 // one may follow a graceful one. A nil p has nothing to start.
-func (p *persister) start(ctx context.Context, d time.Duration) func(clean bool) {
+func (p *persister) start(ctx context.Context) func(clean bool) {
 	if p == nil {
 		return func(bool) {}
 	}
@@ -149,7 +151,7 @@ func (p *persister) start(ctx context.Context, d time.Duration) func(clean bool)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		t := time.NewTicker(d)
+		t := time.NewTicker(stateUnit)
 		defer t.Stop()
 		for {
 			select {
@@ -185,10 +187,10 @@ func (p *persister) shutdown(now time.Time) {
 	switch {
 	case errors.Is(err, state.ErrNotDurable):
 		slog.Warn("state_file written at shutdown, but a power loss may undo it",
-			"path", p.cfg.StateFile, "err", err)
+			"path", p.path, "err", err)
 	case err != nil:
 		slog.Error("state_file not written at shutdown; the next start restores no pacing",
-			"path", p.cfg.StateFile, "err", err)
+			"path", p.path, "err", err)
 	}
 	p.release()
 }
@@ -198,27 +200,27 @@ func (p *persister) shutdown(now time.Time) {
 // once.
 func (p *persister) release() {
 	if err := p.store.Close(); err != nil {
-		slog.Warn("state_file's lock not released", "path", p.cfg.StateFile, "err", err)
+		slog.Warn("state_file's lock not released", "path", p.path, "err", err)
 	}
 }
 
 // write replaces the file with a snapshot of the cache and the pacer;
 // pacing only in a clean one, as only a clean one's pacing is read.
 func (p *persister) write(now time.Time, clean bool) error {
-	last, holds := p.pacer.Snapshot()
+	holds := p.pacer.Holds()
 	// Before the copies are taken, so a change meanwhile is written next.
 	generation := p.cache.Generation()
 	f := state.File{
 		Clean:         clean,
 		Written:       now,
-		MaxCrawlDelay: p.maxCrawlDelay(),
-		RobotsAgent:   p.cfg.RobotsAgent,
+		MaxCrawlDelay: p.maxDelay,
+		RobotsAgent:   p.agent,
 		CrawlSigner:   version,
 		Holds:         holds,
 		Copies:        p.cache.Snapshot(),
 	}
 	if clean {
-		f.Last = last
+		f.Last = p.pacer.Last()
 	}
 	dropped, err := p.store.Write(f)
 	p.m.StateWrite(err == nil)

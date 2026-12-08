@@ -4,6 +4,7 @@ package state
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -146,7 +146,7 @@ func (r *reader) Read(p []byte) (int, error) {
 func decode(r io.Reader) (File, error) {
 	var f File
 	dec := json.NewDecoder(r)
-	if err := delim(dec, '{'); err != nil {
+	if _, err := opened(dec, '{', false); err != nil {
 		return f, err
 	}
 	header := map[string]any{
@@ -180,7 +180,7 @@ func decode(r io.Reader) (File, error) {
 			return f, err
 		}
 	}
-	if err := delim(dec, '}'); err != nil {
+	if _, err := opened(dec, '}', false); err != nil {
 		return f, err
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
@@ -189,22 +189,11 @@ func decode(r io.Reader) (File, error) {
 	return f, nil
 }
 
-// delim reads the delimiter want.
-func delim(dec *json.Decoder, want json.Delim) error {
+// opened reads the delimiter want, and in a section that may be null, which
+// reads as false.
+func opened(dec *json.Decoder, want json.Delim, nullable bool) (bool, error) {
 	t, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	if t != want {
-		return fmt.Errorf("%v where %v belongs", t, want)
-	}
-	return nil
-}
-
-// opened reads a section's opening delimiter, and false for a null section.
-func opened(dec *json.Decoder, want json.Delim) (bool, error) {
-	t, err := dec.Token()
-	if err != nil || t == nil {
+	if err != nil || (nullable && t == nil) {
 		return false, err
 	}
 	if t != want {
@@ -214,7 +203,7 @@ func opened(dec *json.Decoder, want json.Delim) (bool, error) {
 }
 
 func decodeTimes(dec *json.Decoder) (map[string]time.Time, error) {
-	if ok, err := opened(dec, '{'); !ok {
+	if ok, err := opened(dec, '{', true); !ok {
 		return nil, err
 	}
 	m := map[string]time.Time{}
@@ -230,11 +219,12 @@ func decodeTimes(dec *json.Decoder) (map[string]time.Time, error) {
 		}
 		m[k] = v
 	}
-	return m, delim(dec, '}')
+	_, err := opened(dec, '}', false)
+	return m, err
 }
 
 func decodeCopies(dec *json.Decoder) ([]robots.Copy, error) {
-	if ok, err := opened(dec, '['); !ok {
+	if ok, err := opened(dec, '[', true); !ok {
 		return nil, err
 	}
 	var out []robots.Copy
@@ -245,7 +235,8 @@ func decodeCopies(dec *json.Decoder) ([]robots.Copy, error) {
 		}
 		out = append(out, c)
 	}
-	return out, delim(dec, ']')
+	_, err := opened(dec, ']', false)
+	return out, err
 }
 
 // ErrNotDurable wraps an error after the new file was renamed into place:
@@ -331,15 +322,11 @@ type plan struct {
 }
 
 func (p plan) encode(w io.Writer) error {
-	bw := bufio.NewWriter(w)
+	bw := bufio.NewWriterSize(w, 256<<10)
 	// Errors stick to bw until Flush.
 	_, _ = bw.Write(p.head[:len(p.head)-1])
-	if err := writeTimes(bw, "last", p.last); err != nil {
-		return err
-	}
-	if err := writeTimes(bw, "holds", p.holds); err != nil {
-		return err
-	}
+	writeTimes(bw, "last", p.last)
+	writeTimes(bw, "holds", p.holds)
 	if len(p.copies) > 0 {
 		_, _ = bw.WriteString(`,"copies":[`)
 		for i, c := range p.copies {
@@ -360,9 +347,9 @@ func (p plan) encode(w io.Writer) error {
 
 // writeTimes writes a section of entries in key order, as json.Marshal
 // writes a map.
-func writeTimes(bw *bufio.Writer, name string, es []entry) error {
+func writeTimes(bw *bufio.Writer, name string, es []entry) {
 	if len(es) == 0 {
-		return nil
+		return
 	}
 	slices.SortFunc(es, func(a, b entry) int { return strings.Compare(a.key, b.key) })
 	_, _ = bw.WriteString(`,"` + name + `":{`)
@@ -370,20 +357,9 @@ func writeTimes(bw *bufio.Writer, name string, es []entry) error {
 		if i > 0 {
 			_ = bw.WriteByte(',')
 		}
-		k, err := json.Marshal(e.key)
-		if err != nil {
-			return err
-		}
-		v, err := json.Marshal(e.at)
-		if err != nil {
-			return err
-		}
-		_, _ = bw.Write(k)
-		_ = bw.WriteByte(':')
-		_, _ = bw.Write(v)
+		_, _ = bw.Write(e.enc)
 	}
 	_ = bw.WriteByte('}')
-	return nil
 }
 
 // What a section adds around its entries in compact JSON.
@@ -393,11 +369,15 @@ const (
 	copiesWrap = len(`,"copies":[]`)
 )
 
+// entry is one `"key":value` of a section, as it is written.
 type entry struct {
-	key  string
-	at   time.Time
-	size int
+	key string
+	at  time.Time
+	enc []byte
 }
+
+// size is what the entry takes in a section: the comma after it too.
+func (e entry) size() int { return len(e.enc) + 1 }
 
 func entries(m map[string]time.Time) ([]entry, int, error) {
 	out := make([]entry, 0, len(m))
@@ -411,9 +391,9 @@ func entries(m map[string]time.Time) ([]entry, int, error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		n := len(kb) + 1 + len(vb) + 1 // the colon, and the comma after the entry
-		out = append(out, entry{k, v, n})
-		total += n
+		enc := append(append(kb, ':'), vb...)
+		out = append(out, entry{k, v, enc})
+		total += len(enc) + 1
 	}
 	return out, total, nil
 }
@@ -480,13 +460,13 @@ func fit(f File, limit int64) (plan, int, error) {
 		}
 	}
 
-	if len(holds) > 0 && total(nCopies, len(last), len(holds)) > limit {
-		n := dropSoonest(holds, func(n int) bool {
-			holdsSum -= holds[n].size
-			return total(nCopies, len(last), len(holds)-n-1) > limit
-		})
-		dropped += n
-		holds = holds[n:]
+	slices.SortFunc(holds, func(a, b entry) int {
+		return cmp.Or(a.at.Compare(b.at), strings.Compare(a.key, b.key))
+	})
+	for len(holds) > 0 && total(nCopies, len(last), len(holds)) > limit {
+		holdsSum -= holds[0].size()
+		holds = holds[1:]
+		dropped++
 	}
 	size := total(nCopies, len(last), len(holds))
 	if size > limit {
@@ -499,24 +479,4 @@ func fit(f File, limit int64) (plan, int, error) {
 	return plan{
 		head: headBytes, last: last, holds: holds, copies: f.Copies[all-nCopies:], size: size,
 	}, dropped, nil
-}
-
-// dropSoonest sorts holds by when they end and returns how many, from the
-// soonest, to leave out: it calls more after leaving out each one and stops
-// when more says no.
-func dropSoonest(holds []entry, more func(n int) bool) int {
-	sort.Slice(holds, func(i, j int) bool {
-		if !holds[i].at.Equal(holds[j].at) {
-			return holds[i].at.Before(holds[j].at)
-		}
-		return holds[i].key < holds[j].key
-	})
-	n := 0
-	for n < len(holds) {
-		n++
-		if !more(n - 1) {
-			break
-		}
-	}
-	return n
 }

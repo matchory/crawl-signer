@@ -13,7 +13,7 @@ import (
 // robots.txt cache, so neither an origin dropped from the cache nor a request
 // that came before robots.txt was fetched escapes it. It knows nothing of the
 // requests before it started, so it takes an origin without a last request
-// to have had one then, unless Restore gives it the state of an earlier run;
+// to have had one then, unless RestoreLast gives it the state of an earlier run;
 // and until it lets a request through to an origin whose Crawl-delay it
 // doesn't know, it takes that delay to be the longest.
 type Pacer struct {
@@ -21,7 +21,10 @@ type Pacer struct {
 	max     time.Duration
 	maxHold time.Duration
 	now     func() time.Time
-	start   time.Time
+	// When an origin absent from last is taken to have had its last request:
+	// the start, as nothing is known of the requests before it, unless
+	// RestoreLast knows there were none within the cap.
+	unseen time.Time
 
 	mu        sync.Mutex
 	last      map[string]time.Time
@@ -46,7 +49,7 @@ func NewPacer(
 		max:      maxDelay,
 		maxHold:  maxHold,
 		now:      now,
-		start:    now(),
+		unseen:   now(),
 		last:     map[string]time.Time{},
 		until:    map[string]time.Time{},
 		restored: map[string]bool{},
@@ -119,7 +122,7 @@ func (p *Pacer) Pace(o Origin) time.Duration {
 		d = p.max
 	}
 	if !ok {
-		last = p.start
+		last = p.unseen
 	}
 	if now.Before(last.Add(d)) {
 		return last.Add(d).Sub(now)
@@ -129,47 +132,38 @@ func (p *Pacer) Pace(o Origin) time.Duration {
 	return 0
 }
 
-// Snapshot returns copies of the time of the last request let through and of
-// the end of each hold, by origin key (scheme://authority). Holds that have
-// ended are left out.
-func (p *Pacer) Snapshot() (map[string]time.Time, map[string]time.Time) {
+// Holds returns a copy of the end of each hold by origin key
+// (scheme://authority). Holds that have ended are left out.
+func (p *Pacer) Holds() map[string]time.Time {
 	now := p.now()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	last := maps.Clone(p.last)
 	until := make(map[string]time.Time, len(p.until))
 	for k, t := range p.until {
 		if now.Before(t) {
 			until[k] = t
 		}
 	}
-	return last, until
+	return until
 }
 
-// Restore takes up the state of an earlier run, as Snapshot returned it. A
-// time in the future is taken as now, a hold is capped at maxHold, and a key
-// that is no http or https origin is dropped. Of two keys for one origin the
-// later time wins. A nil last restores no pacing; otherwise fresh says that an
-// origin absent from last had no request within the cap, so the start-time
-// rule no longer applies to it. A restored origin whose Crawl-delay Pace
-// doesn't know waits the cap from its last request.
-func (p *Pacer) Restore(last, until map[string]time.Time, fresh bool) {
+// Last returns a copy of the time of the last request let through, by origin
+// key (scheme://authority).
+func (p *Pacer) Last() map[string]time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(p.last)
+}
+
+// RestoreHolds takes up the holds of an earlier run, as Holds returned them.
+// A hold is capped at maxHold, and a key that is no http or https origin is
+// dropped. Of two keys for one origin the later time wins.
+func (p *Pacer) RestoreHolds(until map[string]time.Time) {
 	now := p.now()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if last != nil {
-		if fresh {
-			p.start = now.Add(-p.max)
-		}
-		for k, t := range last {
-			if key, ok := restoredKey(k); ok {
-				p.last[key] = laterOf(p.last[key], earlierOf(t, now))
-				p.restored[key] = true
-			}
-		}
-	}
 	for k, t := range until {
 		if key, ok := restoredKey(k); ok && now.Before(t) {
 			p.until[key] = laterOf(p.until[key], earlierOf(t, now.Add(p.maxHold)))
@@ -177,8 +171,30 @@ func (p *Pacer) Restore(last, until map[string]time.Time, fresh bool) {
 	}
 }
 
+// RestoreLast takes up the last requests of an earlier run, as Last returned
+// them. A time in the future is taken as now, and a key that is no http or
+// https origin is dropped. Of two keys for one origin the later time wins.
+// fresh says that an origin absent from last had no request within the cap,
+// so the start-time rule no longer applies to it. A restored origin whose
+// Crawl-delay Pace doesn't know waits the cap from its last request.
+func (p *Pacer) RestoreLast(last map[string]time.Time, fresh bool) {
+	now := p.now()
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if fresh {
+		p.unseen = now.Add(-p.max)
+	}
+	for k, t := range last {
+		if key, ok := restoredKey(k); ok {
+			p.last[key] = laterOf(p.last[key], earlierOf(t, now))
+			p.restored[key] = true
+		}
+	}
+}
+
 // Close makes Pace refuse every request from now on, so that nothing it lets
-// through is missing from a final Snapshot.
+// through is missing from a final snapshot.
 func (p *Pacer) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -207,7 +223,7 @@ func (p *Pacer) sweep(now time.Time) {
 }
 
 // restoredKey canonicalises a key from a state file. ParseOrigin reads a key
-// without a scheme as https, which a key written by Snapshot never is.
+// without a scheme as https, which a key written by Holds or Last never is.
 func restoredKey(k string) (string, bool) {
 	if !strings.Contains(k, "://") {
 		return "", false

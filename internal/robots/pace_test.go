@@ -347,9 +347,9 @@ func TestPacerSnapshotRoundTrip(t *testing.T) {
 		t.Fatalf("first Pace = %v, want 0", w)
 	}
 
-	last, until := p.Snapshot()
 	q := NewPacer(c.Delay, time.Minute, time.Hour, clk.now)
-	q.Restore(last, until, true)
+	q.RestoreHolds(p.Holds())
+	q.RestoreLast(p.Last(), true)
 	if h := q.Held(a); h != 30*time.Second {
 		t.Errorf("Held after Restore = %v, want 30s", h)
 	}
@@ -381,7 +381,7 @@ func TestPacerRestoreFresh(t *testing.T) {
 	} {
 		clk := newClock()
 		p := NewPacer(delay, time.Minute, time.Hour, clk.now)
-		p.Restore(map[string]time.Time{}, nil, tc.fresh)
+		p.RestoreLast(map[string]time.Time{}, tc.fresh)
 		if w := p.Pace(known); w != tc.wantKnown {
 			t.Errorf("fresh %v: Pace(known) = %v, want %v", tc.fresh, w, tc.wantKnown)
 		}
@@ -402,7 +402,7 @@ func TestPacerRestoreWithoutLast(t *testing.T) {
 	a := Origin{Scheme: "https", Authority: "a.example"}
 	b := Origin{Scheme: "https", Authority: "b.example"}
 
-	p.Restore(nil, map[string]time.Time{a.key(): clk.now().Add(30 * time.Second)}, true)
+	p.RestoreHolds(map[string]time.Time{a.key(): clk.now().Add(30 * time.Second)})
 	if h := p.Held(a); h != 30*time.Second {
 		t.Errorf("Held = %v, want 30s", h)
 	}
@@ -422,14 +422,11 @@ func TestPacerRestoreClamps(t *testing.T) {
 	b := Origin{Scheme: "https", Authority: "b.example"}
 	c := Origin{Scheme: "https", Authority: "c.example"}
 
-	p.Restore(
-		map[string]time.Time{a.key(): now.Add(time.Hour)},
-		map[string]time.Time{
-			b.key(): now.Add(7 * 24 * time.Hour),
-			c.key(): now.Add(-time.Second),
-		},
-		true,
-	)
+	p.RestoreLast(map[string]time.Time{a.key(): now.Add(time.Hour)}, true)
+	p.RestoreHolds(map[string]time.Time{
+		b.key(): now.Add(7 * 24 * time.Hour),
+		c.key(): now.Add(-time.Second),
+	})
 	if w := p.Pace(a); w != 10*time.Second {
 		t.Errorf("Pace after a last request in the future = %v, want 10s", w)
 	}
@@ -439,7 +436,7 @@ func TestPacerRestoreClamps(t *testing.T) {
 	if h := p.Held(c); h != 0 {
 		t.Errorf("Held(c) = %v, want 0", h)
 	}
-	if _, until := p.Snapshot(); len(until) != 1 {
+	if until := p.Holds(); len(until) != 1 {
 		t.Errorf("Snapshot holds %v, want only b", until)
 	}
 }
@@ -453,22 +450,19 @@ func TestPacerRestoreKeys(t *testing.T) {
 	now := clk.now()
 	early, late := now.Add(-20*time.Second), now.Add(-10*time.Second)
 
-	p.Restore(
-		map[string]time.Time{
-			"HTTPS://Example.COM": late,
-			"https://example.com": early,
-			"ftp://x":             late,
-			"":                    late,
-			"example.com":         late,
-		},
-		map[string]time.Time{
-			"HTTPS://Example.COM": now.Add(time.Minute),
-			"https://example.com": now.Add(time.Second),
-			"example.com":         now.Add(time.Minute),
-		},
-		true,
-	)
-	last, until := p.Snapshot()
+	p.RestoreLast(map[string]time.Time{
+		"HTTPS://Example.COM": late,
+		"https://example.com": early,
+		"ftp://x":             late,
+		"":                    late,
+		"example.com":         late,
+	}, true)
+	p.RestoreHolds(map[string]time.Time{
+		"HTTPS://Example.COM": now.Add(time.Minute),
+		"https://example.com": now.Add(time.Second),
+		"example.com":         now.Add(time.Minute),
+	})
+	last, until := p.Last(), p.Holds()
 	if len(last) != 1 || !last["https://example.com"].Equal(late) {
 		t.Errorf("last = %v, want only https://example.com at %v", last, late)
 	}
@@ -481,13 +475,13 @@ func TestPacerRestoreKeys(t *testing.T) {
 func TestPacerClose(t *testing.T) {
 	_, p, _ := newPaced(t, map[string]string{"example.com": "User-agent: *\n"}, 1<<20)
 	p.Pace(Origin{Scheme: "https", Authority: "other.example"})
-	before, _ := p.Snapshot()
+	before := p.Last()
 
 	p.Close()
 	if w := p.Pace(example); w <= 0 {
 		t.Errorf("Pace after Close = %v, want > 0", w)
 	}
-	after, _ := p.Snapshot()
+	after := p.Last()
 	if len(after) != len(before) {
 		t.Errorf("Snapshot changed after Close: %v, was %v", after, before)
 	}
@@ -506,7 +500,7 @@ func TestPacerRestoredLastUnknownDelay(t *testing.T) {
 	p := NewPacer(delay, time.Minute, time.Hour, clk.now)
 	clk.advance(10 * time.Minute)
 
-	p.Restore(map[string]time.Time{example.key(): clk.now().Add(-2 * time.Second)}, nil, true)
+	p.RestoreLast(map[string]time.Time{example.key(): clk.now().Add(-2 * time.Second)}, true)
 	if w := p.Pace(example); w != 58*time.Second {
 		t.Fatalf("Pace 2s after a restored last request, the delay unknown = %v, want 58s", w)
 	}

@@ -140,9 +140,10 @@ parser included.
 
 The file can't tell that the wall clock jumped forward while crawl-signer was stopped. The restored last requests
 then look older than they are, and an origin's next request can go out before its delay has passed. Holds end
-early the same way. A clock that went backwards does no such harm. If the file was written later than the start,
-each robots.txt copy's times move back by as much, so a copy is no fresher than it was. A last request in the future
-is taken as now, and a hold still ends at most `max_retry_after_seconds` after the start.
+early the same way. A clock that went backwards does less harm. If the file was written later than the start, each
+robots.txt copy's times move back by as much, but the time crawl-signer was stopped can't be told apart from the step
+back, so a copy can count as fresh for up to that long beyond its 24 hours. A last request in the future is taken as
+now, and a hold still ends at most `max_retry_after_seconds` after the start.
 
 Restart when your crawlers are quiet, and have them retry `429`, `500` and `503`.
 

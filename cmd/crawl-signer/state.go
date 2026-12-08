@@ -100,13 +100,12 @@ func (p *persister) restore(f state.File, now time.Time) {
 		reason = "older than max_crawl_delay_seconds"
 	case f.MaxCrawlDelay < p.maxDelay:
 		// An origin the old cap forgot may be within the new one.
-		p.pacer.RestoreLast(f.Last, false)
-		paced, reason = len(f.Last), "written under a lower max_crawl_delay_seconds"
+		paced = p.pacer.RestoreLast(f.Last, false)
+		reason = "written under a lower max_crawl_delay_seconds"
 	default:
-		p.pacer.RestoreLast(f.Last, true)
-		paced = len(f.Last)
+		paced = p.pacer.RestoreLast(f.Last, true)
 	}
-	p.pacer.RestoreHolds(f.Holds)
+	holds := p.pacer.RestoreHolds(f.Holds)
 
 	copies := 0
 	if f.RobotsAgent == p.agent && f.CrawlSigner == version {
@@ -114,7 +113,7 @@ func (p *persister) restore(f state.File, now time.Time) {
 	}
 
 	attrs := []any{
-		"clean", f.Clean, "paced", paced, "holds", len(f.Holds), "copies", copies,
+		"clean", f.Clean, "paced", paced, "holds", holds, "copies", copies,
 	}
 	if reason != "" {
 		attrs = append(attrs, "pacing", reason)

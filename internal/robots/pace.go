@@ -158,17 +158,21 @@ func (p *Pacer) Last() map[string]time.Time {
 
 // RestoreHolds takes up the holds of an earlier run, as Holds returned them.
 // A hold is capped at maxHold, and a key that is no http or https origin is
-// dropped. Of two keys for one origin the later time wins.
-func (p *Pacer) RestoreHolds(until map[string]time.Time) {
+// dropped. Of two keys for one origin the later time wins. It returns how
+// many holds it took up.
+func (p *Pacer) RestoreHolds(until map[string]time.Time) int {
 	now := p.now()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	n := 0
 	for k, t := range until {
 		if key, ok := restoredKey(k); ok && now.Before(t) {
 			p.until[key] = laterOf(p.until[key], earlierOf(t, now.Add(p.maxHold)))
+			n++
 		}
 	}
+	return n
 }
 
 // RestoreLast takes up the last requests of an earlier run, as Last returned
@@ -176,8 +180,9 @@ func (p *Pacer) RestoreHolds(until map[string]time.Time) {
 // https origin is dropped. Of two keys for one origin the later time wins.
 // fresh says that an origin absent from last had no request within the cap,
 // so the start-time rule no longer applies to it. A restored origin whose
-// Crawl-delay Pace doesn't know waits the cap from its last request.
-func (p *Pacer) RestoreLast(last map[string]time.Time, fresh bool) {
+// Crawl-delay Pace doesn't know waits the cap from its last request. It
+// returns how many last requests it took up.
+func (p *Pacer) RestoreLast(last map[string]time.Time, fresh bool) int {
 	now := p.now()
 
 	p.mu.Lock()
@@ -185,12 +190,15 @@ func (p *Pacer) RestoreLast(last map[string]time.Time, fresh bool) {
 	if fresh {
 		p.unseen = now.Add(-p.max)
 	}
+	n := 0
 	for k, t := range last {
 		if key, ok := restoredKey(k); ok {
 			p.last[key] = laterOf(p.last[key], earlierOf(t, now))
 			p.restored[key] = true
+			n++
 		}
 	}
+	return n
 }
 
 // Close makes Pace refuse every request from now on, so that nothing it lets

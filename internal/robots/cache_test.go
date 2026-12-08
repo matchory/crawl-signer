@@ -3,7 +3,9 @@ package robots
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -864,4 +866,275 @@ func TestParseOrigin(t *testing.T) {
 			t.Errorf("ParseOrigin(%q) = %+v, want none", in, got)
 		}
 	}
+}
+
+func TestCacheSnapshotRoundTrip(t *testing.T) {
+	clk := newClock()
+	o := func(h string) Origin { return Origin{Scheme: "https", Authority: h} }
+	f := newFake(func(o Origin) (Result, error) {
+		switch o.Authority {
+		case "a.com":
+			return Result{
+				Status: 200, ETag: `"v1"`,
+				Body: []byte("User-agent: *\nCrawl-delay: 7\nAllow: /x/y\nDisallow: /x\n"),
+			}, nil
+		case "b.com":
+			return Result{Status: 404}, nil
+		}
+		return Result{Status: 500}, nil
+	})
+	c := NewCache(f, agent, 1<<20, clk.now)
+	ctx := context.Background()
+	for _, h := range []string{"a.com", "b.com", "c.com"} {
+		c.Check(ctx, o(h), "/x")
+	}
+	c.Check(ctx, o("a.com"), "/x") // the order is now b, c, a
+
+	snap := c.Snapshot()
+	var keys []string
+	for _, cp := range snap {
+		keys = append(keys, cp.Key)
+	}
+	if want := []string{
+		"https://b.com",
+		"https://c.com",
+		"https://a.com",
+	}; !slices.Equal(
+		keys,
+		want,
+	) {
+		t.Fatalf("Snapshot order = %v, want %v", keys, want)
+	}
+
+	f2 := newFake(f.fn)
+	c2 := NewCache(f2, agent, 1<<20, clk.now)
+	if n := c2.Restore(snap); n != 3 {
+		t.Fatalf("Restore kept %d, want 3", n)
+	}
+	for _, h := range []string{"a.com", "b.com", "c.com"} {
+		for _, p := range []string{"/x", "/x/y", "/z"} {
+			got, gr := c2.Check(ctx, o(h), p)
+			want, wr := c.Check(ctx, o(h), p)
+			if got != want || gr != wr {
+				t.Errorf("%s%s: restored %v %q, original %v %q", h, p, got, gr, want, wr)
+			}
+		}
+		gd, gok := c2.Delay(o(h))
+		wd, wok := c.Delay(o(h))
+		if gd != wd || gok != wok {
+			t.Errorf("%s: restored Delay %v %v, original %v %v", h, gd, gok, wd, wok)
+		}
+	}
+	// The Checks above touched both caches the same way; compare a fresh restore.
+	c3 := NewCache(f2, agent, 1<<20, clk.now)
+	c3.Restore(snap)
+	if got := c3.Snapshot(); !reflect.DeepEqual(got, snap) {
+		t.Errorf("Snapshot after Restore = %+v, want %+v", got, snap)
+	}
+
+	clk.advance(25 * time.Hour)
+	c3.Check(ctx, o("a.com"), "/x")
+	settle(c3, o("a.com"))
+	if got := f2.sentWith(o("a.com")); !slices.Equal(got, []string{`"v1"`}) {
+		t.Errorf("refetch of a.com was sent with %q, want its ETag", got)
+	}
+}
+
+func TestCacheRestoreRecompiles(t *testing.T) {
+	clk := newClock()
+	c := NewCache(newFake(body("")), agent, 1<<20, clk.now)
+	exp := clk.now().Add(time.Hour)
+	many := make([]Rule, maxRules+1)
+	for i := range many {
+		many[i] = Rule{Pattern: "/" + strconv.Itoa(i)}
+	}
+	c.Restore([]Copy{
+		{
+			Key: "https://a.com", Good: true, GoodAt: clk.now(), BodyAt: clk.now(), Expires: exp,
+			Rules: []Rule{
+				{Pattern: "/"}, {Pattern: "/"}, {Pattern: "/page", Allow: true}, {Pattern: "/"},
+			},
+		},
+		{
+			Key:     "https://b.com",
+			Good:    true,
+			GoodAt:  clk.now(),
+			BodyAt:  clk.now(),
+			Expires: exp,
+			Rules:   many,
+		},
+	})
+	ctx := context.Background()
+	a, b := Origin{"https", "a.com"}, Origin{"https", "b.com"}
+	if got, _ := c.Check(ctx, a, "/page"); got != Allowed {
+		t.Errorf("/page with the rules out of order = %v, want Allowed", got)
+	}
+	if got, _ := c.Check(ctx, a, "/other"); got != Disallowed {
+		t.Errorf("/other = %v, want Disallowed", got)
+	}
+	for _, p := range []string{"/", "/1", "/unlisted"} {
+		if got, _ := c.Check(ctx, b, p); got != Disallowed {
+			t.Errorf("%s with more than maxRules rules = %v, want Disallowed", p, got)
+		}
+	}
+}
+
+// Guards: C1
+func TestCacheRestoreClamps(t *testing.T) {
+	clk := newClock()
+	f := newFake(body("User-agent: *\nDisallow: /x\n"))
+	c := NewCache(f, agent, 1<<20, clk.now)
+	year := clk.now().Add(365 * 24 * time.Hour)
+	c.Restore([]Copy{
+		{
+			Key: "https://a.com", Good: true, ETag: `"v1"`, GoodAt: year, BodyAt: year,
+			Expires: year, Delay: -time.Second, Failures: -3,
+			Rules: []Rule{{Pattern: "/x"}},
+		},
+	})
+	e, _ := c.lookup("https://a.com")
+	if !e.goodAt.Equal(clk.now()) || !e.bodyAt.Equal(clk.now()) {
+		t.Errorf("goodAt %v, bodyAt %v, want now", e.goodAt, e.bodyAt)
+	}
+	if !e.expires.Equal(clk.now().Add(maxTTL)) {
+		t.Errorf("expires %v, want now + 24 h", e.expires)
+	}
+	if e.rules.Delay != 0 || e.failures != 0 {
+		t.Errorf("delay %v, failures %d, want 0, 0", e.rules.Delay, e.failures)
+	}
+
+	clk.advance(25 * time.Hour)
+	c.Check(context.Background(), Origin{"https", "a.com"}, "/y")
+	settle(c, Origin{"https", "a.com"})
+	if n := f.count(Origin{"https", "a.com"}); n != 1 {
+		t.Errorf("fetches 25 h after the restore = %d, want 1", n)
+	}
+
+	// A copy dated a year ahead is no fresher than now: 31 days on it is past maxStale.
+	c = NewCache(f, agent, 1<<20, clk.now)
+	c.Restore([]Copy{
+		{
+			Key:     "https://b.com",
+			Good:    true,
+			ETag:    `"v1"`,
+			GoodAt:  clk.now().Add(365 * 24 * time.Hour),
+			BodyAt:  clk.now().Add(365 * 24 * time.Hour),
+			Expires: clk.now(),
+		},
+	})
+	clk.advance(31 * 24 * time.Hour)
+	if got := c.held("https://b.com"); got != "" {
+		t.Errorf("held = %q, want no ETag", got)
+	}
+	f.set(func(Origin) (Result, error) { return Result{}, errors.New("unreachable") })
+	if got, _ := c.Check(context.Background(), Origin{"https", "b.com"}, "/x"); got != Unavailable {
+		t.Errorf("31 days on = %v, want Unavailable", got)
+	}
+}
+
+func TestCacheRestoreBound(t *testing.T) {
+	clk := newClock()
+	size := entrySize("https://a.com", Rules{})
+	c := NewCache(newFake(body("")), agent, 3*size, clk.now)
+	var copies []Copy
+	for _, h := range []string{"a", "b", "c", "d", "e"} {
+		copies = append(copies, Copy{
+			Key: "https://" + h + ".com", AllowAll: true, Expires: clk.now().Add(time.Hour),
+		})
+	}
+	if n := c.Restore(copies); n != 3 {
+		t.Errorf("Restore kept %d, want 3", n)
+	}
+	var keys []string
+	for _, cp := range c.Snapshot() {
+		keys = append(keys, cp.Key)
+	}
+	if want := []string{
+		"https://c.com",
+		"https://d.com",
+		"https://e.com",
+	}; !slices.Equal(
+		keys,
+		want,
+	) {
+		t.Errorf("kept %v, want the most recently used %v", keys, want)
+	}
+	if n, bytes := c.Stats(); n != 3 || bytes > 3*size {
+		t.Errorf("Stats = %d, %d, want 3 within %d", n, bytes, 3*size)
+	}
+}
+
+func TestCacheRestoreKeys(t *testing.T) {
+	clk := newClock()
+	c := NewCache(newFake(body("")), agent, 1<<20, clk.now)
+	exp := clk.now().Add(time.Hour)
+	n := c.Restore([]Copy{
+		{Key: "HTTPS://Example.COM", AllowAll: true, Expires: exp, Failures: 1},
+		{Key: "https://example.com", AllowAll: true, Expires: exp, Failures: 2},
+		{Key: "ftp://x", AllowAll: true, Expires: exp},
+		{Key: "", AllowAll: true, Expires: exp},
+		{Key: "example.com", AllowAll: true, Expires: exp},
+	})
+	snap := c.Snapshot()
+	if n != 1 || len(snap) != 1 || snap[0].Key != "https://example.com" || snap[0].Failures != 2 {
+		t.Errorf(
+			"Restore kept %d, Snapshot = %+v, want only https://example.com, the later copy",
+			n,
+			snap,
+		)
+	}
+	if count, bytes := c.Stats(); count != 1 || bytes != c.entries["https://example.com"].size() {
+		t.Errorf("Stats = %d, %d, want one entry counted once", count, bytes)
+	}
+}
+
+func TestCacheGeneration(t *testing.T) {
+	clk := newClock()
+	f := newFake(func(Origin) (Result, error) {
+		return Result{Status: 200, ETag: `"v1"`, Body: []byte("User-agent: *\nDisallow: /x\n")}, nil
+	})
+	size := entrySize("https://a.com", Parse([]byte("User-agent: *\nDisallow: /x\n"), agent)) + 4
+	c := NewCache(f, agent, 2*size, clk.now)
+	ctx := context.Background()
+	a := Origin{"https", "a.com"}
+	last := c.Generation()
+	changed := func(what string) {
+		t.Helper()
+		if g := c.Generation(); g == last {
+			t.Errorf("generation did not change after %s", what)
+		} else {
+			last = g
+		}
+	}
+
+	c.Check(ctx, a, "/x")
+	changed("a fetch")
+	c.Check(ctx, a, "/x")
+	if g := c.Generation(); g != last {
+		t.Errorf("generation changed after a Check a fresh copy answered")
+	}
+
+	f.set(func(Origin) (Result, error) { return Result{Status: 304}, nil })
+	clk.advance(25 * time.Hour)
+	c.Check(ctx, a, "/x")
+	settle(c, a)
+	changed("a 304")
+
+	if _, err := c.ExpireAll(); err != nil {
+		t.Fatal(err)
+	}
+	changed("ExpireAll")
+
+	f.set(func(Origin) (Result, error) {
+		return Result{Status: 200, ETag: `"v1"`, Body: []byte("User-agent: *\nDisallow: /x\n")}, nil
+	})
+	c.Check(ctx, Origin{"https", "b.com"}, "/x")
+	c.Check(ctx, Origin{"https", "c.com"}, "/x")
+	changed("an eviction")
+	if n, _ := c.Stats(); n != 2 {
+		t.Errorf("cache holds %d origins, want 2 after an eviction", n)
+	}
+
+	c.Restore(nil)
+	changed("Restore")
 }

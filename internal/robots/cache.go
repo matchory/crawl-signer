@@ -167,6 +167,9 @@ type Cache struct {
 	lru     *list.List // front is most recently used
 	bytes   int64
 	expired time.Time // when ExpireAll last made every copy due
+	// generation counts the changes to the copies, so that a saver can tell
+	// whether anything is new since it last saved.
+	generation uint64
 
 	// OnLookup, if set before use, is called per checked request with
 	// whether a fresh cached entry answered it.
@@ -333,12 +336,110 @@ func (c *Cache) ExpireAll() (int, error) {
 		return 0, fmt.Errorf("every robots.txt: %w", ErrTooSoon)
 	}
 	c.expired = now
+	c.generation++
 	for _, e := range c.entries {
 		if e.expires.After(now) {
 			e.expires = now
 		}
 	}
 	return len(c.entries), nil
+}
+
+// Rule is one Allow or Disallow line of a group.
+type Rule struct {
+	Pattern string `json:"pattern"`
+	Allow   bool   `json:"allow,omitempty"`
+}
+
+// Copy is a cached robots.txt as a snapshot carries it.
+type Copy struct {
+	Key       string        `json:"origin"`
+	Rules     []Rule        `json:"rules,omitempty"`
+	TooMany   bool          `json:"too_many,omitempty"`
+	Delay     time.Duration `json:"delay,omitempty"`
+	ETag      string        `json:"etag,omitempty"`
+	Good      bool          `json:"good,omitempty"`
+	GoodAt    time.Time     `json:"good_at"`
+	BodyAt    time.Time     `json:"body_at"`
+	MaxAge    time.Duration `json:"max_age,omitempty"`
+	HasMaxAge bool          `json:"has_max_age,omitempty"`
+	AllowAll  bool          `json:"allow_all,omitempty"`
+	Expires   time.Time     `json:"expires"`
+	Failures  int           `json:"failures,omitempty"`
+}
+
+// Generation changes whenever a copy does, and not when one is only read.
+func (c *Cache) Generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
+}
+
+// Snapshot returns every copy, the least recently used first.
+func (c *Cache) Snapshot() []Copy {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]Copy, 0, len(c.entries))
+	for el := c.lru.Back(); el != nil; el = el.Prev() {
+		e, _ := el.Value.(*entry)
+		cp := Copy{
+			Key: e.key, TooMany: e.rules.tooMany, Delay: e.rules.Delay, ETag: e.etag,
+			Good: e.good, GoodAt: e.goodAt, BodyAt: e.bodyAt, MaxAge: e.maxAge,
+			HasMaxAge: e.hasMaxAge, AllowAll: e.allowAll, Expires: e.expires,
+			Failures: e.failures,
+		}
+		for _, r := range e.rules.rules {
+			cp.Rules = append(cp.Rules, Rule{Pattern: r.pattern, Allow: r.allow})
+		}
+		out = append(out, cp)
+	}
+	return out
+}
+
+// Restore fills the cache from copies, least recently used first, as Snapshot
+// returns them, and returns how many it kept. A file is not trusted: keys are
+// canonicalised, rules compiled afresh, and times and counts clamped to what a
+// fetch can have produced, so that a copy can't outlive what the cache would
+// have given it. Of two copies of one origin the later wins.
+func (c *Cache) Restore(copies []Copy) int {
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.generation++
+	for _, cp := range copies {
+		key, ok := restoredKey(cp.Key)
+		if !ok {
+			continue
+		}
+		rs := make([]rule, len(cp.Rules))
+		for i, r := range cp.Rules {
+			rs[i] = rule{pattern: r.Pattern, allow: r.Allow}
+		}
+		rules := compile(rs, min(max(cp.Delay, 0), delayLimit))
+		if cp.TooMany {
+			rules = Rules{tooMany: true, Delay: rules.Delay}
+		}
+		e := &entry{
+			key: key, rules: rules, etag: cp.ETag, good: cp.Good,
+			goodAt: earlierOf(cp.GoodAt, now), bodyAt: earlierOf(cp.BodyAt, now),
+			maxAge: cp.MaxAge, hasMaxAge: cp.HasMaxAge, allowAll: cp.AllowAll,
+			expires:  earlierOf(cp.Expires, now.Add(maxTTL)),
+			failures: max(cp.Failures, 0),
+		}
+		if old, ok := c.entries[key]; ok {
+			c.lru.Remove(old.elem)
+			c.bytes -= old.size()
+		}
+		e.elem = c.lru.PushFront(e)
+		c.entries[key] = e
+		c.bytes += e.size()
+	}
+	for c.bytes > c.maxBytes && c.lru.Len() > 0 {
+		old, _ := c.lru.Remove(c.lru.Back()).(*entry)
+		delete(c.entries, old.key)
+		c.bytes -= old.size()
+	}
+	return len(c.entries)
 }
 
 // refresh fetches o's robots.txt into the cache and returns its entry.
@@ -418,6 +519,7 @@ func (c *Cache) confirm(key string, r Result, held string) (entry, bool) {
 		return entry{}, false
 	}
 	c.lru.MoveToFront(e.elem)
+	c.generation++
 	e.goodAt, e.failures = now, 0
 	if r.ETag != "" {
 		c.bytes += int64(len(r.ETag) - len(e.etag))
@@ -478,6 +580,7 @@ func (c *Cache) store(key string, r Result, err error) entry {
 	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.generation++
 	e, ok := c.entries[key]
 	if !ok {
 		e = &entry{key: key}

@@ -56,6 +56,12 @@ func Parse(body []byte, agent string) Rules {
 	if h.everSpecific {
 		rs, delay = h.specific, h.specificDelay
 	}
+	return compile(rs, delay)
+}
+
+// compile gives collected rules the invariants every Rules has, whether they
+// were parsed or restored: distinct, at most maxRules, in matching order.
+func compile(rs []rule, delay time.Duration) Rules {
 	rs = distinct(rs)
 	if len(rs) > maxRules {
 		return Rules{tooMany: true, Delay: delay}

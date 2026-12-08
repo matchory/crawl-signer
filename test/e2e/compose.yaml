@@ -21,6 +21,33 @@ services:
       VAULT_TOKEN: root
       SKIP_SETCAP: "true"
 
+  # The pacing store two gateways share, for the run with one. It keeps
+  # nothing on disk, so a restart loses every key, as the test wants. The
+  # ACL is the one config.md gives; the default user is off.
+  redis:
+    image: ${REDIS_IMAGE}
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --user
+      - default
+      - "off"
+      - --user
+      - crawl-signer
+      - "on"
+      - ">secret"
+      - resetchannels
+      - "~crawl-signer:*"
+      - +hello
+      - +evalsha
+      - +eval
+      - +pttl
+      - +set
+      - +get
+
   # One website under several names, each with its own robots.txt.
   # plain.test has no certificate, so it answers only over plain http.
   origin:
@@ -85,7 +112,8 @@ services:
         aliases:
           - gateway-1.example.internal
 
-  # A second gateway, for the run with examples/front-envoy.yaml.
+  # A second gateway, for the runs with examples/front-envoy.yaml and with
+  # a pacing store.
   signer2:
     build:
       context: ../..

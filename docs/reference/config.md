@@ -51,6 +51,7 @@ and prints which. A change takes effect at the next start, except to the keys an
 | [`max_crawl_delay_seconds`](#max_crawl_delay_seconds) | integer, seconds | no | `60` |
 | [`max_retry_after_seconds`](#max_retry_after_seconds) | integer, seconds | no | `3600` |
 | [`state_file`](#state_file) | path | no | none: what crawl-signer knows about origins is lost at a restart |
+| [`pacing_store`](#pacing_store) | object | no | none: each instance paces on its own |
 | [`reload_interval_seconds`](#reload_interval_seconds) | integer, seconds | no | `0`: reload only on `SIGHUP` |
 | [`scheme_header`](#scheme_header) | header name | no | `x-crawl-scheme` |
 | [`refusal_header`](#refusal_header) | header name | no | `x-crawl-gateway-refusal` |
@@ -431,6 +432,66 @@ The shutdown writes come after the last requests are answered or 10 seconds have
 crawl-signer before then leaves the files as after a crash, so its stop timeout must exceed 10 seconds plus the
 writes. systemd's default of 90 seconds and Kubernetes' default grace period of 30 seconds are enough. Docker
 Compose's default of 10 seconds isn't: `examples/compose.yaml` sets `stop_grace_period: 20s`.
+
+## `pacing_store`
+
+| Type | Default |
+| --- | --- |
+| object with `redis` | none: each instance keeps holds and pacing in its own memory |
+
+Where crawl-signer keeps each origin's `Retry-After` hold and the slot its `Crawl-delay` gives, so that every
+instance with the same store paces an origin as one. Redis is the only store. [Share pacing between
+gateways](../guides/share-pacing-between-gateways.md) sets one up. It is read at startup only; a reload doesn't change
+it.
+
+```json
+"pacing_store": {
+  "redis": {
+    "address": "redis.example.internal:6379",
+    "tls": true,
+    "username": "crawl-signer",
+    "password": {"filename": "/run/secrets/redis-password"}
+  }
+}
+```
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `address` | `host:port`, or `unix:///path` for a socket | required | |
+| `tls` | boolean | `false` | Connects with TLS 1.2 or later and checks the server's certificate against the system's roots |
+| `username` | string | none: Redis's `default` user | |
+| `password` | a data source, as [`private_key`](#signing_keyprivate_key) has | none | Read once at startup; whitespace around it is dropped |
+| `key_prefix` | string | `crawl-signer:` | Comes before every key crawl-signer writes |
+| `timeout_ms` | integer, milliseconds | `50` | How long each call to Redis may take, connecting included, from 1 to 10000 |
+
+crawl-signer keeps two keys per origin, both with the origin in a hash tag:
+
+| Key | Lives |
+| --- | --- |
+| `<key_prefix>hold:{<origin>}` | As long as the hold, capped at [`max_retry_after_seconds`](#max_retry_after_seconds) |
+| `<key_prefix>slot:{<origin>}` | As long as the origin's `Crawl-delay`, capped at [`max_crawl_delay_seconds`](#max_crawl_delay_seconds) |
+
+Redis removes each when it expires; crawl-signer compares no clocks. A request takes the slot only if it is free.
+When two instances hold different copies of an origin's robots.txt, and so disagree on its delay, the larger one
+applies. An origin without a `Crawl-delay` has no slot and costs no call but the hold check.
+
+Two more keys, `<key_prefix>{state}:epoch` and `<key_prefix>{state}:fresh`, tell crawl-signer that Redis has lost its
+keys. Each instance looks for them at startup and then once a second. When the epoch key is missing, every origin
+waits its delay from then, as after a restart without [`state_file`](#state_file): Redis can't say which origins had
+a request just before.
+
+When a call fails or takes longer than `timeout_ms`, the request is refused as
+[`503 pacing`](refusals.md#reasons). So is every paced request until crawl-signer has reached Redis once. A hold
+Redis doesn't take is kept by the instance that saw the origin's answer: it refuses the origin from then on, and
+writes the hold to Redis, for what is left of it, within a second of Redis answering again. crawl-signer logs
+`pacing store failed` with the `operation` when its calls start failing, and `pacing store answers again` when they
+stop.
+[`crawl_signer_pacing_store_seconds` and `crawl_signer_pacing_store_errors_total`](metrics.md) count every call.
+
+With `pacing_store`, `state_file` keeps only the robots.txt copies, in `<state_file>.robots`. Holds and pacing are in
+Redis alone. At startup crawl-signer still reads `state_file`, if it is there, and hands the holds in it on to Redis
+as it does a hold Redis didn't take; it doesn't write the file again. The last requests in it aren't handed on. What
+C2 then relies on, Redis included, is in [Guarantees](guarantees.md#environment-properties).
 
 ## `reload_interval_seconds`
 

@@ -43,7 +43,9 @@ sequenceDiagram
    lists them. They need nothing outside the request, so they run first and refuse cheaply.
 3. **Retry-After.** A request to an origin that asked for a pause, with `Retry-After` on a `429` or `503`, is
    refused with `429`: see [robots.txt](robots-txt.md#crawl-delay). It comes before robots.txt and the signature, so
-   a paused origin gets no robots.txt fetch and costs no call to the signing key.
+   a paused origin gets no robots.txt fetch and costs no call to the signing key. With a
+   [pacing store](../reference/config.md#pacing_store), this and the Crawl-delay check ask Redis, and a request
+   crawl-signer can't ask about is refused as `503 pacing`.
 4. **robots.txt.** From the cache, or fetched through Envoy: see [robots.txt](robots-txt.md).
 5. **Signature.** From the cache, or from the signing key: see [Signatures](signatures.md).
 6. **Crawl-delay.** A request that comes sooner than the origin's `Crawl-delay` after the last one sent, or after

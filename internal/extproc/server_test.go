@@ -58,6 +58,8 @@ type fakeRobots struct {
 	paced   []robots.Origin
 	held    time.Duration
 	holds   []hold
+	// Errors the pacer methods return, as a shared store can.
+	heldErr, paceErr, holdErr error
 }
 
 type hold struct {
@@ -76,23 +78,24 @@ func (f *fakeRobots) Check(
 	return f.outcome, f.rule
 }
 
-func (f *fakeRobots) Hold(o robots.Origin, d time.Duration) {
+func (f *fakeRobots) Hold(_ context.Context, o robots.Origin, d time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.holds = append(f.holds, hold{o, d})
+	return f.holdErr
 }
 
-func (f *fakeRobots) Held(robots.Origin) time.Duration {
+func (f *fakeRobots) Held(context.Context, robots.Origin) (time.Duration, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.held
+	return f.held, f.heldErr
 }
 
-func (f *fakeRobots) Pace(o robots.Origin) time.Duration {
+func (f *fakeRobots) Pace(_ context.Context, o robots.Origin) (time.Duration, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.paced = append(f.paced, o)
-	return f.wait
+	return f.wait, f.paceErr
 }
 
 type fakeSigner struct {
@@ -390,6 +393,41 @@ func TestPaceOnlyAllowed(t *testing.T) {
 	if !slices.Equal(f.robots.paced, want) {
 		t.Errorf("paced %v, want %v", f.robots.paced, want)
 	}
+}
+
+// Guards: C2
+//
+// A request the pacer can't decide on is refused, whichever check failed:
+// it may be held, or too soon. One refused at the hold reaches neither
+// robots.txt nor the key.
+func TestPacingRefusal(t *testing.T) {
+	f := newFixture()
+	f.robots.heldErr = errors.New("store down")
+	r := f.run(t, request())
+	assertRefusal(t, r, 503, "pacing")
+	if len(f.robots.calls)+len(f.signer.calls)+len(f.robots.paced) != 0 {
+		t.Error("a request whose hold is unknown went on")
+	}
+	var got string
+	for _, h := range r.GetImmediateResponse().GetHeaders().GetSetHeaders() {
+		if h.GetHeader().GetKey() == "retry-after" {
+			got = string(h.GetHeader().GetRawValue())
+		}
+	}
+	if got != "1" {
+		t.Errorf("retry-after %q, want 1", got)
+	}
+
+	f = newFixture()
+	f.robots.paceErr = errors.New("store down")
+	assertRefusal(t, f.run(t, request()), 503, "pacing")
+
+	// crawl-signer's own fetches aren't paced, so a pacer that fails doesn't
+	// stop them.
+	f = newFixture()
+	f.robots.heldErr = errors.New("store down")
+	f.robots.paceErr = errors.New("store down")
+	mutation(t, f.run(t, internalListener(request(":path", "/robots.txt"))))
 }
 
 // Guards: I1

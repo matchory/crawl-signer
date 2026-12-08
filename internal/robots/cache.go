@@ -269,6 +269,17 @@ func canonical(o Origin) (Origin, bool) {
 // key is a canonical origin's cache key.
 func (o Origin) key() string { return o.Scheme + "://" + o.Authority }
 
+// Key is o's key as the cache and the Pacer have it, scheme://authority in
+// canonical form, so that a pacer kept elsewhere keys origins alike; false
+// for what is no http or https origin.
+func Key(o Origin) (string, bool) {
+	o, ok := canonical(o)
+	if !ok {
+		return "", false
+	}
+	return o.key(), true
+}
+
 // Stats returns the number of cached origins and the bytes they count toward
 // the bound.
 func (c *Cache) Stats() (int, int64) {

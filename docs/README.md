@@ -7,6 +7,7 @@
 | Run the gateway as services, safely | [Deploy with Envoy](guides/deploy-with-envoy.md) |
 | Run the gateway on Kubernetes | [Deploy on Kubernetes](guides/deploy-on-kubernetes.md) |
 | Run more than one gateway | [Run several gateways](guides/run-several-gateways.md) |
+| Let several gateways pace origins as one | [Share pacing between gateways](guides/share-pacing-between-gateways.md) |
 | Serve clients that can't use a proxy | [Take requests by hostname suffix](guides/take-requests-by-hostname-suffix.md) |
 | Decide where the signing key lives | [Choose a signing key](guides/choose-a-signing-key.md) |
 | Publish your key and register your bot | [Become a verified bot](guides/become-a-verified-bot.md) |

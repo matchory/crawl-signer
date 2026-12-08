@@ -21,12 +21,14 @@ metrics (`go_*`, `process_*`).
 | `crawl_signer_reloads_total` | counter | `result` | [Reloads](config.md#reload) of the keys and the `Signature-Agent` forms, by `ok` or `error`. After an `error` the keys and forms from before stay |
 | `crawl_signer_state_writes_total` | counter | `result` | Writes of the [state files](config.md#state_file), by `ok` or `error`. After an `error` a file keeps the last snapshot written, unless only syncing its directory failed: then it holds the new one, which a power loss may undo |
 | `crawl_signer_state_entries_dropped_total` | counter | | Holds, last requests and robots.txt copies left out of the state files to fit their [size bounds](config.md#state_file), counted at each write that leaves them out |
+| `crawl_signer_pacing_store_seconds` | histogram | `operation` | With a [pacing store](config.md#pacing_store): duration of calls to Redis, by `check` (the look for lost keys, once a second), `held`, `hold` or `pace` |
+| `crawl_signer_pacing_store_errors_total` | counter | `operation` | With a pacing store: calls to Redis that failed or timed out, by the same operations. Each failed `held` or `pace` refused a request as `pacing` |
 | `crawl_signer_build_info` | gauge | `version` | Always `1`; the label names the running release |
 
 `crawl_signer_sign_total`, `crawl_signer_reloads_total` and `crawl_signer_state_writes_total` have both labels from
-the start, and `crawl_signer_requests_total` every verdict, so a `rate()` sees the first error or refusal. A call to
-the signing key happens once per authority and signature window, not once per request: see
-[Signatures](../explanation/signatures.md#caching).
+the start, `crawl_signer_pacing_store_errors_total` every operation, and `crawl_signer_requests_total` every verdict,
+so a `rate()` sees the first error or refusal. A call to the signing key happens once per authority and signature
+window, not once per request: see [Signatures](../explanation/signatures.md#caching).
 
 Envoy's own statistics complement these: `ext_proc` errors and timeouts appear under
 `http.<stat_prefix>.ext_proc.*` on Envoy's admin interface. Envoy's timing of the `crawl_signer` cluster isn't a

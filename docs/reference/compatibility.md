@@ -11,7 +11,7 @@ changelog says so.
 | Interface | What holds |
 | --- | --- |
 | [Configuration](config.md) | Field names, types, defaults and the values each accepts. A new field is optional, and its default keeps today's behaviour |
-| [Refusals](refusals.md) | Each reason keeps its status. The [refusal header](config.md#refusal_header) names the reason; a `crawl-delay` or `retry-after` refusal carries `Retry-After`. A release may add a reason |
+| [Refusals](refusals.md) | Each reason keeps its status. The [refusal header](config.md#refusal_header) names the reason; a `crawl-delay`, `retry-after` or `pacing` refusal carries `Retry-After`. A release may add a reason |
 | [Header mutations](envoy-interface.md#a-request-it-lets-through) | The headers crawl-signer sets and removes on a request it lets through |
 | [Dynamic metadata](envoy-interface.md#dynamic-metadata) | The namespace `crawl`, its keys and their values. A release may add a key |
 | Internal listener | crawl-signer skips robots.txt only for listener metadata `crawl.internal = true` |

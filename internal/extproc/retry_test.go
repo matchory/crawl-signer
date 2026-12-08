@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"errors"
 	"math"
 	"net/http"
 	"slices"
@@ -81,6 +82,17 @@ func TestRetryAfterHolds(t *testing.T) {
 	f.exchange(t, response(":status", "429", "retry-after", "120"))
 	if len(f.robots.holds) != 0 {
 		t.Errorf("holds %v without a request let through", f.robots.holds)
+	}
+}
+
+// A hold the pacer fails to record leaves the response as it is: the origin
+// has answered.
+func TestRetryAfterHoldFails(t *testing.T) {
+	f := newFixture()
+	f.robots.holdErr = errors.New("store down")
+	f.exchange(t, request(), response(":status", "429", "retry-after", "120"))
+	if len(f.robots.holds) != 1 {
+		t.Errorf("holds %v, want the one tried", f.robots.holds)
 	}
 }
 

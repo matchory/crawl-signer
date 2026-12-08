@@ -283,26 +283,19 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 		cfg.RobotsCacheBytes,
 		time.Now,
 	)
-	pacer := robots.NewPacer(
-		cache.Delay,
-		time.Duration(cfg.MaxCrawlDelaySeconds)*time.Second,
-		time.Duration(cfg.MaxRetryAfterSeconds)*time.Second,
-		time.Now,
-	)
 	m.Cache(cache)
 
 	// Before listen, which would take over the socket of a process that
-	// holds the lock.
-	st, err := openState(cfg, cache, pacer, m, time.Now)
+	// holds the state file's lock.
+	paced, stopOrigins, err := origins(ctx, cfg, cache, m)
 	if err != nil {
 		return err
 	}
-	stopState := st.start(ctx)
 	// On every return but the graceful one, which writes clean first, the
-	// file is left as after a crash.
-	defer stopState(false)
+	// state file is left as after a crash.
+	defer stopOrigins(false)
 
-	build := func(cfg config.Config) (keyed, error) { return withKeys(ctx, cfg, m, cache, pacer) }
+	build := func(cfg config.Config) (keyed, error) { return withKeys(ctx, cfg, m, cache, paced) }
 	k, err := build(cfg)
 	if err != nil {
 		return err
@@ -322,7 +315,7 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	// can be signed.
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(g, hs)
-	again := refresher{cache: cache, pacer: pacer, off: cfg.SkipRobotsTxt}
+	again := refresher{cache: cache, pacer: paced, off: cfg.SkipRobotsTxt}
 	g.RegisterService(&robotsService, again)
 	errc := make(chan error, 4)
 	go func() { errc <- g.Serve(lis) }()
@@ -386,7 +379,7 @@ func run(ctx context.Context, path string, reload <-chan os.Signal) error {
 	t := time.AfterFunc(10*time.Second, g.Stop)
 	defer t.Stop()
 	g.GracefulStop()
-	stopState(true)
+	stopOrigins(true)
 	return nil
 }
 
@@ -417,7 +410,7 @@ func withKeys(
 	cfg config.Config,
 	m *metrics.Metrics,
 	cache *robots.Cache,
-	pacer *robots.Pacer,
+	pacer extproc.Pacer,
 ) (keyed, error) {
 	backend, pub, keyid, err := signingBackend(ctx, cfg.SigningKey)
 	if err != nil {

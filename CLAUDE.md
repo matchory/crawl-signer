@@ -38,6 +38,7 @@ and Actions (`shellcheck`, `shfmt`, `actionlint`, `zizmor` locally).
 | `internal/rules` | Static request rules; standard library only |
 | `internal/robots` | robots.txt parsing (grobotstxt), the per-origin cache, the fetcher through Envoy's internal listener, and the Crawl-delay `Pacer` |
 | `internal/authority` | The canonical authority that keys the caches, and the `@authority` a signature covers |
+| `internal/redispacer` | The pacing store in Redis: holds and Crawl-delay slots that several instances share, as Lua scripts |
 | `internal/sign` | Signature bases (`Params`), the `Window` that caches and refreshes signatures, and the `Backend`s: `LocalKey` and `Transit` |
 | `internal/directory` | The signed key directory `directory_listen` serves |
 | `internal/extproc` | The ext_proc server: one verdict per request, header mutation, dynamic metadata |

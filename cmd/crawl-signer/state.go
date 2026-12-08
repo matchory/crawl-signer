@@ -38,7 +38,10 @@ type persister struct {
 	agent  string
 	// What the state file's pacing is read against.
 	maxDelay time.Duration
-	now      func() time.Time
+	// shared says that a pacing store keeps holds and pacing: state_file
+	// is read for its holds, and not written.
+	shared bool
+	now    func() time.Time
 	// What the last writes that replaced the files held, so a tick writes
 	// only for a change.
 	holds      map[string]time.Time
@@ -47,7 +50,10 @@ type persister struct {
 }
 
 // openState restores from cfg.StateFile and the copies file beside it, and
-// writes the startup snapshot; nil, nil without a state_file.
+// writes the startup snapshot; nil, nil without a state_file. With a pacing
+// store, holds and pacing are kept there, and state_file is only read, for
+// the holds it had from before, which pacer takes up for the store; only the
+// copies file is written.
 func openState(
 	cfg config.Config,
 	cache *robots.Cache,
@@ -85,6 +91,14 @@ func openState(
 		p.release()
 		return nil, err
 	}
+	if cfg.PacingStore != nil {
+		// Read once, for its holds; the pacing store keeps them from now on.
+		p.shared = true
+		if err := pacing.Close(); err != nil {
+			slog.Warn("state_file's lock not released", "path", cfg.StateFile, "err", err)
+		}
+		p.pacing = nil
+	}
 	cf, cFound, err := read(copies, copiesPath)
 	if err != nil {
 		p.release()
@@ -96,6 +110,9 @@ func openState(
 	// What was restored is in the copies file already.
 	p.generation, p.copiesAt = cache.Generation(), now()
 
+	if p.pacing == nil {
+		return p, nil
+	}
 	// Replaces a clean snapshot, so a crash before the next write can't
 	// restore pacing older than this run's requests. Not durable is not
 	// enough: a power loss could bring the clean snapshot back.
@@ -127,7 +144,12 @@ func read(s *state.Store, path string) (state.File, bool, error) {
 // crawl-signer would parse them.
 func (p *persister) restore(pf state.File, pFound bool, cf state.File, cFound bool, now time.Time) {
 	clean, paced, holds, reason := false, 0, 0, ""
-	if pFound {
+	switch {
+	case pFound && p.shared:
+		// The store keeps pacing; the holds go to it.
+		holds = p.pacer.RestoreHolds(pf.Holds)
+		reason = "kept in the pacing store"
+	case pFound:
 		clean = pf.Clean
 		switch {
 		case !pf.Clean:
@@ -167,7 +189,7 @@ func (p *persister) tick() {
 	if p.cache.Generation() != p.generation && now.Sub(p.copiesAt) >= copiesEvery {
 		logWrite(p.path+copiesSuffix, p.writeCopies(now))
 	}
-	if newHold(p.pacer.Holds(), p.holds) {
+	if p.pacing != nil && newHold(p.pacer.Holds(), p.holds) {
 		logWrite(p.path, p.writePacing(now, false))
 	}
 }
@@ -233,16 +255,19 @@ func (p *persister) start(ctx context.Context) func(clean bool) {
 	}
 }
 
-// shutdown closes the pacer, writes the copies if they changed, then the
-// clean pacing, and closes the stores.
+// shutdown writes the copies if they changed, then closes the pacer and
+// writes the clean pacing, unless a pacing store keeps it, and closes the
+// stores.
 func (p *persister) shutdown(now time.Time) {
-	// A handler still running after a forced stop can then let no request
-	// out that the snapshot misses.
-	p.pacer.Close()
 	if p.cache.Generation() != p.generation {
 		logShutdown(p.path+copiesSuffix, p.writeCopies(now), "older robots.txt copies")
 	}
-	logShutdown(p.path, p.writePacing(now, true), "no pacing")
+	if p.pacing != nil {
+		// A handler still running after a forced stop can then let no
+		// request out that the snapshot misses.
+		p.pacer.Close()
+		logShutdown(p.path, p.writePacing(now, true), "no pacing")
+	}
 	p.release()
 }
 
@@ -264,6 +289,9 @@ func logShutdown(path string, err error, lost string) {
 // once.
 func (p *persister) release() {
 	for _, s := range []*state.Store{p.pacing, p.copies} {
+		if s == nil {
+			continue
+		}
 		if err := s.Close(); err != nil {
 			slog.Warn("state_file's lock not released", "path", p.path, "err", err)
 		}

@@ -39,7 +39,9 @@ func (e heldError) seconds() int { return int(math.Ceil(time.Duration(e).Seconds
 // -refresh-robots, on the admin listener, or with SIGUSR1.
 type refresher struct {
 	cache *robots.Cache
-	pacer *robots.Pacer
+	pacer interface {
+		Held(ctx context.Context, o robots.Origin) (time.Duration, error)
+	}
 	// off is skip_robots_txt: there is nothing to refresh.
 	off bool
 }
@@ -105,7 +107,11 @@ func (r refresher) refresh(ctx context.Context, origin string) error {
 	if !ok {
 		return fmt.Errorf("%q: %w", origin, robots.ErrOrigin)
 	}
-	if d := r.pacer.Held(o); d > 0 {
+	d, err := r.pacer.Held(ctx, o)
+	if err != nil {
+		return fmt.Errorf("robots.txt of %s: %w", o.Scheme+"://"+o.Authority, err)
+	}
+	if d > 0 {
 		return fmt.Errorf("robots.txt of %s: %w", o.Scheme+"://"+o.Authority, heldError(d))
 	}
 	if err := r.cache.Refresh(ctx, o); err != nil {

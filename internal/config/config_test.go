@@ -148,6 +148,13 @@ func TestLoadRefuses(t *testing.T) {
 		{"transit token empty", `"version":2}`, `"version":2,"token":{}}`},
 		{"transit token two", `"version":2}`, `"version":2,"token":{"filename":"t","inline_string":"x"}}`},
 		{"admin_listen as metrics_listen", `"metrics_listen"`, `"admin_listen":"127.0.0.1:9100","metrics_listen"`},
+		{"pacing_store without redis", `"robots_agent"`, `"pacing_store":{},"robots_agent"`},
+		{"pacing_store address", `"robots_agent"`, `"pacing_store":{"redis":{"address":"redis"}},"robots_agent"`},
+		{"pacing_store address empty", `"robots_agent"`, `"pacing_store":{"redis":{}},"robots_agent"`},
+		{"pacing_store socket", `"robots_agent"`, `"pacing_store":{"redis":{"address":"unix://"}},"robots_agent"`},
+		{"pacing_store timeout", `"robots_agent"`, `"pacing_store":{"redis":{"address":"redis:6379","timeout_ms":-1}},"robots_agent"`},
+		{"pacing_store timeout huge", `"robots_agent"`, `"pacing_store":{"redis":{"address":"redis:6379","timeout_ms":10001}},"robots_agent"`},
+		{"pacing_store password", `"robots_agent"`, `"pacing_store":{"redis":{"address":"redis:6379","password":{}}},"robots_agent"`},
 		{"private_key empty", `"keyid":"kid","transit":{"address":"unix:///run/bao.sock","key":"web-bot-auth","version":2}`, `"private_key":{}`},
 	} {
 		if _, err := Load(write(t, strings.Replace(valid, tc.old, tc.new, 1))); err == nil {
@@ -384,5 +391,37 @@ func TestLoadStateFile(t *testing.T) {
 	}
 	if c.StateFile != "/var/lib/crawl-signer/state.json" {
 		t.Errorf("state_file %q", c.StateFile)
+	}
+}
+
+func TestLoadPacingStore(t *testing.T) {
+	c, err := Load(write(t, strings.Replace(
+		valid,
+		`"robots_agent"`,
+		`"pacing_store":{"redis":{"address":"redis:6379","password":{"inline_string":"pw"}}},"robots_agent"`,
+		1,
+	)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.PacingStore.Redis
+	if r.Address != "redis:6379" || r.KeyPrefix != DefaultRedisKeyPrefix ||
+		r.TimeoutMS != DefaultRedisTimeoutMS {
+		t.Errorf("redis %+v", r)
+	}
+	c, err = Load(write(t, strings.Replace(
+		valid,
+		`"robots_agent"`,
+		`"pacing_store":{"redis":{"address":"unix:///run/redis.sock","key_prefix":"a:","timeout_ms":200}},"robots_agent"`,
+		1,
+	)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.PacingStore.Redis; r.KeyPrefix != "a:" || r.TimeoutMS != 200 {
+		t.Errorf("redis %+v", r)
+	}
+	if c, _ := Load(write(t, valid)); c.PacingStore != nil {
+		t.Errorf("pacing_store defaults to %+v", c.PacingStore)
 	}
 }

@@ -7,6 +7,12 @@ crawl-signer answering for it and its `Crawl-delay` holds.
 You need each gateway deployed as [Deploy with Envoy](deploy-with-envoy.md) describes, and a host for the front
 Envoy: the callers' own host, or one beside the gateways.
 
+If the gateways [share pacing](share-pacing-between-gateways.md) in Redis, an origin's `Crawl-delay` holds whichever
+gateway answers, and the front Envoy needn't send it to one of them. Keep the hash anyway: each gateway then fetches
+and caches robots.txt for its own origins only. To spread requests evenly instead, set the `gateways` cluster's `lb_policy`
+to `ROUND_ROBIN`, and remove the route's `hash_policy` and the Lua filter. Every gateway then fetches every origin's
+robots.txt.
+
 ## 1. Open each gateway to the front Envoy only
 
 A gateway from `examples/envoy.yaml` listens on `127.0.0.1:3128`. On each gateway, change the `callers` listener's
@@ -62,7 +68,9 @@ the same one. Over many hosts, every gateway appears.
 
 - **Who sent what is in the front Envoy's access log.** A gateway's own log records the front Envoy as its caller.
   Keep both: the front Envoy's has the caller and the gateway, the gateway's has the verdict.
-- **An origin's pacing moves with it, and starts empty.** When a gateway stops, the others take its origins. They
+- **An origin's pacing moves with it, and starts empty**, unless the gateways share a
+  [pacing store](share-pacing-between-gateways.md): then nothing moves. When a gateway stops, the others take its
+  origins. They
   don't know when each was last fetched or which pause it asked for, so the first request to each goes through.
   When you add an nth gateway, about one origin in n moves to it. A gateway that just started makes the origins it
   takes wait for their `Crawl-delay` first, as after a [restart](../explanation/limitations.md#restarts) without

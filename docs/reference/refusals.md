@@ -25,10 +25,13 @@ it came from the origin or from Envoy, not from crawl-signer.
 | `crawl-delay` | 429 | The last request let through to the origin, or crawl-signer's start, was less than its `Crawl-delay` ago | Send it again after `Retry-After` seconds |
 | `retry-after` | 429 | The origin answered `429` or `503` with a `Retry-After` that hasn't passed | Send it again after `Retry-After` seconds |
 | `signing` | 503 | The signing key gave no signature and none is cached | Send it again later; the operator checks the key |
+| `pacing` | 503 | The [pacing store](config.md#pacing_store) didn't answer in time, or crawl-signer hasn't reached it since it started | Send it again after `Retry-After` seconds; the operator checks the store |
 
-A `crawl-delay` or `retry-after` refusal also has a `Retry-After` header with the seconds left.
+A `crawl-delay` or `retry-after` refusal also has a `Retry-After` header with the seconds left. A `pacing` refusal
+has `Retry-After: 1`.
 
-`retry-after` is checked before robots.txt, so it wins over `robots` and `robots-unavailable`.
+`retry-after` is checked before robots.txt, so it wins over `robots` and `robots-unavailable`. So is `pacing` when
+the store fails at that check.
 [C3](guarantees.md#c3-only-a-fetch-leaves-get-or-head-without-a-body-to-a-public-host-on-the-schemes-default-port)
 lists exactly which addresses count as internal.
 

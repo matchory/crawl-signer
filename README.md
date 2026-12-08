@@ -96,6 +96,7 @@ but doesn't otherwise limit request rates. Your crawlers' scheduler has to.
 - Guides: [deploy with Envoy](docs/guides/deploy-with-envoy.md),
   [deploy on Kubernetes](docs/guides/deploy-on-kubernetes.md),
   [run several gateways](docs/guides/run-several-gateways.md),
+  [share pacing between gateways](docs/guides/share-pacing-between-gateways.md),
   [take requests by hostname suffix](docs/guides/take-requests-by-hostname-suffix.md),
   [choose a signing key](docs/guides/choose-a-signing-key.md),
   [become a verified bot](docs/guides/become-a-verified-bot.md),

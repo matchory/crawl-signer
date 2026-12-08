@@ -50,7 +50,7 @@ func BenchmarkDecide(b *testing.B) {
 				"k",
 				time.Now,
 			)
-			srv := New(cfg, cache, pacer, signer)
+			srv := New(cfg, cache, Local(pacer), signer)
 
 			var n atomic.Uint64
 			b.RunParallel(func(pb *testing.PB) {

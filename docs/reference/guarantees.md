@@ -16,7 +16,7 @@ A *caller* is a program that sends requests through the gateway. An *origin* is 
 
 ### C1: A path robots.txt disallows is not fetched
 
-Relies on: E1.
+Relies on: E1, and E7 with a state file.
 
 crawl-signer applies the group of the origin's robots.txt that names the configured product token, or the `*` group if
 none does, as RFC 9309 and Google's parser select them. A `User-agent` line names the letters, `_` and `-` it starts
@@ -40,13 +40,16 @@ are removed and repeated slashes merged. So `/%70rivate`, `/pub/../private` and 
 - A request whose origin has a 2xx copy at most 30 days old doesn't wait: the copy decides while a refetch runs.
   Without one, a request waits at most 10 seconds for the fetch, then is refused.
 
+With [`state_file`](config.md#state_file), a copy outlasts a restart and keeps its times, so these limits count from
+its fetch, not from the restart.
+
 A change to an origin's robots.txt therefore applies once the cached copy has expired and been fetched again: at most
 24 hours later, plus the fetch. An operator can have it [fetched again](config.md#refresh-robotstxt) sooner. Such a
 fetch is whole, and one that fails leaves the copy from before to apply, as any failed fetch does.
 
 ### C2: Requests to an origin are at least its Crawl-delay apart, and pause when it asks
 
-Relies on: E1, E6.
+Relies on: E1, E6, and E7 with a state file.
 
 crawl-signer reads `Crawl-delay` from the robots.txt group C1 applies, as seconds between requests, fractions allowed;
 the largest value in the group counts. A missing, negative or unparsable value means no delay. RFC 9309 doesn't define
@@ -61,11 +64,20 @@ crawl-signer keeps the time of the last request it let through per origin, apart
 request before robots.txt was fetched, such as the first `/robots.txt`, counts, and an origin dropped from the cache
 keeps its pacing.
 
-The state is in memory, so crawl-signer doesn't know of the requests before it started. It takes every origin to have
-had one at that moment: an origin's first request is refused as `429 crawl-delay` until its delay has passed since
-crawl-signer started. A `/robots.txt` request to an origin whose robots.txt isn't cached has no known delay, so that
-first request waits for the cap. A `Retry-After` hold doesn't outlast a restart: crawl-signer can't know which origins
-had one.
+Without [`state_file`](config.md#state_file), the state is in memory, so crawl-signer doesn't know of the requests
+before it started. It takes every origin to have had one at that moment: an origin's first request is refused as
+`429 crawl-delay` until its delay has passed since crawl-signer started. This is the start-time rule. A `/robots.txt`
+request to an origin whose robots.txt isn't cached has no known delay, so that first request waits for the cap. A
+`Retry-After` hold doesn't outlast a restart: crawl-signer can't know which origins had one.
+
+With `state_file`, holds outlast every restart. crawl-signer writes them to the file within 10 seconds of a change and
+at shutdown, so a crash loses only the holds recorded after the last write. The last request per origin is written
+only at a clean shutdown, after crawl-signer has stopped letting requests through. After a clean restart, pacing
+continues where it stopped. After a crash, a start that failed, or without the file, the start-time rule applies to
+every origin. After a clean restart under a higher `max_crawl_delay_seconds` than the file was written under, the
+last requests in it apply, and the start-time rule applies to the origins absent from it: the lower cap had forgotten
+them, though their last request can be within the higher one. A last request in the file that lies in the future is
+taken as now, and a hold is capped at `max_retry_after_seconds` from the start.
 
 An origin that answers a request crawl-signer let through, its own robots.txt fetches included, with `429` or `503`
 and `Retry-After` (seconds or an HTTP date) is held for that long, capped at
@@ -187,8 +199,13 @@ request, from the connection (E1).
 | E4 | Only crawl-signer can read the private key, or use the Transit key, and only to sign and to read its public part | operator, OpenBao or Vault policy |
 | E5 | Only intended callers can reach the callers' listener | operator |
 | E6 | One crawl-signer instance answers for the requests to an origin; each instance paces only what it lets through | operator; with several gateways, `examples/front-envoy.yaml` |
+| E7 | Only crawl-signer can write its [state file](config.md#state_file), the lock file beside it and their directory | operator, file permissions |
 
 E5 is about cost and about who may speak under your bot's name: any caller gets only what the guarantees allow.
+
+E7 matters only with `state_file`. Whoever can write the directory can put a file of their own in place of the state
+file. At the next start, crawl-signer would take up its holds, pacing and robots.txt rules, so that file could lift a
+pause, a delay or a `Disallow`.
 
 ## What crawl-signer leaves to others
 

@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recommends to narrow a signature. With either, each request is signed on
   its own instead of once per host every 30 seconds. Both are off by
   default, and a reload applies them.
+- `state_file` keeps each origin's `Retry-After` hold, its last request and
+  its robots.txt copy in a file across restarts. Holds are restored after
+  any restart, and copies when the same crawl-signer version wrote them for
+  the same `robots_agent`. The last requests are restored only after a clean shutdown, so after a crash
+  every origin waits its `Crawl-delay` from the start, as before. A file
+  crawl-signer can't open, write or lock stops startup. The image has
+  `/var/lib/crawl-signer` for it, and the examples set it, on a volume of
+  their own.
 
 ### Changed
 

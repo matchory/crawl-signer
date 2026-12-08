@@ -91,7 +91,8 @@ request counts before the delay is known, and an origin dropped from the cache k
 longer than the cap are forgotten. The time is in memory, and each instance keeps its own: the
 [limitations](limitations.md#rates-and-crawl-delay) say what follows. After a restart crawl-signer takes each
 origin's last request to have been when it started, so the first one waits for the delay. If that one is for
-`/robots.txt` and the delay isn't known yet, it waits for the cap.
+`/robots.txt` and the delay isn't known yet, it waits for the cap. A [`state_file`](../reference/config.md#state_file)
+keeps the times across a clean restart: [Restarts](limitations.md#restarts) says when they are restored.
 
 A site can also ask for a pause in the moment: a `429` or `503` with `Retry-After`. crawl-signer holds the origin for
 that long, at most [`max_retry_after_seconds`](../reference/config.md#max_retry_after_seconds), and refuses requests

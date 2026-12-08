@@ -152,7 +152,9 @@ curl -sS --proxy http://127.0.0.1:3128 -A curl http://httpbin.org/headers | jq .
 ```
 
 The image runs as user 65532, which must read the key, hence the `chmod`: keep it to this trial. `docker compose down`
-removes both. [Deploy with Envoy](guides/deploy-with-envoy.md) keeps the key readable by crawl-signer alone.
+removes both; `docker compose down --volumes` also removes the volume that holds crawl-signer's
+[state file](reference/config.md#state_file). [Deploy with Envoy](guides/deploy-with-envoy.md) keeps the key readable
+by crawl-signer alone.
 
 ## Clean up
 

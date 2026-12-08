@@ -47,13 +47,14 @@ status is the origin's. crawl-signer retries after 5 minutes, doubling up to an 
 ### `retry-after`
 
 The origin answered an earlier request with `429` or `503` and a `Retry-After` that hasn't passed: it asked for a
-pause, and every caller of the gateway now waits for it. Wait for `Retry-After` seconds; restarting crawl-signer
-forgets the pause.
+pause, and every caller of the gateway now waits for it. Wait for `Retry-After` seconds. Without a
+[state file](../reference/config.md#state_file), restarting crawl-signer forgets the pause.
 
 ### `crawl-delay`
 
 The origin's robots.txt has a `Crawl-delay`, and the last request through the gateway to it was more recent than that.
-Right after crawl-signer starts, it refuses an origin's first request too, until the delay has passed since the start.
+Right after crawl-signer starts, it refuses an origin's first request too, until the delay has passed since the start,
+unless it restored the origin's pacing from its [state file](../explanation/limitations.md#restarts).
 A `/robots.txt` request to an origin whose robots.txt it hasn't fetched yet is refused for
 [`max_crawl_delay_seconds`](../reference/config.md#max_crawl_delay_seconds) after the start, whatever the origin asks.
 Wait for `Retry-After` seconds and send it again. Many of these from one origin mean your scheduler sends to it faster

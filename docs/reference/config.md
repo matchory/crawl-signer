@@ -50,6 +50,7 @@ and prints which. A change takes effect at the next start, except to the keys an
 | [`published_keys`](#published_keys) | list of keys | no | none |
 | [`max_crawl_delay_seconds`](#max_crawl_delay_seconds) | integer, seconds | no | `60` |
 | [`max_retry_after_seconds`](#max_retry_after_seconds) | integer, seconds | no | `3600` |
+| [`state_file`](#state_file) | path | no | none: what crawl-signer knows about origins is lost at a restart |
 | [`reload_interval_seconds`](#reload_interval_seconds) | integer, seconds | no | `0`: reload only on `SIGHUP` |
 | [`scheme_header`](#scheme_header) | header name | no | `x-crawl-scheme` |
 | [`refusal_header`](#refusal_header) | header name | no | `x-crawl-gateway-refusal` |
@@ -353,6 +354,63 @@ refuses a `/robots.txt` request to an origin whose robots.txt it hasn't fetched 
 The longest an origin's `Retry-After` on a `429` or `503` holds requests to it, at most `604800` (a week); `0` means
 the default. A site that
 asks for a day still gets requests after an hour, and can ask again.
+
+## `state_file`
+
+| Type | Default |
+| --- | --- |
+| path | none: what crawl-signer knows about origins is lost at a restart |
+
+The file crawl-signer keeps each origin's `Retry-After` hold, its last request and its robots.txt copy in, so they
+outlast a restart. It is read at startup only; a reload doesn't change it. Give each instance a file of its own, on
+a local filesystem: crawl-signer locks `<state_file>.lock` while it runs, and that lock doesn't hold on a network
+filesystem. Only crawl-signer may write the file, the lock file and their directory
+([E7](guarantees.md#environment-properties)).
+
+crawl-signer writes the file:
+
+- at startup, with what it just restored, but without the last requests;
+- while it runs, every 10 seconds if a hold changed, and once a minute if only robots.txt copies did, again without
+  the last requests;
+- at shutdown, after the last request has been answered or 10 seconds have passed, with the last requests. This is
+  the only clean snapshot.
+
+At startup, it restores:
+
+- the holds, from any snapshot, each capped at [`max_retry_after_seconds`](#max_retry_after_seconds) from the start;
+- the last requests, only from a clean snapshot. If that was written under a lower
+  [`max_crawl_delay_seconds`](#max_crawl_delay_seconds), the origins absent from it are paced as after a start
+  without the file;
+- the robots.txt copies, only if the snapshot was written by the same crawl-signer version for the same
+  [`robots_agent`](#robots_agent). They keep the times of their fetch, and the least recently used are dropped past
+  [`robots_cache_bytes`](#robots_cache_bytes).
+
+A last request or a fetch time in the file that lies in the future is taken as now, and a copy expires at most 24
+hours after the start.
+
+crawl-signer then logs `state restored` with `clean` and the counts `paced`, `holds` and `copies`. When the origins
+absent from the file wait their delay from the start, `pacing` says why: `crash snapshot` for a file no clean shutdown
+wrote, or `written under a lower max_crawl_delay_seconds`. [Restarts](../explanation/limitations.md#restarts) says
+what each case means for your crawl.
+
+| At startup | Then |
+| --- | --- |
+| No file | crawl-signer starts as without `state_file` and writes one |
+| The file, the lock file or the directory can't be opened or read: permission denied, an I/O error, a directory where the file should be | crawl-signer stops, naming the reason |
+| The startup write fails, as in a directory crawl-signer can't write | crawl-signer stops, naming the reason |
+| Another process holds `<state_file>.lock` | crawl-signer stops: `state lock <state_file>.lock is held by another process` |
+| The file is larger than the size bound, isn't valid JSON, or has another format version | crawl-signer logs `state_file's contents are ignored` with the reason, starts as without the file, and replaces it |
+
+The size bound is twice `robots_cache_bytes` plus 16 MiB. A write that would exceed it leaves out robots.txt copies,
+least recently used first; then all last requests, which makes the snapshot not clean; then holds, those ending
+soonest first. crawl-signer logs `state_file left out entries to fit its size bound` and counts them in
+[`crawl_signer_state_entries_dropped_total`](metrics.md).
+
+A write goes to a temporary file in the same directory, `<state_file>.tmp-` and a suffix, with mode `0600`. That
+file is then renamed over `state_file`, so a reader finds the old snapshot or the new one, never part of one. A write
+that fails while crawl-signer runs is logged as `state_file not written; the next tick tries again` and doesn't stop
+it. One that fails at shutdown is logged as `state_file not written at shutdown; the next start restores no pacing`.
+Both count in [`crawl_signer_state_writes_total`](metrics.md).
 
 ## `reload_interval_seconds`
 

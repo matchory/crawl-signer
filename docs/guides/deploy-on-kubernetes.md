@@ -39,6 +39,8 @@ The file holds:
 
 - A Deployment of one pod. Both containers run as the same unprivileged user and share two in-memory volumes for their
   sockets. Each can open the other's socket, and nothing outside the pod can.
+- A PersistentVolumeClaim for crawl-signer's [state file](../reference/config.md#state_file), which needs a default
+  StorageClass in the cluster.
 - A Service, `crawl-gateway.crawl-gateway.svc`, on port 3128.
 - A network policy that lets in only pods of the namespace with the label `crawl-gateway/caller: "true"`.
 - A network policy that lets the pod reach the cluster's DNS and public addresses on ports 80 and 443.
@@ -104,8 +106,11 @@ Delete `caller`, `stranger`, `web` and the `web` Service when you're done.
 
 - **One pod, and a gap when it is replaced.** The Deployment has `replicas: 1` and the `Recreate` strategy: two
   crawl-signers would each pace the same origins. A rollout or a node failure refuses requests until the new pod is
-  ready, and starts the pacing again, as any [restart](../explanation/limitations.md#restarts) does. For more than one pod,
-  give each its own Deployment and Service and put [a front Envoy](run-several-gateways.md) before them.
+  ready. A rollout stops the old pod before the new one starts, so the new one restores its pacing from the
+  [state file](../explanation/limitations.md#restarts). After a node failure, the new pod restores the holds and
+  robots.txt copies from the last periodic write, but the pacing starts again. Don't swap the claim for an
+  `emptyDir`: that is gone with the pod, so every rollout would start the pacing again and forget the pauses. For more
+  than one pod, give each its own Deployment and Service and put [a front Envoy](run-several-gateways.md) before them.
 - **A new key needs a new pod, unless crawl-signer reloads by itself.** The image has no shell to send `SIGHUP`
   from. Either restart after you change the Secret, with
   `kubectl -n crawl-gateway rollout restart deployment/crawl-gateway`, or add `"reload_interval_seconds": 30` to the

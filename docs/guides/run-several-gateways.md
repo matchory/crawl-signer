@@ -65,8 +65,9 @@ the same one. Over many hosts, every gateway appears.
 - **An origin's pacing moves with it, and starts empty.** When a gateway stops, the others take its origins. They
   don't know when each was last fetched or which pause it asked for, so the first request to each goes through.
   When you add an nth gateway, about one origin in n moves to it. A gateway that just started makes the origins it
-  takes wait for their `Crawl-delay` first, as after any [restart](../explanation/limitations.md#restarts), but it
-  doesn't know the pause one asked for either.
+  takes wait for their `Crawl-delay` first, as after a [restart](../explanation/limitations.md#restarts) without
+  pacing from its state file. One that restored pacing from a clean state file lets their first request through, as
+  the others do. Neither knows the pause one asked for. Each gateway's state file holds only its own origins.
 - **Each gateway has its own robots.txt cache.** An origin's robots.txt is fetched by the gateway that answers for it,
   and again by another after a move.
 - **Several front Envoys agree** while they have the same list of gateways and see the same ones as healthy. The hash

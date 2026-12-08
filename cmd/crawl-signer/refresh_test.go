@@ -17,6 +17,7 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/matchory/crawl-signer/internal/extproc"
 	"github.com/matchory/crawl-signer/internal/robots"
 )
 
@@ -55,7 +56,7 @@ func newRefresher() (refresher, *countingFetcher) {
 
 	return refresher{
 		cache: cache,
-		pacer: robots.NewPacer(cache.Delay, time.Minute, time.Hour, time.Now),
+		pacer: extproc.Local(robots.NewPacer(cache.Delay, time.Minute, time.Hour, time.Now)),
 	}, f
 }
 
@@ -63,7 +64,11 @@ func newRefresher() (refresher, *countingFetcher) {
 // for either, and every origin is made due once a minute at most.
 func TestRefreshWaits(t *testing.T) {
 	r, f := newRefresher()
-	r.pacer.Hold(robots.Origin{Scheme: "https", Authority: "example.com"}, 90*time.Second)
+	_ = r.pacer.(extproc.Pacer).Hold(
+		context.Background(),
+		robots.Origin{Scheme: "https", Authority: "example.com"},
+		90*time.Second,
+	)
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(

@@ -465,6 +465,28 @@ func TestStateCopiesFileIgnored(t *testing.T) {
 	}
 }
 
+// With a pacing store, state_file isn't used: holds and pacing are kept in
+// the store, and only the copies file is written and restored.
+func TestStateWithPacingStore(t *testing.T) {
+	clk := &stateClock{t: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	cfg := stateConfig(t)
+	cfg.PacingStore = &config.PacingStore{Redis: &config.Redis{Address: "redis:6379"}}
+	a := crawled(t, cfg, clk)
+	a.st.tick()
+	clk.advance(10 * time.Second)
+	a.st.shutdown(clk.now())
+	if _, err := os.Stat(cfg.StateFile); !os.IsNotExist(err) {
+		t.Errorf("state_file written with a pacing store: %v", err)
+	}
+
+	clk.advance(5 * time.Second)
+	out := captureLog(t)
+	b := boot(t, cfg, clk)
+	t.Cleanup(func() { b.st.shutdown(clk.now()) })
+	restored(t, out, `"clean":false,"paced":0,"holds":0,"copies":2}`)
+	noFetch(t, b)
+}
+
 // Copies parsed for another robots_agent or by another crawl-signer version
 // are dropped; the holds stay.
 func TestStateCopiesDropped(t *testing.T) {

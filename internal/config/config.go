@@ -3,10 +3,12 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"slices"
@@ -74,6 +76,30 @@ type Config struct {
 	// StateFile, if set, is the file crawl-signer keeps holds, pacing and
 	// robots.txt copies in across restarts. It is read at startup only.
 	StateFile string `json:"state_file"`
+	// PacingStore, if set, keeps holds and pacing where every crawl-signer
+	// that uses it shares them. It is read at startup only.
+	PacingStore *PacingStore `json:"pacing_store"`
+}
+
+// PacingStore says where holds and pacing are shared: Redis is the only
+// store there is.
+type PacingStore struct {
+	Redis *Redis `json:"redis"`
+}
+
+// Redis is the Redis that keeps holds and pacing.
+type Redis struct {
+	// Address is host:port, or unix:///path for a socket.
+	Address string `json:"address"`
+	// TLS connects with TLS, checking the server against the system's
+	// roots.
+	TLS      bool        `json:"tls"`
+	Username string      `json:"username"`
+	Password *DataSource `json:"password"`
+	// KeyPrefix comes before every key crawl-signer writes.
+	KeyPrefix string `json:"key_prefix"`
+	// TimeoutMS bounds each call to Redis.
+	TimeoutMS int `json:"timeout_ms"`
 }
 
 // SigningKey says where the Ed25519 signing key is: exactly one of
@@ -142,6 +168,13 @@ const (
 // DefaultTransitMount is the mount Transit is read from when Mount is empty.
 const DefaultTransitMount = "transit"
 
+// The Redis pacing store's defaults.
+const (
+	DefaultRedisKeyPrefix = "crawl-signer:"
+	DefaultRedisTimeoutMS = 50
+	maxRedisTimeoutMS     = 10_000
+)
+
 // Load reads and validates the configuration at path.
 func Load(path string) (Config, error) {
 	var c Config
@@ -191,6 +224,8 @@ func Load(path string) (Config, error) {
 			k.Transit.Mount = DefaultTransitMount
 		}
 	}
+
+	c.PacingStore.setDefaults()
 
 	return c, c.validate()
 }
@@ -286,7 +321,52 @@ func (c Config) validate() error {
 		return err
 	}
 
-	return c.validateReloads()
+	// The first that fails; both only read c.
+	return cmp.Or(c.validatePacingStore(), c.validateReloads())
+}
+
+// setDefaults fills in what a Redis pacing store leaves out.
+func (p *PacingStore) setDefaults() {
+	if p == nil || p.Redis == nil {
+		return
+	}
+	if p.Redis.KeyPrefix == "" {
+		p.Redis.KeyPrefix = DefaultRedisKeyPrefix
+	}
+	if p.Redis.TimeoutMS == 0 {
+		p.Redis.TimeoutMS = DefaultRedisTimeoutMS
+	}
+}
+
+// validatePacingStore checks that a pacing store names Redis, and how to
+// reach it.
+func (c Config) validatePacingStore() error {
+	if c.PacingStore == nil {
+		return nil
+	}
+	r := c.PacingStore.Redis
+	if r == nil {
+		return errors.New("config: pacing_store needs redis")
+	}
+	if path, ok := strings.CutPrefix(r.Address, "unix://"); ok {
+		if path == "" {
+			return errors.New(
+				"config: pacing_store.redis.address needs a socket path after unix://",
+			)
+		}
+	} else if host, port, err := net.SplitHostPort(r.Address); err != nil || host == "" || port == "" {
+		return errors.New("config: pacing_store.redis.address must be host:port or unix:///path")
+	}
+	if r.TimeoutMS < 1 || r.TimeoutMS > maxRedisTimeoutMS {
+		return fmt.Errorf(
+			"config: pacing_store.redis.timeout_ms must be between 1 and %d",
+			maxRedisTimeoutMS,
+		)
+	}
+	if r.Password != nil {
+		return r.Password.validate("pacing_store.redis.password")
+	}
+	return nil
 }
 
 // validateForms checks the log format and the Signature-Agent form, and that

@@ -9,6 +9,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/matchory/crawl-signer/internal/redispacer"
 	"github.com/matchory/crawl-signer/internal/robots"
 	"github.com/matchory/crawl-signer/internal/sign"
 )
@@ -171,6 +172,33 @@ func (m *Metrics) Cache(c *robots.Cache) {
 			Help: "The most robots.txt fetches that run at once.",
 		}, func() float64 { _, n := c.Fetching(); return float64(n) }),
 	)
+}
+
+// PacingStore registers the metrics of a pacing store in Redis, and has p
+// report its calls to them.
+func (m *Metrics) PacingStore(p *redispacer.Pacer) {
+	ops := []string{"check", "held", "hold", "pace"}
+	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "crawl_signer_pacing_store_seconds",
+		Help: "Pacing store call duration by operation.",
+		// From a local Redis's fraction of a millisecond to the timeout.
+		Buckets: []float64{.0001, .0005, .001, .0025, .005, .01, .025, .05, .1},
+	}, []string{"operation"})
+	errs := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "crawl_signer_pacing_store_errors_total",
+		Help: "Pacing store calls that failed, by operation.",
+	}, []string{"operation"})
+	m.reg.MustRegister(seconds, errs)
+	// Present from the start, so an alert's rate() sees the first error.
+	for _, op := range ops {
+		errs.WithLabelValues(op)
+	}
+	p.OnCall = func(op string, took time.Duration, err error) {
+		seconds.WithLabelValues(op).Observe(took.Seconds())
+		if err != nil {
+			errs.WithLabelValues(op).Inc()
+		}
+	}
 }
 
 type fetcher struct {

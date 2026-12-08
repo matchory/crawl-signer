@@ -364,7 +364,7 @@ asks for a day still gets requests after an hour, and can ask again.
 The file crawl-signer keeps each origin's `Retry-After` hold, its last request and its robots.txt copy in, so they
 outlast a restart. It is read at startup only; a reload doesn't change it. Give each instance a file of its own, on
 a local filesystem: crawl-signer locks `<state_file>.lock` while it runs, and that lock doesn't hold on a network
-filesystem. Only crawl-signer may write the file, the lock file and their directory
+filesystem. Only crawl-signer may write the file, the lockfile and their directory
 ([E7](guarantees.md#environment-properties)).
 
 crawl-signer writes the file:
@@ -400,16 +400,18 @@ wrote, `older than max_crawl_delay_seconds`, or `written under a lower max_crawl
 | At startup | Then |
 | --- | --- |
 | No file | crawl-signer starts as without `state_file` and writes one |
-| The file, the lock file or the directory can't be opened or read: permission denied, an I/O error, a directory where the file should be | crawl-signer stops, naming the reason |
+| The file, the lockfile or the directory can't be opened or read: permission denied, an I/O error, a directory where the file should be | crawl-signer stops, naming the reason |
 | The startup write fails, as in a directory crawl-signer can't write | crawl-signer stops, naming the reason |
 | Another process holds `<state_file>.lock` | crawl-signer stops: `state lock <state_file>.lock is held by another process` |
 | The file is larger than the size bound, isn't valid JSON, or has another format version | crawl-signer logs `state_file's contents are ignored` with the reason, starts as without the file, and replaces it |
 
 The size bound is twice `robots_cache_bytes` plus 16 MiB. A write that would exceed it leaves out robots.txt copies,
 least recently used first; then all last requests, which makes the snapshot not clean; then holds, those ending
-soonest first. crawl-signer logs `state_file left out entries to fit its size bound` and counts them in
-[`crawl_signer_state_entries_dropped_total`](metrics.md). A hold left out is tried again at the next tick. A file written under a larger `robots_cache_bytes` than the
-current one can exceed the current bound. It is then ignored as a whole, holds included.
+soonest first. Last requests that wouldn't fit even without any copy go first, so the copies stay. crawl-signer logs
+`state_file left out entries to fit its size bound` and counts them in
+[`crawl_signer_state_entries_dropped_total`](metrics.md). A hold left out is tried again at the next tick. A file
+written under a larger `robots_cache_bytes` than the current one can exceed the current bound. It is then ignored as
+a whole, holds included.
 
 A write goes to a temporary file in the same directory, `<state_file>.tmp-` and a suffix, with mode `0600`. That
 file is then renamed over `state_file`, so a reader finds the old snapshot or the new one, never part of one. A write
